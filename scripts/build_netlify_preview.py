@@ -13,7 +13,7 @@ if OUTPUT.exists():
 shutil.copytree(
     SOURCE,
     OUTPUT,
-    ignore=shutil.ignore_patterns("art", "privacy.html", "terms.html"),
+    ignore=shutil.ignore_patterns("art", "privacy.html", "terms.html", "app.js"),
 )
 
 index_path = OUTPUT / "index.html"
@@ -34,8 +34,7 @@ index = index.replace(
 )
 index = index.replace(
     '<script src="/app.js" defer></script>',
-    '<script src="/app.js" defer></script>\n'
-    '  <script src="/netlify-preview.js" defer></script>',
+    '<script src="/netlify-preview.js" defer></script>',
 )
 index = re.sub(
     r'<div class="hero-art">.*?</div>\s*</div>\s*(?=<div class="workspace")',
@@ -55,16 +54,45 @@ index = re.sub(
 preview_copy = {
     "Create original, narrated stories for the audio player your child already loves.":
         "Preview the Storybox Studio design for parent-reviewed family audio stories.",
+    '<p class="eyebrow">A story made for tonight</p>':
+        '<p class="eyebrow">Design preview · In development</p>',
     "You set the ingredients. Storybox writes and narrates an original adventure, ready for a Creative Tonie, Yoto card, or bedtime speaker—with printable watercolor picture books on the way.":
-        "Preview the parent-led experience we’re building for original family stories, narration, and reusable screen-free players.",
+        "Preview the parent-led experience we’re building for original family stories and narration.",
+    "<span>Parent review required</span>":
+        "<span>Planned: parent review</span>",
+    "<span>No child account</span>":
+        "<span>No child accounts</span>",
+    "<span>Saved on your device</span>":
+        "<span>No data collected here</span>",
+    "Approved stories are saved on this device. We do not create a child profile on our server.":
+        "This public preview does not collect or save stories. When creation launches, approved stories are planned to stay on the adult's device with no child profile on our server.",
     "Create and approve a story to save it here on this device.":
-        "Saved stories will appear here when creation is enabled.",
+        "Saved stories will appear here once creation is enabled.",
+    '<button class="primary-button compact" data-go-create>Create a story</button>':
+        '<button class="primary-button compact" data-go-create disabled>Preview only</button>',
     '<p class="product-kicker">Available now</p>':
         '<p class="product-kicker">In development</p>',
     "Create, review, narrate, and download a chaptered story for the player you already own.":
-        "The planned experience will let parents create, review, narrate, and download a chaptered story.",
+        "The planned experience will let parents create, review, and narrate a chaptered story.",
+    "<li>Reusable audio download</li>":
+        "<li>Screen-free listening focus</li>",
+    '<button class="primary-button compact" data-go-create>Make a story</button>':
+        '<button class="primary-button compact" data-go-create disabled>Preview only</button>',
+    "Start digital. Add the physical player when it makes sense for your family.":
+        "Planned digital offerings only. Commerce and physical fulfillment are not enabled.",
+    "We ask for an age range and optional nickname. Do not enter a full name, birthday, school, address, health detail, photo, or contact information.":
+        "This preview collects no data. When launched, we plan to ask only for an age range and optional nickname—never a full name, birthday, school, address, health detail, photo, or contact information.",
+    "Every story starts as a draft. Read and approve it before creating audio. AI can misunderstand a prompt or produce something that does not fit your family.":
+        "In the planned workflow, every story will start as a draft for a parent to read and approve before audio is generated.",
+    "The first version is for adults. Stories are saved in the adult's browser, not in a profile made for the child.":
+        "The planned experience is designed for adults, without creating child accounts or child profiles on our servers.",
+    "Describe traits and themes, not Disney, Marvel, or other protected characters. We prompt the model to create new worlds rather than imitate existing ones.":
+        "The planned experience focuses on original worlds, traits, and themes rather than imitating protected characters.",
+    "Our prompts avoid graphic danger, cruelty, shame, secrets from adults, medical advice, and risky instructions. They encourage asking a trusted grown-up for help.":
+        "Planned story guidelines aim to avoid graphic danger, cruelty, shame, secrets from adults, medical advice, and risky instructions.",
 }
 for current, replacement in preview_copy.items():
+    assert current in index, f"Missing expected copy in static/index.html: {current!r}"
     index = index.replace(current, replacement)
 index = index.replace(
     '<form id="story-form" class="story-form">',
@@ -80,7 +108,7 @@ index = index.replace(
 )
 index = re.sub(
     r'<div class="empty-preview" id="empty-preview">.*?</div>\s*'
-    r'(?=<div class="story-preview hidden")',
+    r'<div class="story-preview hidden" id="story-preview">.*?(?=\s*</aside>)',
     """
 <div class="empty-preview static-story-sample" id="empty-preview">
             <p class="eyebrow">Editorial story sample</p>
@@ -103,6 +131,21 @@ index = re.sub(
               <p>Across the pond, Mara found a warm little star and carried its glow home in her coat pocket.</p>
             </details>
           </div>""".strip(),
+    index,
+    count=1,
+    flags=re.DOTALL,
+)
+index = re.sub(
+    r'\s*<article class="product-card">\s*<div class="product-art figure-art".*?'
+    r'<article class="product-card muted-product">.*?</article>',
+    "",
+    index,
+    count=1,
+    flags=re.DOTALL,
+)
+index = re.sub(
+    r'\s*<article>\s*<span class="safety-number">06</span>.*?</article>',
+    "",
     index,
     count=1,
     flags=re.DOTALL,
@@ -289,34 +332,25 @@ index_path.write_text(index, encoding="utf-8")
 (OUTPUT / "netlify-preview.js").write_text(
     """
 document.addEventListener("DOMContentLoaded", () => {
-  const form = document.querySelector("#story-form");
-  if (!form) return;
-  const lockControls = () => {
-    document.querySelectorAll(
-      "#story-form input, #story-form textarea, #story-form select, #story-form button, " +
-      "#story-preview input, #story-preview textarea, #story-preview select, #story-preview button, " +
-      "[data-go-create]"
-    ).forEach((control) => {
-      if (!control.disabled) control.disabled = true;
-      const title = "Story creation is not enabled on this design preview.";
-      if (control.title !== title) control.title = title;
-    });
-    const download = document.querySelector("#download-audio-button");
-    if (download?.hasAttribute("href")) download.removeAttribute("href");
+  const views = [...document.querySelectorAll(".view")];
+  const links = [...document.querySelectorAll("[data-view-link]")];
+  const showView = (name) => {
+    views.forEach((view) => view.classList.toggle("active", view.dataset.view === name));
+    links.forEach((link) => link.classList.toggle("active", link.dataset.viewLink === name));
+    window.scrollTo({ top: 0, behavior: "smooth" });
   };
-  lockControls();
-  new MutationObserver(lockControls).observe(document.querySelector("#preview-panel"), {
-    attributes: true,
-    childList: true,
-    subtree: true,
+  links.forEach((link) => link.addEventListener("click", () => showView(link.dataset.viewLink)));
+
+  const form = document.querySelector("#story-form");
+  if (form) {
+    form.addEventListener("submit", (event) => event.preventDefault(), true);
+  }
+  document.querySelectorAll(
+    "#story-form input, #story-form textarea, #story-form select, #story-form button, [data-go-create]"
+  ).forEach((control) => {
+    control.disabled = true;
+    control.title = "Story creation is not enabled on this design preview.";
   });
-  document.addEventListener("click", (event) => {
-    if (event.target.closest("#approve-button, #narrate-button, #download-audio-button")) {
-      event.preventDefault();
-      event.stopImmediatePropagation();
-    }
-  }, true);
-  form.addEventListener("submit", (event) => event.preventDefault(), true);
   const button = document.querySelector("#generate-button");
   if (button) button.textContent = "Story creation coming to this preview";
   const status = document.querySelector("#form-status");
