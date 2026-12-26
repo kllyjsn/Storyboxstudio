@@ -1,0 +1,39 @@
+import {
+  checkRateLimit,
+  issueApprovalToken,
+  jsonResponse,
+  normalizeStoryForNarration,
+  parseJsonBody,
+  storyDigest,
+} from "../lib/storybox.mjs";
+
+export default async (req, context) => {
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed." }, 405);
+  }
+  if (!checkRateLimit(req, context)) {
+    return jsonResponse({ error: "You have reached the hourly approval limit. Try again later." }, 429);
+  }
+
+  const parsed = await parseJsonBody(req);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body;
+  if (!body || body.parent_confirmed !== true) {
+    return jsonResponse({ error: "Confirm that you are the parent or guardian before approving a story." }, 400);
+  }
+
+  const { title, chapters } = body;
+  try {
+    normalizeStoryForNarration(title, chapters);
+  } catch (err) {
+    return jsonResponse({ error: err.message }, 400);
+  }
+
+  const approvedAt = Math.floor(Date.now() / 1000);
+  const approvalToken = issueApprovalToken(storyDigest(title, chapters), approvedAt);
+  return jsonResponse({ approval_token: approvalToken, approved_at: approvedAt });
+};
+
+export const config = {
+  path: "/api/approve-story",
+};

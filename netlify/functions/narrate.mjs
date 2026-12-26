@@ -1,0 +1,87 @@
+import {
+  ALLOWED_VOICES,
+  checkRateLimit,
+  cleanText,
+  getOpenRouterKey,
+  jsonResponse,
+  normalizeStoryForNarration,
+  openrouterAudio,
+  parseJsonBody,
+  storyDigest,
+  verifyApprovalToken,
+} from "../lib/storybox.mjs";
+
+export default async (req, context) => {
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed." }, 405);
+  }
+  if (!checkRateLimit(req, context)) {
+    return jsonResponse({ error: "You have reached the hourly audio limit. Try again later." }, 429);
+  }
+
+  const parsed = await parseJsonBody(req);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body || {};
+
+  const voice = cleanText(body.voice, 32);
+  if (!(voice in ALLOWED_VOICES)) {
+    return jsonResponse({ error: "Choose a supported narrator." }, 400);
+  }
+
+  const storyTitle = body.title;
+  const storyChapters = body.chapters;
+  let normalized;
+  try {
+    normalized = normalizeStoryForNarration(storyTitle, storyChapters);
+  } catch (err) {
+    return jsonResponse({ error: err.message }, 400);
+  }
+
+  const approvalToken = body.approval_token;
+  if (approvalToken === undefined || approvalToken === null || approvalToken === "") {
+    return jsonResponse({ error: "Approve the story before creating audio." }, 403);
+  }
+  if (!verifyApprovalToken(approvalToken, storyDigest(storyTitle, storyChapters))) {
+    return jsonResponse(
+      { error: "Story approval is invalid or expired. Please approve the story again." },
+      403
+    );
+  }
+
+  if (!getOpenRouterKey()) {
+    return jsonResponse(
+      { error: "Add OPENROUTER_API_KEY in Netlify Site configuration → Environment variables to enable audio narration." },
+      503
+    );
+  }
+
+  try {
+    const transcript = normalized.chapters
+      .filter((chapter) => chapter.text)
+      .map((chapter) => `${chapter.title}. ${chapter.text}`)
+      .join("\n\n");
+    const audio = await openrouterAudio(transcript, voice);
+    const safeTitle =
+      normalized.title
+        .replace(/[^a-zA-Z0-9]+/g, "-")
+        .replace(/^-|-$/g, "")
+        .toLowerCase() || "story";
+    return new Response(audio, {
+      status: 200,
+      headers: {
+        "Content-Type": "audio/wav",
+        "Content-Disposition": `attachment; filename="${safeTitle}.wav"`,
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (err) {
+    return jsonResponse(
+      { error: err?.message || "The audio came back incomplete. Please try again." },
+      502
+    );
+  }
+};
+
+export const config = {
+  path: "/api/narrate",
+};
