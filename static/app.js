@@ -899,6 +899,9 @@ async function initialize() {
   loadDevicePreferences();
   await loadConfig();
   await loadAccount();
+  if ($('.view[data-view="library"]').classList.contains("active")) {
+    await renderLibrary();
+  }
   const params = new URLSearchParams(window.location.search);
   if (params.has("signed_in")) {
     history.replaceState({}, "", window.location.pathname);
