@@ -631,10 +631,6 @@ $("#story-form").addEventListener("submit", async (event) => {
     minutes: Number(form.get("minutes")),
     parent_confirmed: $("#parent-confirm").checked,
   };
-  savePreferences(preferencePayload(form)).catch((error) => {
-    setStatus(status, error.message);
-  });
-
   button.disabled = true;
   state.generating = true;
   if (state.currentStory) invalidateApproval("Approve the draft before saving or creating audio.");
@@ -657,7 +653,12 @@ $("#story-form").addEventListener("submit", async (event) => {
       approvalToken: null,
     };
     renderStory(story);
-    setStatus(status, "Draft ready. Review every chapter, then approve the story.");
+    try {
+      await savePreferences(preferencePayload(form));
+      setStatus(status, "Draft ready. Review every chapter, then approve the story.");
+    } catch (error) {
+      setStatus(status, `Draft ready, but your family setup was not saved. ${error.message}`);
+    }
     if (window.innerWidth < 900) $("#preview-panel").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     setStatus(status, error.message);
