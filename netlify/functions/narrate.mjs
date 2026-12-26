@@ -10,7 +10,7 @@ import {
   storyDigest,
   verifyApprovalToken,
 } from "../lib/storybox.mjs";
-import { requireUser } from "../lib/auth.mjs";
+import { requireUser, withRefreshedSession } from "../lib/auth.mjs";
 import { saveCloudAudio, validStoryId } from "../lib/cloud-library.mjs";
 
 export default async (req, context) => {
@@ -64,8 +64,9 @@ export default async (req, context) => {
       .join("\n\n");
     const audio = await openrouterAudio(transcript, voice);
     let cloudSaved = false;
+    let auth = null;
     if (validStoryId(body.story_id)) {
-      const auth = await requireUser(req);
+      auth = await requireUser(req);
       if (!auth.error) {
         try {
           await saveCloudAudio(auth.user.id, body.story_id, audio);
@@ -80,7 +81,7 @@ export default async (req, context) => {
         .replace(/[^a-zA-Z0-9]+/g, "-")
         .replace(/^-|-$/g, "")
         .toLowerCase() || "story";
-    return new Response(audio, {
+    const response = new Response(audio, {
       status: 200,
       headers: {
         "Content-Type": "audio/wav",
@@ -89,6 +90,7 @@ export default async (req, context) => {
         "X-Storybox-Cloud-Saved": String(cloudSaved),
       },
     });
+    return withRefreshedSession(response, auth);
   } catch (err) {
     return jsonResponse(
       { error: err?.message || "The audio came back incomplete. Please try again." },
