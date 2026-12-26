@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "status": "internal_concept_preview_only",
+  "public_launch_cleared": false,
+  "trust_hold_note": "Sprint 1 G3 Trust review held live Google/Vertex image generation pending counsel review of Google Cloud Service Specific Terms §20(d) and OpenRouter ZDR safety_retention.",
+  "source_smoke_test": {
+    "sprint": "Sprint 1 (G3)",
+    "model": "google/gemini-nano-banana-3",
+    "provider_route": "OpenRouter",
+    "rubric_score_100": 94.9,
+    "avg_latency_sec": 10.3,
+    "avg_cost_usd_per_image": 0.0418,
+    "total_smoke_test_spend_usd": 1.7933,
+    "hero_concept": "Original fictional hero Pippa (age 4.5) and small scruffy terrier companion Bramble; zero third-party IP and zero living-artist style prompts."
+  },
+  "assets": [
+    {
+      "file": "static/art/s1-morning-kitchen.webp",
+      "scene_id": "S1",
+      "label": "Morning kitchen",
+      "composition": "Vignette / Cozy Hearth",
+      "native_generation_px": "1152x864",
+      "crop_px": "398x298",
+      "model": "google/gemini-nano-banana-3"
+    },
+    {
+      "file": "static/art/s2-rainy-forest.webp",
+      "scene_id": "S2",
+      "label": "Rainy forest path",
+      "composition": "Full-bleed / Rainy-Day",
+      "native_generation_px": "1344x756",
+      "crop_px": "514x288",
+      "model": "google/gemini-nano-banana-3"
+    },
+    {
+      "file": "static/art/s3-sunlit-meadow.webp",
+      "scene_id": "S3",
+      "label": "Sunlit meadow",
+      "composition": "Wide action / Sunlit meadow",
+      "native_generation_px": "1344x756",
+      "crop_px": "514x288",
+      "model": "google/gemini-nano-banana-3"
+    },
+    {
+      "file": "static/art/s4-treehouse.webp",
+      "scene_id": "S4",
+      "label": "The oak treehouse",
+      "composition": "3/4 back view / Back-anchor test",
+      "native_generation_px": "1152x864",
+      "crop_px": "398x298",
+      "model": "google/gemini-nano-banana-3"
+    },
+    {
+      "file": "static/art/s5-twilight-lantern.webp",
+      "scene_id": "S5",
+      "label": "Twilight lantern pond",
+      "composition": "Full-bleed climax / Twilight",
+      "native_generation_px": "1344x756",
+      "crop_px": "514x288",
+      "model": "google/gemini-nano-banana-3"
+    },
+    {
+      "file": "static/art/s6-bedtime-story.webp",
+      "scene_id": "S6",
+      "label": "Bedtime wind-down",
+      "composition": "Sleepy close-up / Cozy hearth",
+      "native_generation_px": "1152x864",
+      "crop_px": "398x298",
+      "model": "google/gemini-nano-banana-3"
+    }
+  ]
+}

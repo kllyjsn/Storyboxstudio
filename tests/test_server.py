@@ -24,16 +24,19 @@ class StoryboxServerTests(unittest.TestCase):
             response.close()
 
     def test_homepage_watercolor_assets_serve(self):
-        assets = (
-            "/art/s1-morning-kitchen.webp",
-            "/art/s2-rainy-forest.webp",
-            "/art/s3-sunlit-meadow.webp",
-            "/art/s4-treehouse.webp",
-            "/art/s5-twilight-lantern.webp",
-            "/art/s6-bedtime-story.webp",
-        )
-        for path in assets:
+        manifest_resp = self.client.get("/art/provenance.json")
+        self.assertEqual(manifest_resp.status_code, 200)
+        manifest = manifest_resp.get_json()
+        manifest_resp.close()
+        self.assertEqual(manifest["status"], "internal_concept_preview_only")
+        self.assertFalse(manifest["public_launch_cleared"])
+        self.assertEqual(len(manifest["assets"]), 6)
+
+        for entry in manifest["assets"]:
+            path = "/" + entry["file"].removeprefix("static/")
             with self.subTest(path=path):
+                self.assertTrue(entry["model"])
+                self.assertTrue(entry["scene_id"])
                 response = self.client.get(path)
                 self.assertEqual(response.status_code, 200)
                 self.assertGreater(len(response.data), 1000)
