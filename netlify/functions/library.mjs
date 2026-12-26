@@ -11,6 +11,7 @@ import {
 } from "../lib/cloud-library.mjs";
 import {
   jsonResponse,
+  issueApprovalToken,
   normalizeStoryForNarration,
   parseJsonBody,
   storyDigest,
@@ -23,7 +24,16 @@ export default async (req) => {
 
   try {
     if (req.method === "GET") {
-      return withRefreshedSession(jsonResponse({ stories: await listCloudStories(auth.user.id) }), auth);
+      const stories = await listCloudStories(auth.user.id);
+      const authorizedStories = stories.map((story) => {
+        if (!story.approved) return story;
+        const normalized = normalizeStoryForNarration(story.title, story.chapters);
+        return {
+          ...story,
+          approvalToken: issueApprovalToken(storyDigest(normalized.title, normalized.chapters)),
+        };
+      });
+      return withRefreshedSession(jsonResponse({ stories: authorizedStories }), auth);
     }
     if (!isSameOrigin(req)) return jsonResponse({ error: "Invalid request." }, 403);
     if (req.method === "PUT") {

@@ -450,9 +450,7 @@ async function mergeCloudStories(cloudStories, cloudOwner) {
         _cloudOnly: true,
         _cloudOwner: cloudOwner,
         _deviceCopy: localStory?._cloudOnly ? localStory._deviceCopy : localStory,
-        approvalToken: sameContent
-          ? localStory.approvalToken
-          : null,
+        approvalToken: cloudStory.approvalToken || (sameContent ? localStory.approvalToken : null),
         hasAudio: cloudStory.hasAudio === true || (sameContent && localStory?.hasAudio === true),
       });
     }
@@ -874,9 +872,15 @@ async function initialize() {
   loadDevicePreferences();
   await loadConfig();
   await loadAccount();
-  if (new URLSearchParams(window.location.search).has("signed_in")) {
+  const params = new URLSearchParams(window.location.search);
+  if (params.has("signed_in")) {
     history.replaceState({}, "", window.location.pathname);
     showView("library");
+  } else if (params.has("sign_in_error")) {
+    history.replaceState({}, "", window.location.pathname);
+    showView("library");
+    $("#library-description").textContent =
+      "Parent sign-in did not finish. Please try Parent sign in again.";
   }
 }
 
