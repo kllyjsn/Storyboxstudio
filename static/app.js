@@ -200,10 +200,10 @@ function setStatus(element, message, loading = false) {
 }
 
 const writingStages = [
-  ["Mixing story colors…", "Turning your family setup into an original story world."],
-  ["Sketching the characters…", "Giving every original character a clear role and gentle personality."],
-  ["Building the chapters…", "Shaping a beginning, a warm adventure, and a satisfying ending."],
-  ["Adding the final wash…", "Polishing the language and preparing the draft for parent review."],
+  ["The watercolor studio is open…", "Your request is with the storyteller while colors drift across the page."],
+  ["Imagining gentle possibilities…", "The animated canvas keeps the wait playful; it is not a provider progress meter."],
+  ["Keeping the paper moving…", "Story generation is still running in the background."],
+  ["Still creating your original draft…", "Longer requests can take a little more time. The page will update when the draft returns."],
 ];
 
 function showWritingStage(index) {
@@ -211,7 +211,7 @@ function showWritingStage(index) {
   $("#creation-studio-title").textContent = stage[0];
   $("#creation-studio-detail").textContent = stage[1];
   $$("#creation-studio .studio-steps span").forEach((step, stepIndex) => {
-    step.classList.toggle("active", stepIndex <= index);
+    step.classList.toggle("active", stepIndex === index);
   });
   setStatus($("#form-status"), `${stage[0]} ${stage[1]}`, true);
 }
@@ -305,13 +305,23 @@ async function savePreferences(preferences, { cloud = Boolean(state.account) } =
 }
 
 async function loadCloudPreferences() {
+  let devicePreferences = null;
+  try {
+    devicePreferences = JSON.parse(localStorage.getItem(DEVICE_PREFERENCES_KEY) || "null");
+  } catch {
+    localStorage.removeItem(DEVICE_PREFERENCES_KEY);
+  }
   state.preferences = null;
   $("#saved-preferences-panel").hidden = true;
   clearPreferenceFields();
   const response = await fetch("/api/preferences");
-  if (!response.ok) return;
+  if (!response.ok) {
+    if (devicePreferences) applyPreferences(devicePreferences);
+    return;
+  }
   const result = await response.json();
   if (result.preferences) applyPreferences(result.preferences);
+  else if (devicePreferences) applyPreferences(devicePreferences);
 }
 
 function getStories() {
@@ -785,7 +795,6 @@ async function loadAccount() {
     if (state.account) {
       const cloudOwner = await accountFingerprint(state.account.id);
       state.cloudOwner = cloudOwner;
-      localStorage.removeItem(DEVICE_PREFERENCES_KEY);
       await removeCloudOnlyStories(cloudOwner);
       const libraryResponse = await fetch("/api/library");
       if (libraryResponse.ok) {
@@ -1016,19 +1025,26 @@ $("#approve-button").addEventListener("click", async () => {
         hasSameStoryContent(story, savedStory) && savedStory.illustrationsApproved === true,
     };
     state.currentStory = saveStory(approvedStory);
+    const approvedForSave = structuredClone(state.currentStory);
     trackPilotEvent("story_approved");
     if (state.account) {
       try {
-        await saveCloudStory(state.currentStory);
+        await saveCloudStory(approvedForSave);
+        let cleanApprovedStory = approvedForSave;
         if (story._familyPreferences) {
           await savePreferences(story._familyPreferences, { cloud: true });
-          const { _familyPreferences, ...approvedWithoutSetup } = state.currentStory;
-          state.currentStory = saveStory(approvedWithoutSetup);
+          const { _familyPreferences, ...approvedWithoutSetup } = approvedForSave;
+          cleanApprovedStory = saveStory(approvedWithoutSetup);
+        }
+        if (isSameApprovedStory(state.currentStory, approvedForSave)) {
+          state.currentStory = cleanApprovedStory;
+          renderApproval("Approved and saved in your private family library.");
         }
         state.cloudStoryIds.add(story.id);
-        renderApproval("Approved and saved in your private family library.");
       } catch {
-        renderApproval("Approved and saved on this device, but the family library could not be updated.");
+        if (isSameApprovedStory(state.currentStory, approvedForSave)) {
+          renderApproval("Approved and saved on this device, but the family library could not be updated.");
+        }
       }
     } else {
       renderApproval("Approved and saved in My stories on this device.");
