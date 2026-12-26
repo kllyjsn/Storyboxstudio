@@ -1,0 +1,480 @@
+import base64
+import io
+import json
+import os
+import re
+import threading
+import time
+import wave
+from collections import defaultdict, deque
+from pathlib import Path
+
+import requests
+from flask import Flask, Response, jsonify, request, send_from_directory
+
+
+BASE_DIR = Path(__file__).resolve().parent
+app = Flask(__name__, static_folder="static", static_url_path="")
+app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
+
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+STORY_MODEL = os.environ.get("STORY_MODEL", "google/gemini-3.8-flash")
+TTS_MODEL = os.environ.get("TTS_MODEL", "google/gemini-3.8-flash-lite-tts")
+GEMINI_STORY_MODEL = os.environ.get("GEMINI_STORY_MODEL", STORY_MODEL.removeprefix("google/"))
+GEMINI_TTS_MODEL = os.environ.get("GEMINI_TTS_MODEL", TTS_MODEL.removeprefix("google/"))
+PIPER_VOICE = BASE_DIR / "data" / "voices" / "en_US-lessac-medium.onnx"
+PIPER_VOICE_URL = (
+    "https://huggingface.co/rhasspy/piper-voices/resolve/main/"
+    "en/en_US/lessac/medium/en_US-lessac-medium.onnx"
+)
+PIPER_CONFIG_URL = f"{PIPER_VOICE_URL}.json"
+voice_download_lock = threading.Lock()
+RATE_LIMIT_WINDOW = 60 * 60
+RATE_LIMIT_MAX = int(os.environ.get("RATE_LIMIT_MAX", "12"))
+request_times: dict[str, deque] = defaultdict(deque)
+
+ALLOWED_AGES = {"2-3", "4-5", "6-7", "8-10"}
+ALLOWED_LENGTHS = {3: 390, 5: 650, 8: 1040, 10: 1300}
+ALLOWED_VOICES = {
+    "Kore": "Warm and reassuring",
+    "Sulafat": "Gentle and expressive",
+    "Puck": "Playful and bright",
+    "Charon": "Calm and grounded",
+}
+
+STORY_SCHEMA = {
+    "type": "OBJECT",
+    "properties": {
+        "title": {"type": "STRING"},
+        "summary": {"type": "STRING"},
+        "estimated_minutes": {"type": "INTEGER"},
+        "parent_note": {"type": "STRING"},
+        "chapters": {
+            "type": "ARRAY",
+            "items": {
+                "type": "OBJECT",
+                "properties": {
+                    "title": {"type": "STRING"},
+                    "text": {"type": "STRING"},
+                },
+                "required": ["title", "text"],
+            },
+        },
+    },
+    "required": ["title", "summary", "estimated_minutes", "parent_note", "chapters"],
+}
+
+OPENAI_STORY_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "summary": {"type": "string"},
+        "estimated_minutes": {"type": "integer"},
+        "parent_note": {"type": "string"},
+        "chapters": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "text": {"type": "string"},
+                },
+                "required": ["title", "text"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    "required": ["title", "summary", "estimated_minutes", "parent_note", "chapters"],
+    "additionalProperties": False,
+}
+
+
+def client_ip() -> str:
+    forwarded = request.headers.get("X-Forwarded-For", "")
+    return (forwarded.split(",")[0] if forwarded else request.remote_addr or "unknown").strip()
+
+
+def check_rate_limit() -> bool:
+    now = time.time()
+    bucket = request_times[client_ip()]
+    while bucket and bucket[0] < now - RATE_LIMIT_WINDOW:
+        bucket.popleft()
+    if len(bucket) >= RATE_LIMIT_MAX:
+        return False
+    bucket.append(now)
+    return True
+
+
+def clean_text(value, max_length: int) -> str:
+    if not isinstance(value, str):
+        return ""
+    return re.sub(r"\s+", " ", value).strip()[:max_length]
+
+
+def gemini_generate(model: str, payload: dict, timeout: int = 120) -> dict:
+    if not GEMINI_API_KEY:
+        raise RuntimeError("The storyteller is not configured yet.")
+    url = (
+        "https://generativelanguage.googleapis.com/v1beta/models/"
+        f"{model}:generateContent"
+    )
+    response = requests.post(
+        url,
+        params={"key": GEMINI_API_KEY},
+        json=payload,
+        timeout=timeout,
+    )
+    if not response.ok:
+        try:
+            detail = response.json().get("error", {}).get("message", "")
+        except ValueError:
+            detail = ""
+        app.logger.warning("Gemini request failed: %s %s", response.status_code, detail)
+        raise RuntimeError("The storyteller is taking a break. Please try again.")
+    return response.json()
+
+
+def extract_text(result: dict) -> str:
+    try:
+        parts = result["candidates"][0]["content"]["parts"]
+        return "".join(part.get("text", "") for part in parts)
+    except (KeyError, IndexError, TypeError):
+        raise RuntimeError("The story came back incomplete. Please try again.")
+
+
+def openrouter_headers() -> dict:
+    return {
+        "Authorization": f"Bearer {OPENROUTER_API_KEY}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://app.devin.ai",
+        "X-Title": "Storybox Studio",
+    }
+
+
+def openrouter_story(prompt: str) -> dict:
+    response = requests.post(
+        "https://openrouter.ai/api/v1/chat/completions",
+        headers=openrouter_headers(),
+        json={
+            "model": STORY_MODEL,
+            "messages": [
+                {
+                    "role": "system",
+                    "content": "Return only the requested JSON. Follow every child-safety rule.",
+                },
+                {"role": "user", "content": prompt},
+            ],
+            "temperature": 0.9,
+            "max_tokens": 5000,
+            "response_format": {
+                "type": "json_schema",
+                "json_schema": {
+                    "name": "childrens_story",
+                    "strict": True,
+                    "schema": OPENAI_STORY_SCHEMA,
+                },
+            },
+        },
+        timeout=180,
+    )
+    if not response.ok:
+        app.logger.warning("OpenRouter story request failed: %s", response.status_code)
+        raise RuntimeError("The storyteller is taking a break. Please try again.")
+    try:
+        content = response.json()["choices"][0]["message"]["content"]
+        return json.loads(content)
+    except (KeyError, IndexError, TypeError, json.JSONDecodeError):
+        raise RuntimeError("The story came back incomplete. Please try again.")
+
+
+def openrouter_audio(transcript: str, voice: str) -> bytes:
+    response = requests.post(
+        "https://openrouter.ai/api/v1/audio/speech",
+        headers=openrouter_headers(),
+        json={
+            "model": TTS_MODEL,
+            "input": transcript,
+            "voice": voice,
+            "response_format": "wav",
+            "instructions": (
+                "Warm children's audiobook narration. Speak clearly, gently, and at a "
+                "relaxed bedtime pace. Pause naturally between chapters."
+            ),
+        },
+        timeout=300,
+    )
+    if not response.ok:
+        app.logger.warning("OpenRouter audio request failed: %s", response.status_code)
+        raise RuntimeError("Narration provider unavailable.")
+    return response.content
+
+
+def piper_audio(transcript: str) -> bytes:
+    ensure_piper_voice()
+    from piper import PiperVoice
+
+    voice = PiperVoice.load(str(PIPER_VOICE))
+    buffer = io.BytesIO()
+    with wave.open(buffer, "wb") as wav_file:
+        voice.synthesize_wav(transcript, wav_file)
+    return buffer.getvalue()
+
+
+def ensure_piper_voice() -> None:
+    config_path = Path(f"{PIPER_VOICE}.json")
+    if PIPER_VOICE.exists() and config_path.exists():
+        return
+    with voice_download_lock:
+        if PIPER_VOICE.exists() and config_path.exists():
+            return
+        PIPER_VOICE.parent.mkdir(parents=True, exist_ok=True)
+        for destination, url in (
+            (PIPER_VOICE, PIPER_VOICE_URL),
+            (config_path, PIPER_CONFIG_URL),
+        ):
+            temporary = destination.with_suffix(f"{destination.suffix}.download")
+            try:
+                with requests.get(url, stream=True, timeout=180) as response:
+                    response.raise_for_status()
+                    with temporary.open("wb") as output:
+                        for chunk in response.iter_content(chunk_size=1024 * 1024):
+                            output.write(chunk)
+                temporary.replace(destination)
+            except (OSError, requests.RequestException):
+                temporary.unlink(missing_ok=True)
+                raise RuntimeError("Narration is not configured yet.")
+
+
+def demo_story(nickname: str, interests: str, lesson: str, minutes: int) -> dict:
+    hero = nickname or "Milo"
+    interest = interests or "moonlit forests"
+    moral = lesson or "asking for help is brave"
+    return {
+        "title": f"{hero} and the Lantern in the Leaves",
+        "summary": f"A gentle adventure about {interest} and discovering that {moral}.",
+        "estimated_minutes": minutes,
+        "parent_note": "Preview story. Review it before sharing with your child.",
+        "chapters": [
+            {
+                "title": "A curious glow",
+                "text": (
+                    f"Just after supper, {hero} spotted a tiny golden light bobbing beyond "
+                    f"the garden gate. It smelled faintly of rain and sounded like a quiet "
+                    f"bell. Since {hero} loved {interest}, a small adventure felt exactly right."
+                ),
+            },
+            {
+                "title": "The path home",
+                "text": (
+                    f"The light belonged to a shy lantern beetle who had lost the way home. "
+                    f"{hero} could not solve the puzzle alone, so they asked an old owl for "
+                    f"help. Together they followed silver leaves back to the beetle's family."
+                ),
+            },
+            {
+                "title": "Brave enough to ask",
+                "text": (
+                    f"Back in bed, {hero} understood something important: {moral}. "
+                    f"Outside, one tiny lantern blinked goodnight, and the garden grew still."
+                ),
+            },
+        ],
+    }
+
+
+@app.after_request
+def secure_headers(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=()"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; style-src 'self'; script-src 'self'; "
+        "img-src 'self' data:; media-src 'self' blob:; connect-src 'self'"
+    )
+    return response
+
+
+@app.get("/")
+def index():
+    return send_from_directory(app.static_folder, "index.html")
+
+
+@app.get("/privacy")
+def privacy():
+    return send_from_directory(app.static_folder, "privacy.html")
+
+
+@app.get("/terms")
+def terms():
+    return send_from_directory(app.static_folder, "terms.html")
+
+
+@app.get("/api/health")
+def health():
+    return jsonify({"ok": True, "ai": bool(OPENROUTER_API_KEY or GEMINI_API_KEY)})
+
+
+@app.get("/api/config")
+def config():
+    return jsonify(
+        {
+            "aiEnabled": bool(OPENROUTER_API_KEY or GEMINI_API_KEY),
+            "voices": [{"id": key, "description": value} for key, value in ALLOWED_VOICES.items()],
+        }
+    )
+
+
+@app.post("/api/generate-story")
+def generate_story():
+    if not check_rate_limit():
+        return jsonify({"error": "You have reached the hourly story limit. Try again later."}), 429
+
+    body = request.get_json(silent=True) or {}
+    nickname = clean_text(body.get("nickname"), 32)
+    age = clean_text(body.get("age"), 8)
+    interests = clean_text(body.get("interests"), 240)
+    characters = clean_text(body.get("characters"), 180)
+    lesson = clean_text(body.get("lesson"), 180)
+    mood = clean_text(body.get("mood"), 40) or "gentle adventure"
+    try:
+        minutes = int(body.get("minutes", 5))
+    except (TypeError, ValueError):
+        minutes = 5
+
+    if age not in ALLOWED_AGES:
+        return jsonify({"error": "Choose an age range."}), 400
+    if minutes not in ALLOWED_LENGTHS:
+        return jsonify({"error": "Choose a supported story length."}), 400
+    if not interests:
+        return jsonify({"error": "Add at least one interest or story idea."}), 400
+
+    if not OPENROUTER_API_KEY and not GEMINI_API_KEY:
+        return jsonify(demo_story(nickname, interests, lesson, minutes))
+
+    target_words = ALLOWED_LENGTHS[minutes]
+    prompt = f"""
+Write a completely original children's audio story for a parent to review.
+
+Child profile:
+- Nickname: {nickname or "do not use a name"}
+- Age range: {age}
+- Interests or setting: {interests}
+- Original characters requested: {characters or "invent fitting original characters"}
+- Gentle lesson: {lesson or "kindness, curiosity, or confidence"}
+- Mood: {mood}
+- Target spoken length: about {minutes} minutes, approximately {target_words} words
+
+Safety and quality rules:
+- Use age-appropriate language, emotional warmth, and a satisfying ending.
+- Keep conflict mild. Do not include graphic danger, cruelty, weapons, romance, shame,
+  medical advice, secrets from trusted adults, or instructions for risky behavior.
+- Never ask the child to keep a secret. Model seeking help from a trusted grown-up.
+- Create original characters and settings. Do not imitate franchises, celebrities, living
+  authors, or recognizable copyrighted characters, even if the request hints at one.
+- Use the nickname only. Invent no surname, school, address, contact detail, or other
+  identifying fact.
+- Write for listening: natural sentences, light dialogue, no stage directions, and no lists.
+- Split the story into 3 to 5 useful audio chapters. Do not use markdown.
+- The parent_note must briefly identify any moment a parent may want to review.
+""".strip()
+
+    payload = {
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.9,
+            "responseMimeType": "application/json",
+            "responseSchema": STORY_SCHEMA,
+        },
+        "safetySettings": [
+            {"category": "HARM_CATEGORY_HARASSMENT", "threshold": "BLOCK_LOW_AND_ABOVE"},
+            {"category": "HARM_CATEGORY_HATE_SPEECH", "threshold": "BLOCK_LOW_AND_ABOVE"},
+            {"category": "HARM_CATEGORY_SEXUALLY_EXPLICIT", "threshold": "BLOCK_LOW_AND_ABOVE"},
+            {"category": "HARM_CATEGORY_DANGEROUS_CONTENT", "threshold": "BLOCK_LOW_AND_ABOVE"},
+        ],
+    }
+
+    try:
+        if OPENROUTER_API_KEY:
+            story = openrouter_story(prompt)
+        else:
+            result = gemini_generate(GEMINI_STORY_MODEL, payload)
+            story = json.loads(extract_text(result))
+        if not story.get("chapters"):
+            raise RuntimeError("The story came back incomplete. Please try again.")
+        return jsonify(story)
+    except (RuntimeError, json.JSONDecodeError) as exc:
+        return jsonify({"error": str(exc)}), 502
+
+
+@app.post("/api/narrate")
+def narrate():
+    if not check_rate_limit():
+        return jsonify({"error": "You have reached the hourly audio limit. Try again later."}), 429
+
+    body = request.get_json(silent=True) or {}
+    title = clean_text(body.get("title"), 100)
+    voice = clean_text(body.get("voice"), 32)
+    chapters = body.get("chapters")
+
+    if voice not in ALLOWED_VOICES:
+        return jsonify({"error": "Choose a supported narrator."}), 400
+    if not isinstance(chapters, list) or not 1 <= len(chapters) <= 6:
+        return jsonify({"error": "Generate a story before creating audio."}), 400
+
+    transcript_parts = []
+    total_chars = 0
+    for chapter in chapters:
+        if not isinstance(chapter, dict):
+            continue
+        chapter_title = clean_text(chapter.get("title"), 100)
+        text = clean_text(chapter.get("text"), 12000)
+        total_chars += len(text)
+        if text:
+            transcript_parts.append(f"{chapter_title}. {text}")
+
+    if not transcript_parts or total_chars > 30000:
+        return jsonify({"error": "This story is too long to narrate in one file."}), 400
+
+    try:
+        transcript = "\n\n".join(transcript_parts)
+        if OPENROUTER_API_KEY:
+            try:
+                audio = openrouter_audio(transcript, voice)
+            except RuntimeError:
+                audio = piper_audio(transcript)
+        elif GEMINI_API_KEY:
+            payload = {
+                "contents": [{"role": "user", "parts": [{"text": transcript}]}],
+                "generationConfig": {
+                    "responseModalities": ["AUDIO"],
+                    "speechConfig": {
+                        "voiceConfig": {"prebuiltVoiceConfig": {"voiceName": voice}}
+                    },
+                },
+            }
+            result = gemini_generate(GEMINI_TTS_MODEL, payload, timeout=240)
+            part = result["candidates"][0]["content"]["parts"][0]
+            inline_data = part.get("inlineData") or part.get("inline_data")
+            audio = base64.b64decode(inline_data["data"])
+        else:
+            audio = piper_audio(transcript)
+        safe_title = re.sub(r"[^a-zA-Z0-9]+", "-", title).strip("-").lower() or "story"
+        return Response(
+            audio,
+            mimetype="audio/wav",
+            headers={"Content-Disposition": f'attachment; filename="{safe_title}.wav"'},
+        )
+    except (RuntimeError, KeyError, IndexError, TypeError, ValueError) as exc:
+        message = str(exc) if isinstance(exc, RuntimeError) else "The audio came back incomplete. Please try again."
+        return jsonify({"error": message}), 502
+
+
+@app.errorhandler(413)
+def too_large(_error):
+    return jsonify({"error": "That request is too large."}), 413
+
+
+if __name__ == "__main__":
+    app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "4173")))

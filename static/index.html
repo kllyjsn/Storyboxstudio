@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="Create original, narrated stories for the audio player your child already loves.">
+  <title>Storybox Studio</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="/" aria-label="Storybox Studio home">
+      <span class="brand-mark" aria-hidden="true">
+        <span></span><span></span><span></span>
+      </span>
+      <span>Storybox <strong>Studio</strong></span>
+    </a>
+    <nav aria-label="Main navigation">
+      <button class="nav-link active" data-view-link="create">Create</button>
+      <button class="nav-link" data-view-link="library">My stories</button>
+      <button class="nav-link" data-view-link="shop">Shop</button>
+      <button class="nav-link" data-view-link="safety">Parent safety</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="view active" data-view="create">
+      <div class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow">A story made for tonight</p>
+          <h1>Turn their latest obsession into a story.</h1>
+          <p class="hero-lede">You set the ingredients. Storybox writes and narrates an original adventure, ready for a Creative Tonie, Yoto card, or bedtime speaker.</p>
+          <div class="trust-row" aria-label="Key privacy features">
+            <span>Parent reviewed</span>
+            <span>No child account</span>
+            <span>Saved on your device</span>
+          </div>
+        </div>
+        <div class="hero-art" aria-hidden="true">
+          <div class="moon"></div>
+          <div class="book">
+            <div class="book-left"><i></i><i></i><i></i></div>
+            <div class="book-right"><i></i><i></i><i></i></div>
+          </div>
+          <div class="spark spark-one"></div>
+          <div class="spark spark-two"></div>
+          <div class="spark spark-three"></div>
+        </div>
+      </div>
+
+      <div class="workspace">
+        <form id="story-form" class="story-form">
+          <div class="section-heading">
+            <span class="step-number">1</span>
+            <div>
+              <h2>Set the scene</h2>
+              <p>A few details are plenty. Use a nickname, not a full name.</p>
+            </div>
+          </div>
+
+          <div class="form-grid">
+            <label>
+              <span>Child's nickname <small>Optional</small></span>
+              <input id="nickname" name="nickname" maxlength="32" autocomplete="off" placeholder="Milo">
+            </label>
+            <label>
+              <span>Age range</span>
+              <select id="age" name="age" required>
+                <option value="">Choose an age</option>
+                <option value="2-3">2–3 years</option>
+                <option value="4-5">4–5 years</option>
+                <option value="6-7">6–7 years</option>
+                <option value="8-10">8–10 years</option>
+              </select>
+            </label>
+            <label class="wide">
+              <span>What are they into right now?</span>
+              <textarea id="interests" name="interests" required maxlength="240" rows="3" placeholder="Space, friendly robots, and collecting interesting rocks"></textarea>
+              <small class="field-hint">Describe ideas and traits instead of requesting branded characters.</small>
+            </label>
+            <label class="wide">
+              <span>Who should join the adventure? <small>Optional</small></span>
+              <input id="characters" name="characters" maxlength="180" placeholder="A shy moon rabbit and a very confident snail">
+            </label>
+            <label>
+              <span>A gentle lesson <small>Optional</small></span>
+              <input id="lesson" name="lesson" maxlength="180" placeholder="Trying again after a mistake">
+            </label>
+            <fieldset>
+              <legend>Mood</legend>
+              <div class="chip-row">
+                <label class="choice-chip"><input type="radio" name="mood" value="gentle adventure" checked><span>Adventure</span></label>
+                <label class="choice-chip"><input type="radio" name="mood" value="cozy and sleepy"><span>Cozy</span></label>
+                <label class="choice-chip"><input type="radio" name="mood" value="silly and playful"><span>Silly</span></label>
+              </div>
+            </fieldset>
+            <fieldset class="wide">
+              <legend>Story length</legend>
+              <div class="length-row">
+                <label class="length-card"><input type="radio" name="minutes" value="3"><span><strong>3 min</strong><small>A quick tale</small></span></label>
+                <label class="length-card"><input type="radio" name="minutes" value="5" checked><span><strong>5 min</strong><small>Bedtime favorite</small></span></label>
+                <label class="length-card"><input type="radio" name="minutes" value="8"><span><strong>8 min</strong><small>A bigger journey</small></span></label>
+                <label class="length-card"><input type="radio" name="minutes" value="10"><span><strong>10 min</strong><small>Extra chapter</small></span></label>
+              </div>
+            </fieldset>
+          </div>
+
+          <label class="consent-row">
+            <input id="parent-confirm" type="checkbox" required>
+            <span>I am the parent or guardian, and I will review the story before sharing it with a child.</span>
+          </label>
+
+          <button class="primary-button" type="submit" id="generate-button">
+            <span>Create their story</span>
+            <span aria-hidden="true">→</span>
+          </button>
+          <p class="form-note">Story generation can make mistakes. Parent review is always required.</p>
+          <div class="status" id="form-status" role="status" aria-live="polite"></div>
+        </form>
+
+        <aside class="preview-panel" id="preview-panel">
+          <div class="empty-preview" id="empty-preview">
+            <div class="mini-book" aria-hidden="true">✦</div>
+            <h2>Your story will appear here</h2>
+            <p>Read every chapter, make sure it feels right, then choose a narrator.</p>
+          </div>
+          <div class="story-preview hidden" id="story-preview">
+            <p class="eyebrow">Ready for parent review</p>
+            <h2 id="story-title"></h2>
+            <p id="story-summary" class="story-summary"></p>
+            <div id="chapter-list" class="chapter-list"></div>
+            <div class="parent-note">
+              <strong>Review note</strong>
+              <p id="parent-note"></p>
+            </div>
+            <div class="narration-box">
+              <div>
+                <h3>Choose a narrator</h3>
+                <p>Creates a WAV file accepted by Creative Tonies.</p>
+              </div>
+              <select id="voice-select" aria-label="Narrator voice"></select>
+              <button class="secondary-button" id="narrate-button">Create audio</button>
+              <div class="status" id="audio-status" role="status" aria-live="polite"></div>
+            </div>
+            <div class="export-steps">
+              <strong>Put it on a Creative Tonie</strong>
+              <ol>
+                <li>Download the audio.</li>
+                <li>Open the official tonies app.</li>
+                <li>Choose your Creative Tonie and add the file.</li>
+              </ol>
+            </div>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section class="view page-section" data-view="library">
+      <div class="page-heading">
+        <p class="eyebrow">Kept close</p>
+        <h1>My stories</h1>
+        <p>Approved stories stay in this browser. We do not create a child profile on our server.</p>
+      </div>
+      <div id="library-grid" class="library-grid"></div>
+      <div id="empty-library" class="empty-state">
+        <h2>No saved stories yet</h2>
+        <p>Create a story and it will be kept here on this device.</p>
+        <button class="primary-button compact" data-go-create>Create a story</button>
+      </div>
+    </section>
+
+    <section class="view page-section" data-view="shop">
+      <div class="page-heading split-heading">
+        <div>
+          <p class="eyebrow">From idea to playtime</p>
+          <h1>The story shop</h1>
+          <p>Start digital. Add the physical player when it makes sense for your family.</p>
+        </div>
+        <div class="pilot-label">Prototype storefront</div>
+      </div>
+      <div class="shop-grid">
+        <article class="product-card featured">
+          <div class="product-art digital-art" aria-hidden="true"><span>♪</span></div>
+          <p class="product-kicker">Available now</p>
+          <h2>Original audio story</h2>
+          <p>Create, review, narrate, and download a chaptered story for the player you already own.</p>
+          <ul>
+            <li>Original, age-aware story</li>
+            <li>Parent review before narration</li>
+            <li>Reusable audio download</li>
+          </ul>
+          <button class="primary-button compact" data-go-create>Make a story</button>
+        </article>
+        <article class="product-card">
+          <div class="product-art figure-art" aria-hidden="true">
+            <span class="figure-head"></span><span class="figure-body"></span><span class="figure-base"></span>
+          </div>
+          <p class="product-kicker">Official product</p>
+          <h2>Creative Tonie</h2>
+          <p>A reusable blank figure that holds up to 90 minutes of audio through the official tonies app.</p>
+          <ul>
+            <li>Replace the audio any time</li>
+            <li>Works with Toniebox</li>
+            <li>Sold and supported by tonies</li>
+          </ul>
+          <a class="secondary-button button-link" href="https://us.tonies.com/collections/creative-tonies" target="_blank" rel="noopener noreferrer">Shop at tonies</a>
+          <small class="disclosure">External link. We are not currently paid for referrals.</small>
+        </article>
+        <article class="product-card muted-product">
+          <div class="product-art bundle-art" aria-hidden="true"><span>✦</span><span>♪</span></div>
+          <p class="product-kicker">Planned</p>
+          <h2>Story starter bundle</h2>
+          <p>A finished personalized story plus an official Creative Tonie in one parent-friendly order.</p>
+          <ul>
+            <li>No inventory until demand is proven</li>
+            <li>Official upload flow</li>
+            <li>Wholesale approval required</li>
+          </ul>
+          <button class="secondary-button" disabled>Coming later</button>
+        </article>
+      </div>
+      <div class="independence-note">
+        <strong>Independent by design.</strong>
+        <p>Storybox Studio is not affiliated with or endorsed by tonies GmbH or Yoto. We will not sell official hardware directly unless an authorized supplier relationship is in place.</p>
+      </div>
+    </section>
+
+    <section class="view page-section" data-view="safety">
+      <div class="page-heading safety-heading">
+        <div>
+          <p class="eyebrow">Built for grown-ups first</p>
+          <h1>Parent Safety Center</h1>
+          <p>AI can help make a lovely story. A parent still makes the final call.</p>
+        </div>
+        <div class="shield" aria-hidden="true">✓</div>
+      </div>
+
+      <div class="safety-grid">
+        <article>
+          <span class="safety-number">01</span>
+          <h2>Minimal child data</h2>
+          <p>We ask for an age range and optional nickname. Do not enter a full name, birthday, school, address, health detail, photo, or contact information.</p>
+        </article>
+        <article>
+          <span class="safety-number">02</span>
+          <h2>Parent review is required</h2>
+          <p>Every story appears as text before narration. Read it first. AI can misunderstand a prompt or produce something that does not fit your family.</p>
+        </article>
+        <article>
+          <span class="safety-number">03</span>
+          <h2>No child account</h2>
+          <p>The first version is for adults. Stories are saved in the adult's browser, not in a profile made for the child.</p>
+        </article>
+        <article>
+          <span class="safety-number">04</span>
+          <h2>Original stories only</h2>
+          <p>Describe traits and themes, not Disney, Marvel, or other protected characters. We prompt the model to create new worlds rather than imitate existing ones.</p>
+        </article>
+        <article>
+          <span class="safety-number">05</span>
+          <h2>Safer story rules</h2>
+          <p>Our prompts avoid graphic danger, cruelty, shame, secrets from adults, medical advice, and risky instructions. They encourage asking a trusted grown-up for help.</p>
+        </article>
+        <article>
+          <span class="safety-number">06</span>
+          <h2>You control the copy</h2>
+          <p>Downloaded audio is yours to use privately, subject to the rights in anything you entered. Clear this browser's site data to remove locally saved stories.</p>
+        </article>
+      </div>
+
+      <div class="legal-callout">
+        <div>
+          <h2>Plain language first. Legal review before launch.</h2>
+          <p>These product rules match the prototype. Formal policies still need review by a qualified lawyer before public release, especially for COPPA, state privacy laws, subscriptions, and physical sales.</p>
+        </div>
+        <div class="legal-links">
+          <a href="/privacy">Read privacy notice</a>
+          <a href="/terms">Read prototype terms</a>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div>
+      <span class="footer-brand">Storybox Studio</span>
+      <span>Original stories, made together.</span>
+    </div>
+    <div>
+      <a href="/privacy">Privacy</a>
+      <a href="/terms">Terms</a>
+      <a href="https://app.devin.ai/sessions/5c7e3cb0e2e0424d9d85941753569c10">Request changes</a>
+    </div>
+  </footer>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
