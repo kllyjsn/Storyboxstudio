@@ -201,13 +201,15 @@ h1, h2, h3 { line-height: 1.12; }
 .hero-spread-stack img {
   display: block;
   width: 100%;
-  height: 112px;
+  height: auto;
+  aspect-ratio: 16 / 10;
   padding: 6px;
   border: 1px solid rgba(23, 36, 59, .12);
   border-radius: 14px;
   background: #fbf8f1;
   box-shadow: 0 12px 26px rgba(23, 36, 59, .1);
   object-fit: cover;
+  object-position: center 45%;
 }
 
 .watercolor-showcase {
@@ -633,11 +635,13 @@ footer a { color: #fff; text-decoration: none; }
   .site-header { position: static; padding: 14px 16px 9px; }
   nav { gap: 0; }
   .nav-link { padding: 8px 10px; font-size: 12px; }
-  .hero { min-height: auto; padding: 36px 20px 30px; }
-  .hero h1 { font-size: 42px; }
-  .hero-lede { font-size: 16px; }
-  .hero-spread-caption { flex-direction: column; gap: 2px; }
-  .hero-spread-stack img { height: 86px; }
+  .hero { min-height: auto; padding: 26px 20px 22px; gap: 16px; }
+  .hero h1 { margin-bottom: 12px; font-size: 38px; }
+  .hero-lede { margin-bottom: 16px; font-size: 15px; }
+  .hero-spread-card { padding: 8px; border-radius: 16px; }
+  .hero-spread-frame img { aspect-ratio: 21 / 10; }
+  .hero-spread-caption { flex-direction: column; gap: 2px; padding-top: 8px; }
+  .hero-spread-stack { display: none; }
   .watercolor-showcase { margin-top: 40px; padding: 0 20px 56px; }
   .spread-tile, .spread-tile.spread-wide { grid-column: span 12; }
   .spread-tile img { height: 210px; }
