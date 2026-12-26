@@ -1,6 +1,7 @@
 const state = {
   currentStory: null,
   config: { voices: [], audioEnabled: false, accountEnabled: false },
+  configError: false,
   account: null,
   preferences: null,
   cloudStories: new Map(),
@@ -387,10 +388,12 @@ async function loadConfig() {
     const response = await fetch("/api/config");
     if (!response.ok) throw new Error("Configuration unavailable.");
     state.config = await response.json();
+    state.configError = false;
     $("#voice-select").innerHTML = state.config.voices.map((voice) =>
       `<option value="${escapeHtml(voice.id)}">${escapeHtml(voice.id)} · ${escapeHtml(voice.description)}</option>`
     ).join("");
   } catch {
+    state.configError = true;
     state.config = {
       voices: [{ id: "Kore", description: "Warm and reassuring" }],
       audioEnabled: false,
@@ -485,12 +488,18 @@ async function loadAccount() {
   state.cloudStoryIds = new Set();
   state.cloudStories = new Map();
   if (!state.config.accountEnabled) {
-    await removeCloudOnlyStories();
+    if (!state.configError) await removeCloudOnlyStories();
     renderAccount();
+    if (state.configError) {
+      $("#library-description").textContent =
+        "Parent accounts could not be checked. Showing the last stories saved on this device.";
+    }
     return;
   }
+  let accountError = false;
   try {
     const response = await fetch("/api/account");
+    if (!response.ok) throw new Error("Account unavailable.");
     const result = await response.json();
     state.account = result.authenticated ? result.user : null;
     if (state.account) {
@@ -510,10 +519,13 @@ async function loadAccount() {
       await removeCloudOnlyStories();
     }
   } catch {
-    state.account = null;
-    await removeCloudOnlyStories();
+    accountError = true;
   }
   renderAccount();
+  if (accountError) {
+    $("#library-description").textContent =
+      "Parent account and cloud library could not be refreshed. Showing the last stories saved on this device.";
+  }
 }
 
 $("#sync-device-stories").addEventListener("click", async () => {
@@ -597,6 +609,11 @@ $("#export-library").addEventListener("click", () => {
 });
 
 $("#delete-cloud-library").addEventListener("click", async () => {
+  if (state.generating) {
+    $("#cloud-library-status").textContent =
+      "Wait for the current story to finish before deleting the cloud library.";
+    return;
+  }
   if (!state.account || !window.confirm("Delete every cloud story, audio file, and saved family setup? Story copies saved on this device will remain.")) return;
   const status = $("#cloud-library-status");
   status.textContent = "Deleting cloud library…";
