@@ -1,0 +1,112 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildIllustrationPrompt,
+  issueApprovalToken,
+  storyDigest,
+} from "../netlify/lib/storybox.mjs";
+import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
+import illustrateChapter from "../netlify/functions/illustrate-chapter.mjs";
+import pilotMetrics, { ALLOWED_PILOT_EVENTS } from "../netlify/functions/pilot-metrics.mjs";
+
+test("buildIllustrationPrompt carries the visual bible and child-safe rules", () => {
+  const prompt = buildIllustrationPrompt({
+    title: "Pippa and the Lantern",
+    summary: "A calm forest adventure.",
+    visualBible: "Pippa wears a mustard knit sweater and blue boots beside a small brown fox.",
+    chapterTitle: "The Mossy Bridge",
+    chapterText: "Pippa stepped gently onto the mossy bridge while fireflies danced overhead.",
+    chapterIndex: 1,
+    totalChapters: 4,
+  });
+
+  assert.match(prompt, /mustard knit sweater/i);
+  assert.match(prompt, /chapter 2 of 4/i);
+  assert.match(prompt, /no text/i);
+  assert.match(prompt, /cold-press watercolor/i);
+});
+
+test("sanitizeCloudStory preserves a bounded visual_bible", () => {
+  const sanitized = sanitizeCloudStory(
+    {
+      id: "story-visual-1",
+      title: "Lantern Walk",
+      summary: "A gentle walk.",
+      visual_bible: "A".repeat(800),
+      chapters: [{ title: "One", text: "Hello forest." }],
+    },
+    { approved: true, hasAudio: false }
+  );
+
+  assert.equal(sanitized.visual_bible.length, 600);
+});
+
+test("illustrate-chapter requires parent approval and a valid chapter index", async () => {
+  const chapters = [
+    { title: "Chapter One", text: "A fox found a shiny acorn." },
+    { title: "Chapter Two", text: "The fox shared it with an owl." },
+  ];
+
+  const missingApproval = await illustrateChapter(
+    new Request("https://storybox.example/api/illustrate-chapter", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "The Acorn",
+        chapters,
+        chapter_index: 0,
+      }),
+    }),
+    { ip: "127.0.0.1" }
+  );
+  assert.equal(missingApproval.status, 403);
+
+  const token = issueApprovalToken(
+    storyDigest("The Acorn", chapters),
+    Math.floor(Date.now() / 1000)
+  );
+  const badIndex = await illustrateChapter(
+    new Request("https://storybox.example/api/illustrate-chapter", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "The Acorn",
+        chapters,
+        chapter_index: 9,
+        approval_token: token,
+      }),
+    }),
+    { ip: "127.0.0.1" }
+  );
+  assert.equal(badIndex.status, 400);
+});
+
+test("pilot-metrics enforces same-origin and event allowlist", async () => {
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_created"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("storybook_illustrated"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("video_interest_yes"));
+
+  const crossOrigin = await pilotMetrics(
+    new Request("https://storybox.example/api/pilot-metrics", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://evil.example",
+      },
+      body: JSON.stringify({ event: "story_created" }),
+    })
+  );
+  assert.equal(crossOrigin.status, 403);
+
+  const badEvent = await pilotMetrics(
+    new Request("https://storybox.example/api/pilot-metrics", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://storybox.example",
+      },
+      body: JSON.stringify({ event: "child_name_leak" }),
+    })
+  );
+  assert.equal(badEvent.status, 400);
+});

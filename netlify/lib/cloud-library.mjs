@@ -40,6 +40,7 @@ export function sanitizeCloudStory(value, trusted = {}) {
     title,
     summary: cleanString(value.summary, 1000),
     parent_note: cleanString(value.parent_note, 1000),
+    visual_bible: cleanString(value.visual_bible, 600),
     nickname: cleanString(value.nickname, 32),
     chapters,
     estimated_minutes: Math.min(10, Math.max(3, Number(value.estimated_minutes) || 5)),

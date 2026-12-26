@@ -168,6 +168,18 @@
                 <a id="download-audio-button" class="secondary-button button-link" download>Download WAV</a>
               </div>
             </div>
+            <div class="storybook-box">
+              <div>
+                <h3>Animated storybook</h3>
+                <p>Paint one watercolor scene per chapter with consistent characters and gentle motion synced to narration.</p>
+              </div>
+              <div class="storybook-box-actions">
+                <button type="button" class="secondary-button" id="illustrate-button" disabled>Illustrate storybook</button>
+                <button type="button" class="primary-button compact hidden" id="watch-storybook-button">Watch storybook</button>
+              </div>
+              <div class="status" id="illustration-status" role="status" aria-live="polite"></div>
+              <div class="illustration-strip hidden" id="illustration-strip" aria-label="Chapter illustrations"></div>
+            </div>
             <div class="export-steps">
               <strong>Put it on a Creative Tonie</strong>
               <ol>
@@ -364,6 +376,50 @@
       <a href="/terms">Terms</a>
     </div>
   </footer>
+
+  <div class="storybook-modal hidden" id="storybook-modal" role="dialog" aria-modal="true" aria-labelledby="storybook-title">
+    <div class="storybook-shell">
+      <div class="storybook-header">
+        <div>
+          <p class="eyebrow" id="storybook-chapter-label">Chapter 1</p>
+          <h2 id="storybook-title">Animated storybook</h2>
+        </div>
+        <button type="button" class="text-button" id="close-storybook" aria-label="Close storybook">Close ✕</button>
+      </div>
+      <div class="storybook-stage" id="storybook-stage">
+        <img id="storybook-image" class="storybook-image" alt="">
+        <div id="storybook-fallback" class="storybook-fallback hidden">
+          <p>This chapter does not have an illustration yet.</p>
+        </div>
+      </div>
+      <div class="storybook-controls">
+        <div class="storybook-transport">
+          <button type="button" class="secondary-button compact" id="storybook-prev">Previous</button>
+          <button type="button" class="primary-button compact" id="storybook-play">Play</button>
+          <button type="button" class="secondary-button compact" id="storybook-next">Next</button>
+          <button type="button" class="text-button" id="toggle-captions">Hide text</button>
+        </div>
+        <div class="storybook-dots" id="storybook-dots" role="tablist" aria-label="Story chapters"></div>
+        <p class="status" id="storybook-status" role="status" aria-live="polite"></p>
+      </div>
+      <div class="storybook-caption" id="storybook-caption">
+        <h3 id="storybook-caption-title"></h3>
+        <p id="storybook-caption-text"></p>
+      </div>
+      <div class="video-interest-box" id="video-interest-box">
+        <div>
+          <strong>Free pilot question</strong>
+          <p>Would you want a full motion-picture version of stories like this?</p>
+        </div>
+        <div class="video-interest-actions">
+          <button type="button" class="secondary-button compact" id="video-interest-yes">Yes, I’d watch story movies</button>
+          <button type="button" class="text-button" id="video-interest-no">Storybook is enough</button>
+        </div>
+        <p class="status" id="video-interest-status" role="status" aria-live="polite"></p>
+      </div>
+      <audio id="storybook-audio" class="hidden"></audio>
+    </div>
+  </div>
 
   <script src="/app.js" defer></script>
 </body>

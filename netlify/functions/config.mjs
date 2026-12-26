@@ -9,6 +9,7 @@ export default async (req) => {
   return jsonResponse({
     aiEnabled,
     audioEnabled: aiEnabled,
+    illustrationsEnabled: aiEnabled,
     accountEnabled: authEnabled(),
     voices: Object.entries(ALLOWED_VOICES).map(([id, description]) => ({ id, description })),
   });

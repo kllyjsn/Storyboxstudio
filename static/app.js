@@ -1,14 +1,16 @@
 const state = {
   currentStory: null,
-  config: { voices: [], audioEnabled: false, accountEnabled: false },
+  config: { voices: [], audioEnabled: false, illustrationsEnabled: false, accountEnabled: false },
   configError: false,
   account: null,
   preferences: null,
   cloudOwner: null,
   cloudStories: new Map(),
   generating: false,
+  repeatSubmission: false,
   approvingStory: null,
   narratingStory: null,
+  illustratingStory: null,
   audioUrl: null,
   cloudStoryIds: new Set(),
 };
@@ -18,8 +20,17 @@ const $$ = (selector) => [...document.querySelectorAll(selector)];
 const editedStoryMessage = "Edits made. Approve again to save and create audio.";
 const AUDIO_DB_NAME = "storybox-audio";
 const AUDIO_STORE_NAME = "stories";
+const ILLUSTRATION_DB_NAME = "storybox-illustrations";
+const ILLUSTRATION_STORE_NAME = "chapters";
 const libraryAudioUrls = new Set();
+const previewIllustrationUrls = new Set();
+const modalIllustrationUrls = new Set();
 let libraryRenderId = 0;
+let previewIllustrationRenderId = 0;
+let modalAudioUrl = null;
+let modalTimer = null;
+let modalState = null;
+let modalTrigger = null;
 const DEVICE_PREFERENCES_KEY = "storybox-device-preferences";
 
 function openAudioDb() {
@@ -53,6 +64,104 @@ const getLocalStoryAudio = (storyId) =>
   useAudioStore("readonly", (store) => store.get(storyId));
 const deleteLocalStoryAudio = (storyId) =>
   useAudioStore("readwrite", (store) => store.delete(storyId));
+
+function openIllustrationDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(ILLUSTRATION_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(ILLUSTRATION_STORE_NAME)) {
+        request.result.createObjectStore(ILLUSTRATION_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function useIllustrationStore(mode, operation) {
+  const db = await openIllustrationDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(ILLUSTRATION_STORE_NAME, mode);
+    const request = operation(transaction.objectStore(ILLUSTRATION_STORE_NAME));
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    transaction.oncomplete = () => db.close();
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+const illustrationKey = (storyId, index) => `${storyId}:${index}`;
+
+const saveLocalIllustration = (storyId, index, blob) =>
+  useIllustrationStore("readwrite", (store) => store.put(blob, illustrationKey(storyId, index)));
+
+const getLocalIllustration = (storyId, index) =>
+  useIllustrationStore("readonly", (store) => store.get(illustrationKey(storyId, index)));
+
+async function getStoryIllustrations(storyId, count) {
+  const results = await Promise.all(
+    Array.from({ length: count }, (_, index) => getLocalIllustration(storyId, index).catch(() => null))
+  );
+  return results;
+}
+
+async function deleteLocalStoryIllustrations(storyId) {
+  const db = await openIllustrationDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(ILLUSTRATION_STORE_NAME, "readwrite");
+    const store = transaction.objectStore(ILLUSTRATION_STORE_NAME);
+    const prefix = `${storyId}:`;
+    const cursorRequest = store.openCursor();
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result;
+      if (!cursor) return;
+      if (typeof cursor.key === "string" && cursor.key.startsWith(prefix)) {
+        cursor.delete();
+      }
+      cursor.continue();
+    };
+    cursorRequest.onerror = () => reject(cursorRequest.error);
+    transaction.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+async function compressIllustrationBlob(blob) {
+  if (typeof createImageBitmap !== "function" || typeof document === "undefined") return blob;
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const maxWidth = 1280;
+    const scale = bitmap.width > maxWidth ? maxWidth / bitmap.width : 1;
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      bitmap.close();
+      return blob;
+    }
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+    const compressed = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.84));
+    return compressed && compressed.size > 0 && compressed.size < blob.size ? compressed : blob;
+  } catch {
+    return blob;
+  }
+}
+
+function trackPilotEvent(eventName) {
+  fetch("/api/pilot-metrics", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event: eventName }),
+    keepalive: true,
+  }).catch(() => {});
+}
 
 function escapeHtml(value) {
   return String(value)
@@ -176,6 +285,7 @@ function saveStory(story) {
   localStorage.setItem("storybox-stories", JSON.stringify(retainedStories));
   stories.slice(20).forEach((evictedStory) => {
     deleteLocalStoryAudio(evictedStory.id).catch(() => {});
+    deleteLocalStoryIllustrations(evictedStory.id).catch(() => {});
   });
   return savedStory;
 }
@@ -278,7 +388,68 @@ function renderApproval(message, loading = false) {
   if (approved && audioUnavailable && !state.audioUrl) {
     setStatus($("#audio-status"), "Audio narration is not enabled on this preview yet.");
   }
+  const illustrationsUnavailable = Boolean(state.config && state.config.illustrationsEnabled === false);
+  $("#illustrate-button").disabled =
+    !approved ||
+    illustrationsUnavailable ||
+    state.generating ||
+    Boolean(state.approvingStory) ||
+    state.illustratingStory?.id === story?.id;
+  if (approved && illustrationsUnavailable && !story?.hasIllustrations) {
+    setStatus($("#illustration-status"), "Story illustrations are not enabled on this preview yet.");
+  }
   if (message !== undefined) setStatus($("#approval-status"), message, loading);
+}
+
+function clearPreviewIllustrations() {
+  previewIllustrationUrls.forEach((url) => URL.revokeObjectURL(url));
+  previewIllustrationUrls.clear();
+  const strip = $("#illustration-strip");
+  strip.innerHTML = "";
+  strip.classList.add("hidden");
+  $("#watch-storybook-button").classList.add("hidden");
+  setStatus($("#illustration-status"), "");
+}
+
+async function renderPreviewIllustrations(story) {
+  const renderId = ++previewIllustrationRenderId;
+  previewIllustrationUrls.forEach((url) => URL.revokeObjectURL(url));
+  previewIllustrationUrls.clear();
+  const strip = $("#illustration-strip");
+  strip.innerHTML = "";
+  if (!story || !story.chapters?.length) {
+    strip.classList.add("hidden");
+    $("#watch-storybook-button").classList.add("hidden");
+    return 0;
+  }
+  const blobs = await getStoryIllustrations(story.id, story.chapters.length);
+  if (renderId !== previewIllustrationRenderId || state.currentStory?.id !== story.id) return 0;
+  const paintedCount = blobs.filter(Boolean).length;
+  if (!paintedCount) {
+    strip.classList.add("hidden");
+    $("#watch-storybook-button").classList.add("hidden");
+    return 0;
+  }
+  blobs.forEach((blob, index) => {
+    if (!blob) return;
+    const url = URL.createObjectURL(blob);
+    previewIllustrationUrls.add(url);
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "illustration-thumb";
+    button.setAttribute("aria-label", `Watch from chapter ${index + 1}`);
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = `${story.chapters[index]?.title || `Chapter ${index + 1}`} illustration`;
+    const label = document.createElement("span");
+    label.textContent = `${index + 1}. ${story.chapters[index]?.title || `Chapter ${index + 1}`}`;
+    button.append(img, label);
+    button.addEventListener("click", () => openStorybookModal(state.currentStory || story, index, button));
+    strip.append(button);
+  });
+  strip.classList.remove("hidden");
+  $("#watch-storybook-button").classList.remove("hidden");
+  return paintedCount;
 }
 
 function clearAudio() {
@@ -308,8 +479,15 @@ function showAudio(blob, story, message = "Ready to listen. Play it here or down
 }
 
 function invalidateApproval(message) {
-  state.currentStory = { ...state.currentStory, approved: false, approvalToken: null, hasAudio: false };
+  state.currentStory = {
+    ...state.currentStory,
+    approved: false,
+    approvalToken: null,
+    hasAudio: false,
+    hasIllustrations: false,
+  };
   clearAudio();
+  clearPreviewIllustrations();
   renderApproval(message);
 }
 
@@ -317,6 +495,7 @@ function renderStory(story) {
   const approved = story.approved === true && typeof story.approvalToken === "string" && !!story.approvalToken;
   state.currentStory = { ...story, approved, approvalToken: approved ? story.approvalToken : null };
   clearAudio();
+  clearPreviewIllustrations();
   renderApproval(approved
     ? state.account
       ? "Saved in your private family library."
@@ -377,6 +556,14 @@ function renderStory(story) {
       }
     });
   }
+
+  if (story.hasIllustrations) {
+    renderPreviewIllustrations(story).then((count) => {
+      if (count > 0 && state.currentStory?.id === story.id) {
+        setStatus($("#illustration-status"), `${count} chapter illustration${count === 1 ? "" : "s"} ready to watch.`);
+      }
+    }).catch(() => {});
+  }
 }
 
 $("#story-title").addEventListener("input", (event) => {
@@ -398,6 +585,7 @@ async function loadConfig() {
     state.config = {
       voices: [{ id: "Kore", description: "Warm and reassuring" }],
       audioEnabled: false,
+      illustrationsEnabled: false,
       accountEnabled: false,
     };
     $("#voice-select").innerHTML = '<option value="Kore">Kore · Warm and reassuring</option>';
@@ -449,6 +637,9 @@ async function mergeCloudStories(cloudStories, cloudOwner) {
     if (!localStory || cloudUpdated >= localUpdated) {
       const sameContent = hasSameStoryContent(localStory, cloudStory);
       if (localStory?.hasAudio && !sameContent) staleAudioIds.push(cloudStory.id);
+      if (localStory?.hasIllustrations && !sameContent) {
+        deleteLocalStoryIllustrations(cloudStory.id).catch(() => {});
+      }
       stories.set(cloudStory.id, {
         ...cloudStory,
         _cloudOnly: true,
@@ -456,6 +647,7 @@ async function mergeCloudStories(cloudStories, cloudOwner) {
         _deviceCopy: localStory?._cloudOnly ? localStory._deviceCopy : localStory,
         approvalToken: cloudStory.approvalToken || (sameContent ? localStory.approvalToken : null),
         hasAudio: cloudStory.hasAudio === true || (sameContent && localStory?.hasAudio === true),
+        hasIllustrations: sameContent && localStory?.hasIllustrations === true,
       });
     }
   });
@@ -595,6 +787,7 @@ $("#generate-another").addEventListener("click", () => {
     $("#parent-confirm").scrollIntoView({ behavior: "smooth", block: "center" });
     return;
   }
+  state.repeatSubmission = true;
   $("#story-form").requestSubmit();
 });
 
@@ -671,7 +864,12 @@ $("#story-form").addEventListener("submit", async (event) => {
       nickname: payload.nickname || "",
       approved: false,
       approvalToken: null,
+      hasIllustrations: false,
     };
+    const wasRepeat = state.repeatSubmission;
+    state.repeatSubmission = false;
+    trackPilotEvent("story_created");
+    if (wasRepeat) trackPilotEvent("story_repeated");
     renderStory(story);
     try {
       await savePreferences(preferencePayload(form));
@@ -684,6 +882,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     setStatus(status, error.message);
   } finally {
     state.generating = false;
+    state.repeatSubmission = false;
     button.disabled = false;
     renderApproval();
   }
@@ -710,8 +909,10 @@ $("#approve-button").addEventListener("click", async () => {
       approved: true,
       approvalToken: result.approval_token,
       hasAudio: hasSameStoryContent(story, savedStory) && savedStory.hasAudio === true,
+      hasIllustrations: hasSameStoryContent(story, savedStory) && savedStory.hasIllustrations === true,
     };
     state.currentStory = saveStory(approvedStory);
+    trackPilotEvent("story_approved");
     if (state.account) {
       try {
         await saveCloudStory(state.currentStory);
@@ -723,7 +924,10 @@ $("#approve-button").addEventListener("click", async () => {
     } else {
       renderApproval("Approved and saved in My stories on this device.");
     }
-    if (contentChanged) await deleteStoryAudio(story.id, true).catch(() => {});
+    if (contentChanged) {
+      await deleteStoryAudio(story.id, true).catch(() => {});
+      await deleteLocalStoryIllustrations(story.id).catch(() => {});
+    }
   } catch (error) {
     if (state.currentStory === story) renderApproval(error.message);
   } finally {
@@ -765,6 +969,7 @@ $("#narrate-button").addEventListener("click", async () => {
     }
     const blob = await response.blob();
     if (!isSameApprovedStory(state.currentStory, story)) return;
+    trackPilotEvent("audio_created");
     showAudio(blob, state.currentStory);
     try {
       await saveLocalStoryAudio(story.id, blob);
@@ -804,6 +1009,323 @@ $("#narrate-button").addEventListener("click", async () => {
   }
 });
 
+$("#illustrate-button").addEventListener("click", async () => {
+  const activeStory = state.currentStory;
+  if (!activeStory?.approved || state.generating || state.illustratingStory?.id === activeStory.id) return;
+  const story = structuredClone(activeStory);
+  const status = $("#illustration-status");
+  state.illustratingStory = story;
+  renderApproval();
+
+  try {
+    let painted = 0;
+    for (let index = 0; index < story.chapters.length; index += 1) {
+      if (!isSameApprovedStory(state.currentStory, story)) return;
+      setStatus(
+        status,
+        `Painting watercolor scene ${index + 1} of ${story.chapters.length}…`,
+        true
+      );
+      const response = await fetch("/api/illustrate-chapter", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: story.title,
+          summary: story.summary,
+          visual_bible: story.visual_bible || "",
+          chapters: story.chapters,
+          chapter_index: index,
+          approval_token: story.approvalToken,
+        }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        if (!isSameApprovedStory(state.currentStory, story)) return;
+        if (response.status === 403) {
+          invalidateApproval(result.error || "Please approve the story again.");
+          return;
+        }
+        throw new Error(result.error || "We could not paint that chapter illustration.");
+      }
+      const rawBlob = await response.blob();
+      const storedBlob = await compressIllustrationBlob(rawBlob);
+      if (!isSameApprovedStory(state.currentStory, story)) return;
+      await saveLocalIllustration(story.id, index, storedBlob);
+      painted += 1;
+      await renderPreviewIllustrations(state.currentStory);
+    }
+    if (!isSameApprovedStory(state.currentStory, story)) return;
+    state.currentStory = saveStory({ ...state.currentStory, hasIllustrations: true });
+    trackPilotEvent("storybook_illustrated");
+    setStatus(
+      status,
+      `All ${painted} chapter illustrations are ready. Click Watch storybook to play with gentle motion.`
+    );
+  } catch (error) {
+    if (state.currentStory?.id === story.id) setStatus(status, error.message);
+  } finally {
+    if (state.illustratingStory?.id === story.id) state.illustratingStory = null;
+    renderApproval();
+  }
+});
+
+$("#watch-storybook-button").addEventListener("click", (event) => {
+  if (state.currentStory) openStorybookModal(state.currentStory, 0, event.currentTarget);
+});
+
+function chapterStartTimes(chapters, duration) {
+  const weights = chapters.map((chapter) => Math.max(20, (chapter.title?.length || 0) + (chapter.text?.length || 0)));
+  const total = weights.reduce((sum, w) => sum + w, 0) || 1;
+  let elapsed = 0;
+  return weights.map((weight) => {
+    const start = elapsed;
+    elapsed += (weight / total) * duration;
+    return start;
+  });
+}
+
+function stopStorybookAutoAdvance() {
+  if (modalTimer) {
+    clearInterval(modalTimer);
+    modalTimer = null;
+  }
+}
+
+function setStorybookPlaying(playing) {
+  if (!modalState) return;
+  modalState.playing = playing;
+  $("#storybook-play").textContent = playing ? "Pause" : "Play";
+  $("#storybook-image").classList.toggle("paused", !playing);
+}
+
+function renderStorybookChapter(index, { seekAudio = false } = {}) {
+  if (!modalState) return;
+  const { story, urls } = modalState;
+  const clamped = Math.max(0, Math.min(story.chapters.length - 1, index));
+  modalState.index = clamped;
+  const chapter = story.chapters[clamped];
+  $("#storybook-chapter-label").textContent = `Chapter ${clamped + 1} of ${story.chapters.length}`;
+  $("#storybook-caption-title").textContent = chapter.title || `Chapter ${clamped + 1}`;
+  $("#storybook-caption-text").textContent = chapter.text || "";
+  $("#storybook-prev").disabled = clamped === 0;
+  $("#storybook-next").disabled = clamped === story.chapters.length - 1;
+
+  $$("#storybook-dots .storybook-dot").forEach((dot, dotIndex) => {
+    dot.setAttribute("aria-selected", String(dotIndex === clamped));
+  });
+
+  const img = $("#storybook-image");
+  const fallback = $("#storybook-fallback");
+  const url = urls[clamped];
+  if (url) {
+    fallback.classList.add("hidden");
+    img.classList.remove("hidden");
+    if (img.src !== url) {
+      img.classList.add("fading");
+      window.setTimeout(() => {
+        if (!modalState || modalState.index !== clamped) return;
+        img.src = url;
+        img.alt = `${chapter.title || `Chapter ${clamped + 1}`} watercolor illustration`;
+        img.className = `storybook-image motion-${clamped % 4}${modalState.playing ? "" : " paused"}`;
+      }, 120);
+    } else {
+      img.className = `storybook-image motion-${clamped % 4}${modalState.playing ? "" : " paused"}`;
+    }
+  } else {
+    img.classList.add("hidden");
+    fallback.classList.remove("hidden");
+  }
+
+  if (seekAudio && modalState.hasAudio) {
+    const audio = $("#storybook-audio");
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      const starts = chapterStartTimes(story.chapters, audio.duration);
+      audio.currentTime = starts[clamped] || 0;
+    }
+  }
+
+  if (clamped === story.chapters.length - 1 && !modalState.completedTracked) {
+    modalState.completedTracked = true;
+    trackPilotEvent("storybook_completed");
+  }
+}
+
+async function openStorybookModal(story, startIndex = 0, triggerElement = null) {
+  closeStorybookModal();
+  modalTrigger = triggerElement;
+  const blobs = await getStoryIllustrations(story.id, story.chapters.length);
+  const urls = blobs.map((blob) => {
+    if (!blob) return null;
+    const url = URL.createObjectURL(blob);
+    modalIllustrationUrls.add(url);
+    return url;
+  });
+
+  let audioBlob = null;
+  if (story.hasAudio) {
+    audioBlob = await getStoryAudio(story.id).catch(() => null);
+  }
+  const audio = $("#storybook-audio");
+  if (audioBlob) {
+    modalAudioUrl = URL.createObjectURL(audioBlob);
+    audio.src = modalAudioUrl;
+    audio.load();
+  } else {
+    audio.removeAttribute("src");
+    audio.load();
+  }
+
+  modalState = {
+    story,
+    urls,
+    index: startIndex,
+    playing: false,
+    hasAudio: Boolean(audioBlob),
+    completedTracked: false,
+  };
+
+  $("#storybook-title").textContent = story.title;
+  $("#storybook-dots").innerHTML = story.chapters.map((_, i) => `
+    <button type="button" class="storybook-dot" role="tab" aria-selected="false" data-storybook-dot="${i}">
+      Chapter ${i + 1}
+    </button>
+  `).join("");
+  $$("#storybook-dots .storybook-dot").forEach((dot) => {
+    dot.addEventListener("click", () => {
+      renderStorybookChapter(Number(dot.dataset.storybookDot), { seekAudio: true });
+    });
+  });
+
+  $("#storybook-caption").classList.remove("hidden");
+  $("#toggle-captions").textContent = "Hide text";
+  $("#video-interest-yes").disabled = false;
+  $("#video-interest-no").disabled = false;
+  setStatus($("#video-interest-status"), "");
+  setStatus(
+    $("#storybook-status"),
+    modalState.hasAudio
+      ? "Synced with your saved narration. Press Play to watch and listen together."
+      : "Read-aloud picture book mode. Press Play for gentle page turns, or add narration in Create."
+  );
+
+  $("#storybook-modal").classList.remove("hidden");
+  document.body.style.overflow = "hidden";
+  renderStorybookChapter(startIndex);
+  $("#close-storybook").focus();
+}
+
+function closeStorybookModal() {
+  stopStorybookAutoAdvance();
+  const audio = $("#storybook-audio");
+  if (audio) {
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+  }
+  if (modalAudioUrl) {
+    URL.revokeObjectURL(modalAudioUrl);
+    modalAudioUrl = null;
+  }
+  modalIllustrationUrls.forEach((url) => URL.revokeObjectURL(url));
+  modalIllustrationUrls.clear();
+  modalState = null;
+  $("#storybook-modal").classList.add("hidden");
+  document.body.style.overflow = "";
+  if (modalTrigger && typeof modalTrigger.focus === "function") {
+    modalTrigger.focus();
+  }
+  modalTrigger = null;
+}
+
+$("#close-storybook").addEventListener("click", closeStorybookModal);
+$("#storybook-modal").addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) closeStorybookModal();
+});
+document.addEventListener("keydown", (event) => {
+  if (!modalState) return;
+  if (event.key === "Escape") closeStorybookModal();
+  if (event.key === "ArrowLeft") renderStorybookChapter(modalState.index - 1, { seekAudio: true });
+  if (event.key === "ArrowRight") renderStorybookChapter(modalState.index + 1, { seekAudio: true });
+});
+
+$("#storybook-prev").addEventListener("click", () => {
+  if (modalState) renderStorybookChapter(modalState.index - 1, { seekAudio: true });
+});
+$("#storybook-next").addEventListener("click", () => {
+  if (modalState) renderStorybookChapter(modalState.index + 1, { seekAudio: true });
+});
+$("#toggle-captions").addEventListener("click", () => {
+  const hidden = $("#storybook-caption").classList.toggle("hidden");
+  $("#toggle-captions").textContent = hidden ? "Show text" : "Hide text";
+});
+
+$("#storybook-play").addEventListener("click", async () => {
+  if (!modalState) return;
+  if (modalState.playing) {
+    stopStorybookAutoAdvance();
+    if (modalState.hasAudio) $("#storybook-audio").pause();
+    setStorybookPlaying(false);
+    return;
+  }
+  if (modalState.hasAudio) {
+    const audio = $("#storybook-audio");
+    try {
+      await audio.play();
+      setStorybookPlaying(true);
+    } catch {
+      setStatus($("#storybook-status"), "Playback could not start automatically. Press Play again.");
+    }
+  } else {
+    setStorybookPlaying(true);
+    stopStorybookAutoAdvance();
+    modalTimer = window.setInterval(() => {
+      if (!modalState || !modalState.playing) return;
+      if (modalState.index < modalState.story.chapters.length - 1) {
+        renderStorybookChapter(modalState.index + 1);
+      } else {
+        stopStorybookAutoAdvance();
+        setStorybookPlaying(false);
+      }
+    }, 10000);
+  }
+});
+
+$("#storybook-audio").addEventListener("timeupdate", () => {
+  if (!modalState || !modalState.hasAudio) return;
+  const audio = $("#storybook-audio");
+  if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
+  const starts = chapterStartTimes(modalState.story.chapters, audio.duration);
+  let active = 0;
+  for (let i = 0; i < starts.length; i += 1) {
+    if (audio.currentTime >= starts[i]) active = i;
+  }
+  if (active !== modalState.index) renderStorybookChapter(active);
+});
+
+$("#storybook-audio").addEventListener("ended", () => {
+  if (!modalState) return;
+  setStorybookPlaying(false);
+  if (!modalState.completedTracked) {
+    modalState.completedTracked = true;
+    trackPilotEvent("storybook_completed");
+  }
+});
+
+function submitVideoInterest(interested) {
+  trackPilotEvent(interested ? "video_interest_yes" : "video_interest_no");
+  $("#video-interest-yes").disabled = true;
+  $("#video-interest-no").disabled = true;
+  setStatus(
+    $("#video-interest-status"),
+    interested
+      ? "Thanks — we counted your vote for full motion-picture stories in the free pilot."
+      : "Thanks — we counted your vote that the animated storybook is enough."
+  );
+}
+
+$("#video-interest-yes").addEventListener("click", () => submitVideoInterest(true));
+$("#video-interest-no").addEventListener("click", () => submitVideoInterest(false));
+
 function clearLibraryAudioUrls() {
   libraryAudioUrls.forEach((url) => URL.revokeObjectURL(url));
   libraryAudioUrls.clear();
@@ -827,11 +1349,17 @@ async function renderLibrary() {
       <p>${escapeHtml(story.summary)}</p>
       ${story.hasAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
       <div class="library-actions">
+        ${story.hasIllustrations ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
         <button class="text-button" data-open-story="${story.id}">Open story</button>
         <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
       </div>
     </article>
   `).join("");
+
+  $$("[data-watch-story]").forEach((button) => button.addEventListener("click", () => {
+    const story = stories.find((item) => item.id === button.dataset.watchStory);
+    if (story) openStorybookModal(story, 0, button);
+  }));
 
   $$("[data-open-story]").forEach((button) => button.addEventListener("click", () => {
     const story = stories.find((item) => item.id === button.dataset.openStory);
@@ -858,11 +1386,14 @@ async function renderLibrary() {
     if (state.currentStory?.id === button.dataset.deleteStory) {
       state.currentStory = null;
       state.narratingStory = null;
+      state.illustratingStory = null;
       clearAudio();
+      clearPreviewIllustrations();
       $("#story-preview").classList.add("hidden");
       $("#empty-preview").classList.remove("hidden");
     }
     deleteLocalStoryAudio(button.dataset.deleteStory).catch(() => {});
+    deleteLocalStoryIllustrations(button.dataset.deleteStory).catch(() => {});
     state.cloudStoryIds.delete(button.dataset.deleteStory);
     state.cloudStories.delete(button.dataset.deleteStory);
     renderLibrary();

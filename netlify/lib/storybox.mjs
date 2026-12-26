@@ -15,6 +15,10 @@ const RATE_LIMIT_MAX = Number.parseInt(process.env.RATE_LIMIT_MAX || "12", 10) |
 const APPROVAL_TOKEN_TTL = Number.parseInt(process.env.APPROVAL_TOKEN_TTL || String(60 * 60 * 24), 10) || 86400;
 const STORY_MODEL = process.env.STORY_MODEL || "google/gemini-3.8-flash";
 const TTS_MODEL = process.env.TTS_MODEL || "google/gemini-3.8-flash-lite-tts";
+const IMAGE_MODEL = process.env.IMAGE_MODEL || "google/gemini-2.5-flash-image";
+const ILLUSTRATION_RATE_LIMIT_MAX =
+  Number.parseInt(process.env.ILLUSTRATION_RATE_LIMIT_MAX || "24", 10) || 24;
+const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 function getOpenRouterBaseUrl() {
   if (process.env.NODE_ENV === "test" && process.env.OPENROUTER_BASE_URL) {
@@ -30,6 +34,7 @@ const OPENAI_STORY_SCHEMA = {
     summary: { type: "string" },
     estimated_minutes: { type: "integer" },
     parent_note: { type: "string" },
+    visual_bible: { type: "string" },
     chapters: {
       type: "array",
       items: {
@@ -43,7 +48,7 @@ const OPENAI_STORY_SCHEMA = {
       },
     },
   },
-  required: ["title", "summary", "estimated_minutes", "parent_note", "chapters"],
+  required: ["title", "summary", "estimated_minutes", "parent_note", "visual_bible", "chapters"],
   additionalProperties: false,
 };
 
@@ -72,21 +77,29 @@ export function jsonResponse(data, status = 200) {
   });
 }
 
-export function checkRateLimit(req, context) {
+export function checkRateLimit(req, context, { bucketName = "default", max = RATE_LIMIT_MAX } = {}) {
   const ip =
     context?.ip ||
     (req.headers.get("x-nf-client-connection-ip") || "").trim() ||
     (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() ||
     "unknown";
+  const key = `${bucketName}:${ip}`;
   const now = Date.now();
-  const bucket = (requestTimes.get(ip) || []).filter((ts) => ts >= now - RATE_LIMIT_WINDOW_MS);
-  if (bucket.length >= RATE_LIMIT_MAX) {
-    requestTimes.set(ip, bucket);
+  const bucket = (requestTimes.get(key) || []).filter((ts) => ts >= now - RATE_LIMIT_WINDOW_MS);
+  if (bucket.length >= max) {
+    requestTimes.set(key, bucket);
     return false;
   }
   bucket.push(now);
-  requestTimes.set(ip, bucket);
+  requestTimes.set(key, bucket);
   return true;
+}
+
+export function checkIllustrationRateLimit(req, context) {
+  return checkRateLimit(req, context, {
+    bucketName: "illustrate",
+    max: ILLUSTRATION_RATE_LIMIT_MAX,
+  });
 }
 
 export async function parseJsonBody(req) {
@@ -222,6 +235,7 @@ export function demoStory(nickname, interests, lesson, minutes) {
     summary: `A gentle adventure about ${interest} and discovering that ${moral}.`,
     estimated_minutes: 3,
     parent_note: "3-minute preview story (live AI story generation is not enabled on this preview yet). Review before sharing with your child.",
+    visual_bible: `Cold-press watercolor picture book world. ${hero} wears a cozy mustard knit cardigan, rolled denim cuffs, and brown boots, carrying a small brass lantern beside a glowing little beetle companion in soft sage-and-amber twilight.`,
     chapters: [
       {
         title: "A curious glow",
@@ -261,6 +275,7 @@ export function buildStoryPrompt({ nickname, age, interests, characters, lesson,
     "- Write for listening: natural sentences, light dialogue, no stage directions, and no lists.",
     "- Split the story into 3 to 5 useful audio chapters. Do not use markdown.",
     "- The parent_note must briefly identify any moment a parent may want to review.",
+    "- The visual_bible must be 2-3 sentences describing consistent visual details for the main character(s), clothing or colors, companions, and setting palette so chapter illustrations match across the whole book. Include no personal identifying details.",
   ].join("\n");
 }
 
@@ -329,7 +344,66 @@ export async function openrouterStory(prompt) {
   return {
     ...story,
     title: cleanText(story.title, 100) || "Untitled Story",
+    visual_bible: cleanText(story.visual_bible, 600),
     chapters: boundedChapters,
+  };
+}
+
+export function buildIllustrationPrompt({
+  title,
+  summary,
+  visualBible,
+  chapterTitle,
+  chapterText,
+  chapterIndex,
+  totalChapters,
+}) {
+  const safeTitle = cleanText(title, 100) || "Children's Story";
+  const safeSummary = cleanText(summary, 300);
+  const safeBible = cleanText(visualBible, 600);
+  const safeChapterTitle = cleanText(chapterTitle, 100);
+  const safeExcerpt = cleanText(chapterText, 500);
+  const continuity = safeBible
+    ? `Consistent character and world guide (keep exact same character design, clothing, colors, and palette across all chapters): ${safeBible}`
+    : `Consistent story world: ${safeSummary || safeTitle}`;
+
+  return [
+    "Create a warm, hand-painted cold-press watercolor children's picture-book illustration in 16:9 widescreen composition.",
+    "Art style: classic storybook watercolor and soft gouache on textured cream paper, gentle natural lighting, rounded expressive characters, calm cozy mood, uncluttered composition.",
+    "Rules: strictly child-safe, wholesome, no text, no letters, no captions, no speech bubbles, no watermarks, no copyrighted characters.",
+    continuity,
+    `Scene (chapter ${chapterIndex + 1} of ${totalChapters} — ${safeChapterTitle || `Chapter ${chapterIndex + 1}`}): ${safeExcerpt}`,
+  ].join("\n\n");
+}
+
+export async function openrouterIllustration(prompt) {
+  const response = await fetch(`${getOpenRouterBaseUrl()}/images`, {
+    method: "POST",
+    headers: openrouterHeaders(),
+    body: JSON.stringify({
+      model: IMAGE_MODEL,
+      prompt,
+      aspect_ratio: "16:9",
+      response_format: "b64_json",
+    }),
+  });
+  if (!response.ok) {
+    console.warn("OpenRouter illustration request failed:", response.status);
+    if (response.status === 401 || response.status === 402 || response.status === 403) {
+      throw new Error("The illustration provider key is invalid or out of credits. Check OPENROUTER_API_KEY in Netlify.");
+    }
+    throw new Error("The illustrator is taking a break. Please try again.");
+  }
+  const data = await response.json();
+  const item = Array.isArray(data?.data) ? data.data[0] : null;
+  const b64 = typeof item?.b64_json === "string" ? item.b64_json : "";
+  const mediaType = ALLOWED_IMAGE_TYPES.has(item?.media_type) ? item.media_type : "image/png";
+  if (!b64) {
+    throw new Error("The illustration came back incomplete. Please try again.");
+  }
+  return {
+    bytes: Buffer.from(b64, "base64"),
+    mediaType,
   };
 }
 

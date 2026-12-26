@@ -349,7 +349,7 @@ def secure_headers(response):
     response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=()"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; style-src 'self'; script-src 'self'; "
-        "img-src 'self' data:; media-src 'self' blob:; connect-src 'self'"
+        "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'"
     )
     return response
 

@@ -1,0 +1,85 @@
+import {
+  buildIllustrationPrompt,
+  checkIllustrationRateLimit,
+  cleanText,
+  getOpenRouterKey,
+  jsonResponse,
+  normalizeStoryForNarration,
+  openrouterIllustration,
+  parseJsonBody,
+  storyDigest,
+  verifyApprovalToken,
+} from "../lib/storybox.mjs";
+
+export default async (req, context) => {
+  if (req.method !== "POST") {
+    return jsonResponse({ error: "Method not allowed." }, 405);
+  }
+  if (!checkIllustrationRateLimit(req, context)) {
+    return jsonResponse({ error: "You have reached the hourly illustration limit. Try again later." }, 429);
+  }
+
+  const parsed = await parseJsonBody(req);
+  if (parsed.error) return parsed.error;
+  const body = parsed.body || {};
+
+  let normalized;
+  try {
+    normalized = normalizeStoryForNarration(body.title, body.chapters);
+  } catch (err) {
+    return jsonResponse({ error: err.message }, 400);
+  }
+
+  const chapterIndex = Number(body.chapter_index);
+  if (!Number.isInteger(chapterIndex) || chapterIndex < 0 || chapterIndex >= normalized.chapters.length) {
+    return jsonResponse({ error: "Choose a valid chapter to illustrate." }, 400);
+  }
+
+  const approvalToken = body.approval_token;
+  if (approvalToken === undefined || approvalToken === null || approvalToken === "") {
+    return jsonResponse({ error: "Approve the story before illustrating chapters." }, 403);
+  }
+  if (!verifyApprovalToken(approvalToken, storyDigest(normalized.title, normalized.chapters))) {
+    return jsonResponse(
+      { error: "Story approval is invalid or expired. Please approve the story again." },
+      403
+    );
+  }
+
+  if (!getOpenRouterKey()) {
+    return jsonResponse(
+      { error: "Story illustrations are not enabled on this preview yet." },
+      503
+    );
+  }
+
+  try {
+    const chapter = normalized.chapters[chapterIndex];
+    const prompt = buildIllustrationPrompt({
+      title: normalized.title,
+      summary: cleanText(body.summary, 300),
+      visualBible: cleanText(body.visual_bible, 600),
+      chapterTitle: chapter.title,
+      chapterText: chapter.text,
+      chapterIndex,
+      totalChapters: normalized.chapters.length,
+    });
+    const { bytes, mediaType } = await openrouterIllustration(prompt);
+    return new Response(bytes, {
+      status: 200,
+      headers: {
+        "Content-Type": mediaType,
+        "Cache-Control": "no-store",
+      },
+    });
+  } catch (err) {
+    return jsonResponse(
+      { error: err?.message || "The illustration could not be created. Please try again." },
+      502
+    );
+  }
+};
+
+export const config = {
+  path: "/api/illustrate-chapter",
+};
