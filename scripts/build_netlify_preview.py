@@ -198,7 +198,13 @@ index_path.write_text(index, encoding="utf-8")
   }
 
   .workspace {
+    display: flex;
+    flex-direction: column;
     margin-top: 24px;
+  }
+
+  .preview-panel {
+    order: -1;
   }
 }
 
@@ -221,14 +227,6 @@ index_path.write_text(index, encoding="utf-8")
     font-size: 12px;
   }
 
-  .workspace {
-    display: flex;
-    flex-direction: column;
-  }
-
-  .preview-panel {
-    order: -1;
-  }
 }
 """.strip()
     + "\n",
