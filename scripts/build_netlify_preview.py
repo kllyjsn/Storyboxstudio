@@ -62,6 +62,33 @@ preview_copy = {
 }
 for current, replacement in preview_copy.items():
     index = index.replace(current, replacement)
+index = index.replace(
+    '<form id="story-form" class="story-form">',
+    '<form id="story-form" class="story-form">\n'
+    '          <fieldset class="netlify-preview-controls" disabled>',
+    1,
+)
+index = index.replace(
+    "        </form>",
+    "          </fieldset>\n"
+    "        </form>",
+    1,
+)
+index = re.sub(
+    r'<div class="empty-preview" id="empty-preview">.*?</div>\s*'
+    r'(?=<div class="story-preview hidden")',
+    """
+<div class="empty-preview static-story-sample" id="empty-preview">
+            <p class="eyebrow">Editorial story sample</p>
+            <h2>Mara and the Moonlit Map</h2>
+            <p>Mara found a silver map tucked beneath the porch swing. It showed one winding path, one sleepy pond, and a tiny star beside the words: “Bring a brave friend.”</p>
+            <p>She packed two oat biscuits and called Pip, the terrier next door. Together they followed the fireflies until the path ended at a boat no bigger than a bathtub.</p>
+            <p><strong>Chapter 1 of 4</strong> · A short example of the parent-reviewed story experience.</p>
+          </div>""".strip(),
+    index,
+    count=1,
+    flags=re.DOTALL,
+)
 index_path.write_text(index, encoding="utf-8")
 
 (OUTPUT / "netlify-preview.css").write_text(
@@ -134,6 +161,26 @@ index_path.write_text(index, encoding="utf-8")
 
 .workspace {
   margin-top: 24px;
+}
+
+.netlify-preview-controls {
+  min-inline-size: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.static-story-sample {
+  align-items: flex-start;
+  text-align: left;
+}
+
+.static-story-sample .eyebrow {
+  margin-bottom: 4px;
+}
+
+.static-story-sample p {
+  max-width: 44ch;
 }
 
 @media (max-width: 900px) {
