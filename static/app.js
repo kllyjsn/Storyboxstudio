@@ -1,6 +1,6 @@
 const state = {
   currentStory: null,
-  config: { voices: [] },
+  config: { voices: [], audioEnabled: false },
   generating: false,
   approvingStory: null,
   narratingStory: null,
@@ -143,12 +143,16 @@ $("#story-title").addEventListener("input", (event) => {
 async function loadConfig() {
   try {
     const response = await fetch("/api/config");
+    if (!response.ok) throw new Error("Configuration unavailable.");
     state.config = await response.json();
     $("#voice-select").innerHTML = state.config.voices.map((voice) =>
       `<option value="${escapeHtml(voice.id)}">${escapeHtml(voice.id)} · ${escapeHtml(voice.description)}</option>`
     ).join("");
   } catch {
+    state.config = { voices: [{ id: "Kore", description: "Warm and reassuring" }], audioEnabled: false };
     $("#voice-select").innerHTML = '<option value="Kore">Kore · Warm and reassuring</option>';
+  } finally {
+    renderApproval();
   }
 }
 
