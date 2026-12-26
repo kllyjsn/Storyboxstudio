@@ -25,12 +25,13 @@ export default async (req) => {
   try {
     if (req.method === "GET") {
       const stories = await listCloudStories(auth.user.id);
+      const issuedAt = Math.floor(Date.now() / 1000);
       const authorizedStories = stories.map((story) => {
         if (!story.approved) return story;
         const normalized = normalizeStoryForNarration(story.title, story.chapters);
         return {
           ...story,
-          approvalToken: issueApprovalToken(storyDigest(normalized.title, normalized.chapters)),
+          approvalToken: issueApprovalToken(storyDigest(normalized.title, normalized.chapters), issuedAt),
         };
       });
       return withRefreshedSession(jsonResponse({ stories: authorizedStories }), auth);
