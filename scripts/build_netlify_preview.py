@@ -1,4 +1,5 @@
 from pathlib import Path
+import re
 import shutil
 
 
@@ -28,9 +29,24 @@ index = index.replace(
     1,
 )
 index = index.replace(
-    '<script src="/app.js"></script>',
-    '<script src="/app.js"></script>\n'
-    '  <script src="/netlify-preview.js"></script>',
+    '<script src="/app.js" defer></script>',
+    '<script src="/app.js" defer></script>\n'
+    '  <script src="/netlify-preview.js" defer></script>',
+)
+index = re.sub(
+    r'<div class="hero-art">.*?</div>\s*</div>\s*(?=<div class="netlify-preview-note")',
+    '<div class="hero-art" role="img" aria-label="Abstract Storybox Studio editorial graphic"></div>\n'
+    '      </div>\n\n      ',
+    index,
+    count=1,
+    flags=re.DOTALL,
+)
+index = re.sub(
+    r'\s*<section class="watercolor-showcase".*?</section>',
+    "",
+    index,
+    count=1,
+    flags=re.DOTALL,
 )
 preview_copy = {
     "Create original, narrated stories for the audio player your child already loves.":
@@ -116,6 +132,10 @@ index_path.write_text(index, encoding="utf-8")
   color: #17243b;
 }
 
+.workspace {
+  margin-top: 24px;
+}
+
 @media (max-width: 900px) {
   .hero {
     grid-template-columns: 1fr;
@@ -128,6 +148,10 @@ index_path.write_text(index, encoding="utf-8")
   .netlify-preview-note {
     margin-right: 20px;
     margin-left: 20px;
+  }
+
+  .workspace {
+    margin-top: 24px;
   }
 }
 
