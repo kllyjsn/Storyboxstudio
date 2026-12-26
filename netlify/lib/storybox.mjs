@@ -17,7 +17,10 @@ const STORY_MODEL = process.env.STORY_MODEL || "google/gemini-3.8-flash";
 const TTS_MODEL = process.env.TTS_MODEL || "google/gemini-3.8-flash-lite-tts";
 
 function getOpenRouterBaseUrl() {
-  return (process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").trim().replace(/\/+$/, "");
+  if (process.env.NODE_ENV === "test" && process.env.OPENROUTER_BASE_URL) {
+    return process.env.OPENROUTER_BASE_URL.trim().replace(/\/+$/, "");
+  }
+  return "https://openrouter.ai/api/v1";
 }
 
 const OPENAI_STORY_SCHEMA = {

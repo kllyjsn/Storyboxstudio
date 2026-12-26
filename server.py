@@ -517,10 +517,7 @@ def narrate():
     try:
         transcript = "\n\n".join(f"{chapter['title']}. {chapter['text']}" for chapter in chapters if chapter["text"])
         if OPENROUTER_API_KEY:
-            try:
-                audio = openrouter_audio(transcript, voice)
-            except RuntimeError:
-                audio = piper_audio(transcript)
+            audio = openrouter_audio(transcript, voice)
         elif GEMINI_API_KEY:
             payload = {
                 "contents": [{"role": "user", "parts": [{"text": transcript}]}],
@@ -535,6 +532,8 @@ def narrate():
             part = result["candidates"][0]["content"]["parts"][0]
             inline_data = part.get("inlineData") or part.get("inline_data")
             audio = base64.b64decode(inline_data["data"])
+        elif voice == "Charon":
+            raise RuntimeError("Gentle British Storyteller requires remote narration.")
         else:
             audio = piper_audio(transcript)
         safe_title = re.sub(r"[^a-zA-Z0-9]+", "-", title).strip("-").lower() or "story"

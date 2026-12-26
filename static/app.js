@@ -82,7 +82,11 @@ function getStories() {
 function saveStory(story) {
   const stories = getStories().filter((item) => item.id !== story.id);
   stories.unshift(story);
-  localStorage.setItem("storybox-stories", JSON.stringify(stories.slice(0, 20)));
+  const retainedStories = stories.slice(0, 20);
+  localStorage.setItem("storybox-stories", JSON.stringify(retainedStories));
+  stories.slice(20).forEach((evictedStory) => {
+    deleteStoryAudio(evictedStory.id).catch(() => {});
+  });
 }
 
 function hasSameStoryContent(left, right) {
@@ -107,7 +111,7 @@ function renderApproval(message, loading = false) {
   approveButton.classList.toggle("secondary-button", Boolean(approved));
   approveButton.disabled = !story || state.generating || approved || state.approvingStory === story;
   const audioUnavailable = Boolean(state.config && state.config.audioEnabled === false);
-  $("#narrate-button").disabled = !approved || audioUnavailable || state.generating || state.narratingStory?.id === story?.id;
+  $("#narrate-button").disabled = !approved || audioUnavailable || state.generating || Boolean(state.approvingStory) || state.narratingStory?.id === story?.id;
   if (approved && audioUnavailable && !state.audioUrl) {
     setStatus($("#audio-status"), "Audio narration is not enabled on this preview yet.");
   }
@@ -293,6 +297,7 @@ $("#approve-button").addEventListener("click", async () => {
     if (state.currentStory !== story) return;
     if (!response.ok || !result.approval_token) throw new Error(result.error || "We could not approve the story.");
     const savedStory = getStories().find((item) => item.id === story.id);
+    const contentChanged = Boolean(savedStory) && !hasSameStoryContent(story, savedStory);
     const approvedStory = {
       ...story,
       approved: true,
@@ -302,6 +307,7 @@ $("#approve-button").addEventListener("click", async () => {
     saveStory(approvedStory);
     state.currentStory = approvedStory;
     renderApproval("Approved and saved in My stories on this device.");
+    if (contentChanged) await deleteStoryAudio(story.id).catch(() => {});
   } catch (error) {
     if (state.currentStory === story) renderApproval(error.message);
   } finally {
@@ -346,7 +352,7 @@ $("#narrate-button").addEventListener("click", async () => {
     try {
       await saveStoryAudio(story.id, blob);
     } catch {
-      if (state.currentStory === story) {
+      if (isSameApprovedStory(state.currentStory, story)) {
         setStatus(status, "Ready to listen and download, but this browser could not save the audio in My stories.");
       }
       return;
