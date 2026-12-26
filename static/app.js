@@ -10,6 +10,42 @@ const state = {
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const editedStoryMessage = "Edits made. Approve again to save and create audio.";
+const AUDIO_DB_NAME = "storybox-audio";
+const AUDIO_STORE_NAME = "stories";
+const libraryAudioUrls = new Set();
+let libraryRenderId = 0;
+
+function openAudioDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(AUDIO_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(AUDIO_STORE_NAME)) {
+        request.result.createObjectStore(AUDIO_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function useAudioStore(mode, operation) {
+  const db = await openAudioDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(AUDIO_STORE_NAME, mode);
+    const request = operation(transaction.objectStore(AUDIO_STORE_NAME));
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    transaction.oncomplete = () => db.close();
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+const saveStoryAudio = (storyId, blob) =>
+  useAudioStore("readwrite", (store) => store.put(blob, storyId));
+const getStoryAudio = (storyId) =>
+  useAudioStore("readonly", (store) => store.get(storyId));
+const deleteStoryAudio = (storyId) =>
+  useAudioStore("readwrite", (store) => store.delete(storyId));
 
 function escapeHtml(value) {
   return String(value)
@@ -79,6 +115,18 @@ function clearAudio() {
   setStatus($("#audio-status"), "");
 }
 
+function showAudio(blob, story, message = "Ready to listen. Play it here or download the WAV.") {
+  clearAudio();
+  state.audioUrl = URL.createObjectURL(blob);
+  $("#audio-player").src = state.audioUrl;
+  const download = $("#download-audio-button");
+  download.href = state.audioUrl;
+  const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
+  download.download = `${filename}.wav`;
+  $("#audio-result").classList.remove("hidden");
+  setStatus($("#audio-status"), message);
+}
+
 function invalidateApproval(message) {
   state.currentStory = { ...state.currentStory, approved: false, approvalToken: null };
   clearAudio();
@@ -133,6 +181,18 @@ function renderStory(story) {
       button.querySelector(".toggle").textContent = open ? "−" : "+";
     });
   });
+
+  if (story.hasAudio) {
+    getStoryAudio(story.id).then((blob) => {
+      if (blob && state.currentStory?.id === story.id) {
+        showAudio(blob, state.currentStory, "Saved audio is ready to play or download.");
+      }
+    }).catch(() => {
+      if (state.currentStory?.id === story.id) {
+        setStatus($("#audio-status"), "Saved audio could not be opened on this device.");
+      }
+    });
+  }
 }
 
 $("#story-title").addEventListener("input", (event) => {
@@ -262,30 +322,35 @@ $("#narrate-button").addEventListener("click", async () => {
     }
     const blob = await response.blob();
     if (state.currentStory !== story) return;
-    state.audioUrl = URL.createObjectURL(blob);
-    $("#audio-player").src = state.audioUrl;
-    const download = $("#download-audio-button");
-    download.href = state.audioUrl;
-    const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
-    download.download = `${filename}.wav`;
-    $("#audio-result").classList.remove("hidden");
-    setStatus(status, "Ready to listen. Play it here or download the WAV.");
+    await saveStoryAudio(story.id, blob);
+    const storyWithAudio = { ...story, hasAudio: true };
+    state.currentStory = storyWithAudio;
+    saveStory(storyWithAudio);
+    showAudio(blob, storyWithAudio);
   } catch (error) {
-    if (state.currentStory === story) setStatus(status, error.message);
+    if (state.currentStory?.id === story.id) setStatus(status, error.message);
   } finally {
     if (state.narratingStory === story) state.narratingStory = null;
     renderApproval();
   }
 });
 
-function renderLibrary() {
+function clearLibraryAudioUrls() {
+  libraryAudioUrls.forEach((url) => URL.revokeObjectURL(url));
+  libraryAudioUrls.clear();
+}
+
+async function renderLibrary() {
+  clearLibraryAudioUrls();
+  const renderId = ++libraryRenderId;
   const stories = getStories();
   $("#empty-library").classList.toggle("hidden", stories.length > 0);
-  $("#library-grid").innerHTML = stories.map((story) => `
+  $("#library-grid").innerHTML = stories.map((story, index) => `
     <article class="library-card">
       <small>${story.estimated_minutes || 5} minute story</small>
       <h2>${escapeHtml(story.title)}</h2>
       <p>${escapeHtml(story.summary)}</p>
+      ${story.hasAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
       <div class="library-actions">
         <button class="text-button" data-open-story="${story.id}">Open story</button>
         <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
@@ -305,7 +370,26 @@ function renderLibrary() {
   $$("[data-delete-story]").forEach((button) => button.addEventListener("click", () => {
     const remaining = getStories().filter((item) => item.id !== button.dataset.deleteStory);
     localStorage.setItem("storybox-stories", JSON.stringify(remaining));
+    deleteStoryAudio(button.dataset.deleteStory).catch(() => {});
     renderLibrary();
+  }));
+
+  await Promise.all(stories.map(async (story, index) => {
+    if (!story.hasAudio) return;
+    const container = $(`#library-audio-${index}`);
+    try {
+      const blob = await getStoryAudio(story.id);
+      if (!blob || renderId !== libraryRenderId || !container) return;
+      const url = URL.createObjectURL(blob);
+      libraryAudioUrls.add(url);
+      const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
+      container.innerHTML = `
+        <audio controls preload="metadata" src="${url}" aria-label="Play ${escapeHtml(story.title)}"></audio>
+        <a class="secondary-button compact button-link" href="${url}" download="${escapeHtml(filename)}.wav">Download WAV</a>
+      `;
+    } catch {
+      if (container) container.textContent = "Saved audio could not be opened on this device.";
+    }
   }));
 }
 
