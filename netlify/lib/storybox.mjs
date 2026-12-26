@@ -311,7 +311,23 @@ export async function openrouterStory(prompt) {
   if (!Array.isArray(story?.chapters) || story.chapters.length === 0) {
     throw new Error("The story came back incomplete. Please try again.");
   }
-  return story;
+  let remainingChars = 30000;
+  const boundedChapters = story.chapters.slice(0, 6).map((chapter) => {
+    const text = cleanText(chapter?.text, Math.min(12000, Math.max(0, remainingChars)));
+    remainingChars -= text.length;
+    return {
+      title: cleanText(chapter?.title, 100),
+      text,
+    };
+  }).filter((chapter) => chapter.text.length > 0);
+  if (boundedChapters.length === 0) {
+    throw new Error("The story came back incomplete. Please try again.");
+  }
+  return {
+    ...story,
+    title: cleanText(story.title, 100) || "Untitled Story",
+    chapters: boundedChapters,
+  };
 }
 
 export async function openrouterAudio(transcript, voice) {
