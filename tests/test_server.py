@@ -24,13 +24,18 @@ class StoryboxServerTests(unittest.TestCase):
             response.close()
 
     def test_homepage_watercolor_assets_serve(self):
-        manifest_resp = self.client.get("/art/provenance.json")
-        self.assertEqual(manifest_resp.status_code, 200)
-        manifest = manifest_resp.get_json()
-        manifest_resp.close()
+        import json
+        from pathlib import Path
+
+        manifest_path = Path(server.BASE_DIR) / "docs" / "art-provenance.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual(manifest["status"], "internal_concept_preview_only")
         self.assertFalse(manifest["public_launch_cleared"])
         self.assertEqual(len(manifest["assets"]), 6)
+
+        not_public = self.client.get("/art/provenance.json")
+        self.assertEqual(not_public.status_code, 404)
+        not_public.close()
 
         for entry in manifest["assets"]:
             path = "/" + entry["file"].removeprefix("static/")
