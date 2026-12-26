@@ -7,109 +7,121 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / "static"
 OUTPUT = ROOT / "netlify-dist"
 
-if OUTPUT.exists():
-    shutil.rmtree(OUTPUT)
+def replace_once(text: str, old: str, new: str) -> str:
+    if old not in text:
+        raise RuntimeError(f"Expected markup not found: {old!r}")
+    return text.replace(old, new, 1)
 
-shutil.copytree(
-    SOURCE,
-    OUTPUT,
-    ignore=shutil.ignore_patterns("art", "privacy.html", "terms.html", "app.js"),
-)
 
-index_path = OUTPUT / "index.html"
-index = index_path.read_text(encoding="utf-8")
-index = index.replace(
-    '<link rel="stylesheet" href="/styles.css">',
-    '<link rel="stylesheet" href="/styles.css">\n'
-    '  <link rel="stylesheet" href="/netlify-preview.css">',
-)
-index = index.replace(
-    "  <main>",
-    '  <main>\n'
-    '    <div class="netlify-preview-note" role="status">\n'
-    '      <strong>Design preview</strong>\n'
-    '      <span>Story creation, audio, policies, and commerce are not enabled on this public preview.</span>\n'
-    '    </div>',
-    1,
-)
-index = index.replace(
-    '<script src="/app.js" defer></script>',
-    '<script src="/netlify-preview.js" defer></script>',
-)
-index = re.sub(
-    r'<div class="hero-art">.*?</div>\s*</div>\s*(?=<div class="workspace")',
-    '<div class="hero-art" role="img" aria-label="Abstract Storybox Studio editorial graphic"></div>\n'
-    '      </div>\n\n      ',
-    index,
-    count=1,
-    flags=re.DOTALL,
-)
-index = re.sub(
-    r'\s*<section class="watercolor-showcase".*?</section>',
-    "",
-    index,
-    count=1,
-    flags=re.DOTALL,
-)
-preview_copy = {
-    "Create original, narrated stories for the audio player your child already loves.":
-        "Preview the Storybox Studio design for parent-reviewed family audio stories.",
-    '<p class="eyebrow">A story made for tonight</p>':
-        '<p class="eyebrow">Design preview · In development</p>',
-    "You set the ingredients. Storybox writes and narrates an original adventure, ready for a Creative Tonie, Yoto card, or bedtime speaker—with printable watercolor picture books on the way.":
-        "Preview the parent-led experience we’re building for original family stories and narration.",
-    "<span>Parent review required</span>":
-        "<span>Planned: parent review</span>",
-    "<span>No child account</span>":
-        "<span>No child accounts</span>",
-    "<span>Saved on your device</span>":
-        "<span>No data collected here</span>",
-    "Approved stories are saved on this device. We do not create a child profile on our server.":
-        "This public preview does not collect or save stories. When creation launches, approved stories are planned to stay on the adult's device with no child profile on our server.",
-    "Create and approve a story to save it here on this device.":
-        "Saved stories will appear here once creation is enabled.",
-    '<button class="primary-button compact" data-go-create>Create a story</button>':
-        '<button class="primary-button compact" data-go-create disabled>Preview only</button>',
-    '<p class="product-kicker">Available now</p>':
-        '<p class="product-kicker">In development</p>',
-    "Create, review, narrate, and download a chaptered story for the player you already own.":
-        "The planned experience will let parents create, review, and narrate a chaptered story.",
-    "<li>Reusable audio download</li>":
-        "<li>Screen-free listening focus</li>",
-    '<button class="primary-button compact" data-go-create>Make a story</button>':
-        '<button class="primary-button compact" data-go-create disabled>Preview only</button>',
-    "Start digital. Add the physical player when it makes sense for your family.":
-        "Planned digital offerings only. Commerce and physical fulfillment are not enabled.",
-    "We ask for an age range and optional nickname. Do not enter a full name, birthday, school, address, health detail, photo, or contact information.":
-        "This preview collects no data. When launched, we plan to ask only for an age range and optional nickname—never a full name, birthday, school, address, health detail, photo, or contact information.",
-    "Every story starts as a draft. Read and approve it before creating audio. AI can misunderstand a prompt or produce something that does not fit your family.":
-        "In the planned workflow, every story will start as a draft for a parent to read and approve before audio is generated.",
-    "The first version is for adults. Stories are saved in the adult's browser, not in a profile made for the child.":
-        "The planned experience is designed for adults, without creating child accounts or child profiles on our servers.",
-    "Describe traits and themes, not Disney, Marvel, or other protected characters. We prompt the model to create new worlds rather than imitate existing ones.":
-        "The planned experience focuses on original worlds, traits, and themes rather than imitating protected characters.",
-    "Our prompts avoid graphic danger, cruelty, shame, secrets from adults, medical advice, and risky instructions. They encourage asking a trusted grown-up for help.":
-        "Planned story guidelines aim to avoid graphic danger, cruelty, shame, secrets from adults, medical advice, and risky instructions.",
-}
-for current, replacement in preview_copy.items():
-    assert current in index, f"Missing expected copy in static/index.html: {current!r}"
-    index = index.replace(current, replacement)
-index = index.replace(
-    '<form id="story-form" class="story-form">',
-    '<form id="story-form" class="story-form">\n'
-    '          <fieldset class="netlify-preview-controls" disabled>',
-    1,
-)
-index = index.replace(
-    "        </form>",
-    "          </fieldset>\n"
-    "        </form>",
-    1,
-)
-index = re.sub(
-    r'<div class="empty-preview" id="empty-preview">.*?</div>\s*'
-    r'<div class="story-preview hidden" id="story-preview">.*?(?=\s*</aside>)',
-    """
+def sub_once(text: str, pattern: str, replacement: str) -> str:
+    updated, count = re.subn(pattern, replacement, text, count=1, flags=re.DOTALL)
+    if count != 1:
+        raise RuntimeError(f"Expected pattern not found: {pattern!r}")
+    return updated
+
+
+def build_preview(output: Path = OUTPUT) -> Path:
+    if output.exists():
+        shutil.rmtree(output)
+
+    shutil.copytree(
+        SOURCE,
+        output,
+        ignore=shutil.ignore_patterns("art", "privacy.html", "terms.html", "app.js"),
+    )
+
+    index_path = output / "index.html"
+    index = index_path.read_text(encoding="utf-8")
+    index = replace_once(
+        index,
+        '<link rel="stylesheet" href="/styles.css">',
+        '<link rel="stylesheet" href="/styles.css">\n'
+        '  <link rel="stylesheet" href="/netlify-preview.css">',
+    )
+    index = replace_once(
+        index,
+        "  <main>",
+        '  <main>\n'
+        '    <div class="netlify-preview-note" role="status">\n'
+        '      <strong>Design preview</strong>\n'
+        '      <span>Story creation, audio, policies, and commerce are not enabled on this public preview.</span>\n'
+        '    </div>',
+    )
+    index = replace_once(
+        index,
+        '<script src="/app.js" defer></script>',
+        '<script src="/netlify-preview.js" defer></script>',
+    )
+    index = sub_once(
+        index,
+        r'<div class="hero-art">.*?</div>\s*</div>\s*(?=<div class="workspace")',
+        '<div class="hero-art" role="img" aria-label="Abstract Storybox Studio editorial graphic"></div>\n'
+        '      </div>\n\n      ',
+    )
+    index = sub_once(
+        index,
+        r'\s*<section class="watercolor-showcase".*?</section>',
+        "",
+    )
+    preview_copy = {
+        "Create original, narrated stories for the audio player your child already loves.":
+            "Preview the Storybox Studio design for parent-reviewed family audio stories.",
+        '<p class="eyebrow">A story made for tonight</p>':
+            '<p class="eyebrow">Design preview · In development</p>',
+        "You set the ingredients. Storybox writes and narrates an original adventure, ready for a Creative Tonie, Yoto card, or bedtime speaker—with printable watercolor picture books on the way.":
+            "Preview the parent-led experience we’re building for original family stories and narration.",
+        "<span>Parent review required</span>":
+            "<span>Planned: parent review</span>",
+        "<span>No child account</span>":
+            "<span>No child accounts</span>",
+        "<span>Saved on your device</span>":
+            "<span>No data collected here</span>",
+        "Approved stories are saved on this device. We do not create a child profile on our server.":
+            "This public preview does not collect or save stories. When creation launches, approved stories are planned to stay on the adult's device with no child profile on our server.",
+        "Create and approve a story to save it here on this device.":
+            "Saved stories will appear here once creation is enabled.",
+        '<button class="primary-button compact" data-go-create>Create a story</button>':
+            '<button class="primary-button compact" data-go-create disabled>Preview only</button>',
+        '<p class="product-kicker">Available now</p>':
+            '<p class="product-kicker">In development</p>',
+        "Create, review, narrate, and download a chaptered story for the player you already own.":
+            "The planned experience will let parents create, review, and narrate a chaptered story.",
+        "<li>Reusable audio download</li>":
+            "<li>Screen-free listening focus</li>",
+        '<button class="primary-button compact" data-go-create>Make a story</button>':
+            '<button class="primary-button compact" data-go-create disabled>Preview only</button>',
+        "Start digital. Add the physical player when it makes sense for your family.":
+            "Planned digital offerings only. Commerce and physical fulfillment are not enabled.",
+        "We ask for an age range and optional nickname. Do not enter a full name, birthday, school, address, health detail, photo, or contact information.":
+            "This preview collects no data. When launched, we plan to ask only for an age range and optional nickname—never a full name, birthday, school, address, health detail, photo, or contact information.",
+        "Every story starts as a draft. Read and approve it before creating audio. AI can misunderstand a prompt or produce something that does not fit your family.":
+            "In the planned workflow, every story will start as a draft for a parent to read and approve before audio is generated.",
+        "The first version is for adults. Stories are saved in the adult's browser, not in a profile made for the child.":
+            "The planned experience is designed for adults, without creating child accounts or child profiles on our servers.",
+        "Describe traits and themes, not Disney, Marvel, or other protected characters. We prompt the model to create new worlds rather than imitate existing ones.":
+            "The planned experience focuses on original worlds, traits, and themes rather than imitating protected characters.",
+        "Our prompts avoid graphic danger, cruelty, shame, secrets from adults, medical advice, and risky instructions. They encourage asking a trusted grown-up for help.":
+            "Planned story guidelines aim to avoid graphic danger, cruelty, shame, secrets from adults, medical advice, and risky instructions.",
+    }
+    for current, replacement in preview_copy.items():
+        index = replace_once(index, current, replacement)
+    index = replace_once(
+        index,
+        '<form id="story-form" class="story-form">',
+        '<form id="story-form" class="story-form">\n'
+        '          <fieldset class="netlify-preview-controls" disabled>',
+    )
+    index = replace_once(
+        index,
+        "        </form>",
+        "          </fieldset>\n"
+        "        </form>",
+    )
+    index = sub_once(
+        index,
+        r'<div class="empty-preview" id="empty-preview">.*?</div>\s*'
+        r'<div class="story-preview hidden" id="story-preview">.*?(?=\s*</aside>)',
+        """
 <div class="empty-preview static-story-sample" id="empty-preview">
             <p class="eyebrow">Editorial story sample</p>
             <h2>Mara and the Moonlit Map</h2>
@@ -131,55 +143,45 @@ index = re.sub(
               <p>Across the pond, Mara found a warm little star and carried its glow home in her coat pocket.</p>
             </details>
           </div>""".strip(),
-    index,
-    count=1,
-    flags=re.DOTALL,
-)
-index = re.sub(
-    r'\s*<article class="product-card">\s*<div class="product-art figure-art".*?'
-    r'<article class="product-card muted-product">.*?</article>',
-    "",
-    index,
-    count=1,
-    flags=re.DOTALL,
-)
-index = re.sub(
-    r'\s*<article>\s*<span class="safety-number">06</span>.*?</article>',
-    "",
-    index,
-    count=1,
-    flags=re.DOTALL,
-)
-index = re.sub(
-    r'(<div class="workspace">\s*)(<form id="story-form".*?</form>)\s*'
-    r'(<aside class="preview-panel".*?</aside>)(\s*</div>)',
-    r"\1\3\n\n\2\4",
-    index,
-    count=1,
-    flags=re.DOTALL,
-)
-index = re.sub(
-    r'<div class="legal-callout">.*?</div>\s*</div>',
-    '<div class="legal-callout">\n'
-    '        <div>\n'
-    '          <h2>Public design preview only.</h2>\n'
-    '          <p>Formal privacy notices and terms remain under legal review and are not published from this preview.</p>\n'
-    '        </div>\n'
-    '      </div>',
-    index,
-    count=1,
-    flags=re.DOTALL,
-)
-index = index.replace(
-    '    <div>\n'
-    '      <a href="/privacy">Privacy</a>\n'
-    '      <a href="/terms">Terms</a>\n'
-    '    </div>',
-    "    <div><span>Design preview only</span></div>",
-)
-index_path.write_text(index, encoding="utf-8")
+    )
+    index = sub_once(
+        index,
+        r'\s*<article class="product-card">\s*<div class="product-art figure-art".*?'
+        r'<article class="product-card muted-product">.*?</article>',
+        "",
+    )
+    index = sub_once(
+        index,
+        r'\s*<article>\s*<span class="safety-number">06</span>.*?</article>',
+        "",
+    )
+    index = sub_once(
+        index,
+        r'(<div class="workspace">\s*)(<form id="story-form".*?</form>)\s*'
+        r'(<aside class="preview-panel".*?</aside>)(\s*</div>)',
+        r"\1\3\n\n\2\4",
+    )
+    index = sub_once(
+        index,
+        r'<div class="legal-callout">.*?</div>\s*</div>',
+        '<div class="legal-callout">\n'
+        '        <div>\n'
+        '          <h2>Public design preview only.</h2>\n'
+        '          <p>Formal privacy notices and terms remain under legal review and are not published from this preview.</p>\n'
+        '        </div>\n'
+        '      </div>',
+    )
+    index = replace_once(
+        index,
+        '    <div>\n'
+        '      <a href="/privacy">Privacy</a>\n'
+        '      <a href="/terms">Terms</a>\n'
+        '    </div>',
+        "    <div><span>Design preview only</span></div>",
+    )
+    index_path.write_text(index, encoding="utf-8")
 
-(OUTPUT / "netlify-preview.css").write_text(
+    (output / "netlify-preview.css").write_text(
     """
 .hero {
   grid-template-columns: minmax(0, 1.25fr) minmax(260px, .75fr);
@@ -329,17 +331,39 @@ index_path.write_text(index, encoding="utf-8")
     encoding="utf-8",
 )
 
-(OUTPUT / "netlify-preview.js").write_text(
-    """
+    (output / "netlify-preview.js").write_text(
+        """
 document.addEventListener("DOMContentLoaded", () => {
   const views = [...document.querySelectorAll(".view")];
   const links = [...document.querySelectorAll("[data-view-link]")];
-  const showView = (name) => {
-    views.forEach((view) => view.classList.toggle("active", view.dataset.view === name));
-    links.forEach((link) => link.classList.toggle("active", link.dataset.viewLink === name));
-    window.scrollTo({ top: 0, behavior: "smooth" });
+  const showView = (name, moveFocus = false) => {
+    let activeView = null;
+    views.forEach((view) => {
+      const isActive = view.dataset.view === name;
+      view.classList.toggle("active", isActive);
+      view.hidden = !isActive;
+      if (isActive) activeView = view;
+    });
+    links.forEach((link) => {
+      const isActive = link.dataset.viewLink === name;
+      link.classList.toggle("active", isActive);
+      if (isActive) {
+        link.setAttribute("aria-current", "page");
+      } else {
+        link.removeAttribute("aria-current");
+      }
+    });
+    if (moveFocus && activeView) {
+      const heading = activeView.querySelector("h1, h2");
+      if (heading) {
+        heading.setAttribute("tabindex", "-1");
+        heading.focus();
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    }
   };
-  links.forEach((link) => link.addEventListener("click", () => showView(link.dataset.viewLink)));
+  showView("create", false);
+  links.forEach((link) => link.addEventListener("click", () => showView(link.dataset.viewLink, true)));
 
   const form = document.querySelector("#story-form");
   if (form) {
@@ -352,11 +376,54 @@ document.addEventListener("DOMContentLoaded", () => {
     control.title = "Story creation is not enabled on this design preview.";
   });
   const button = document.querySelector("#generate-button");
-  if (button) button.textContent = "Story creation coming to this preview";
+  if (button) button.textContent = "Preview only";
   const status = document.querySelector("#form-status");
   if (status) status.textContent = "Design preview only. No story details are submitted from this page.";
 });
 """.strip()
-    + "\n",
-    encoding="utf-8",
-)
+        + "\n",
+        encoding="utf-8",
+    )
+
+    verify_preview(output)
+    return output
+
+
+def verify_preview(output: Path = OUTPUT) -> None:
+    for forbidden_path in ("art", "privacy.html", "terms.html", "app.js"):
+        if (output / forbidden_path).exists():
+            raise RuntimeError(f"Forbidden artifact present in Netlify output: {forbidden_path}")
+
+    html = (output / "index.html").read_text(encoding="utf-8")
+    js = (output / "netlify-preview.js").read_text(encoding="utf-8")
+
+    for forbidden in (
+        "/art/",
+        "app.js",
+        "/api/",
+        "/privacy",
+        "/terms",
+        "us.tonies.com",
+        "Official product",
+        "Story starter bundle",
+        "Put it on a Creative Tonie",
+        "You control the copy",
+        "Downloaded audio is yours",
+        'id="story-preview"',
+        "watercolor-showcase",
+    ):
+        if forbidden in html:
+            raise RuntimeError(f"Forbidden content present in Netlify index.html: {forbidden}")
+
+    for forbidden_js in ("fetch(", "/api/", "localStorage"):
+        if forbidden_js in js:
+            raise RuntimeError(f"Forbidden network/storage reference in netlify-preview.js: {forbidden_js}")
+
+    if html.count('class="sample-chapter"') != 4:
+        raise RuntimeError("Expected 4 sample chapters in Netlify preview")
+    if '<fieldset class="netlify-preview-controls" disabled>' not in html:
+        raise RuntimeError("Expected disabled fieldset in Netlify preview")
+
+
+if __name__ == "__main__":
+    build_preview()

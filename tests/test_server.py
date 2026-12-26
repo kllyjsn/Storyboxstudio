@@ -262,6 +262,30 @@ class StoryboxServerTests(unittest.TestCase):
         self.assertEqual(response.data, b"mock WAV")
         piper_audio.assert_called_once_with("Hello. A cloud waved.")
 
+    def test_netlify_preview_build_enforces_safeguards(self):
+        import importlib.util
+        import tempfile
+        from pathlib import Path
+
+        script_path = Path(__file__).resolve().parents[1] / "scripts" / "build_netlify_preview.py"
+        spec = importlib.util.spec_from_file_location("build_netlify_preview", script_path)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            out = module.build_preview(Path(tmp) / "netlify-dist")
+            self.assertTrue((out / "index.html").is_file())
+            self.assertTrue((out / "netlify-preview.js").is_file())
+            self.assertTrue((out / "netlify-preview.css").is_file())
+            for excluded in ("art", "privacy.html", "terms.html", "app.js"):
+                self.assertFalse((out / excluded).exists())
+            html = (out / "index.html").read_text(encoding="utf-8")
+            js = (out / "netlify-preview.js").read_text(encoding="utf-8")
+            for forbidden in ("/art/", "app.js", "/api/", "/privacy", "/terms", "us.tonies.com", "Official product"):
+                self.assertNotIn(forbidden, html)
+            self.assertIn('aria-current', js)
+            self.assertNotIn("fetch(", js)
+
 
 if __name__ == "__main__":
     unittest.main()
