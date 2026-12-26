@@ -17,7 +17,7 @@ export default async (req, context) => {
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
-  if (!checkRateLimit(req, context)) {
+  if (!(await checkRateLimit(req, context))) {
     return jsonResponse({ error: "You have reached the hourly audio limit. Try again later." }, 429);
   }
 

@@ -378,7 +378,7 @@ def health():
 def config():
     voices = ALLOWED_VOICES.items()
     if not (OPENROUTER_API_KEY or GEMINI_API_KEY):
-        voices = ((key, value) for key, value in voices if key != "Charon")
+        voices = (("Kore", ALLOWED_VOICES["Kore"]),)
     return jsonify(
         {
             "aiEnabled": bool(OPENROUTER_API_KEY or GEMINI_API_KEY),

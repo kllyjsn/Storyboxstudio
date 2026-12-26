@@ -16,7 +16,7 @@ export default async (req, context) => {
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
-  if (!checkIllustrationRateLimit(req, context)) {
+  if (!(await checkIllustrationRateLimit(req, context))) {
     return jsonResponse({ error: "You have reached the hourly illustration limit. Try again later." }, 429);
   }
 

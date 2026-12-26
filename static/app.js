@@ -286,13 +286,11 @@ function loadDevicePreferences() {
   }
 }
 
-async function savePreferences(preferences) {
+async function savePreferences(preferences, { cloud = Boolean(state.account) } = {}) {
   state.preferences = preferences;
   $("#saved-preferences-panel").hidden = false;
-  if (!state.account) {
-    localStorage.setItem(DEVICE_PREFERENCES_KEY, JSON.stringify(preferences));
-    return;
-  }
+  localStorage.setItem(DEVICE_PREFERENCES_KEY, JSON.stringify(preferences));
+  if (!state.account || !cloud) return;
   const response = await fetch("/api/preferences", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -958,7 +956,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     if (wasRepeat) trackPilotEvent("story_repeated");
     renderStory(story);
     try {
-      await savePreferences(preferencePayload(form));
+      await savePreferences(preferencePayload(form), { cloud: false });
       setStatus(status, "Draft ready. Review every chapter, then approve the story.");
     } catch (error) {
       setStatus(status, `Draft ready, but your family setup was not saved. ${error.message}`);
@@ -1010,6 +1008,7 @@ $("#approve-button").addEventListener("click", async () => {
     if (state.account) {
       try {
         await saveCloudStory(state.currentStory);
+        if (state.preferences) await savePreferences(state.preferences, { cloud: true });
         state.cloudStoryIds.add(story.id);
         renderApproval("Approved and saved in your private family library.");
       } catch {

@@ -31,7 +31,7 @@ export default async (req, context) => {
   if (!isSameOrigin(req)) {
     return jsonResponse({ error: "Invalid request." }, 403);
   }
-  if (!checkRateLimit(req, context, { bucketName: "pilot-metrics", max: 30 })) {
+  if (!(await checkRateLimit(req, context, { bucketName: "pilot-metrics", max: 30 }))) {
     return jsonResponse({ error: "Too many pilot metric requests." }, 429);
   }
   const parsed = await parseJsonBody(req);
