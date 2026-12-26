@@ -28,8 +28,31 @@ story approval tokens valid across instances and restarts. Otherwise, Storybox
 uses a random secret for each app startup. `APPROVAL_TOKEN_TTL` sets how long
 approval tokens last in seconds (default: 86400).
 
+## Parent accounts on Netlify
+
+The Netlify app can use WorkOS AuthKit for adult sign-in and Netlify Blobs for
+the private family library. Set `WORKOS_API_KEY` and `WORKOS_CLIENT_ID` for the
+Functions runtime. `WORKOS_COOKIE_PASSWORD` is optional; when omitted, Storybox
+derives a strong session-encryption key from the WorkOS API key.
+
+In the WorkOS application settings, allow:
+
+- `https://deploy-preview-4--storyboxstudio.netlify.app/auth/callback` as a redirect URI
+- `https://deploy-preview-4--storyboxstudio.netlify.app/auth/login` as the initiate login URI
+- `https://deploy-preview-4--storyboxstudio.netlify.app` as a sign-out URI
+
+Run JavaScript and Python checks with:
+
+```bash
+npm test
+.venv/bin/python -m unittest discover -s tests -v
+```
+
 ## Privacy model
 
-The browser stores approved stories locally. The server does not persist story prompts or audio. Before a public launch, add production authentication, abuse controls, a retention audit, verified legal policies, and an approved Tonies affiliate or reseller agreement.
+The browser stores approved stories and narration locally. Adults may sign in
+to copy them to a private Netlify Blobs library for cross-device access. Before
+a public launch, complete abuse controls, a retention audit, verified legal
+policies, and an approved Tonies affiliate or reseller agreement.
 
 Storybox Studio is independent from tonies GmbH. Tonie and Toniebox are trademarks of their respective owner.

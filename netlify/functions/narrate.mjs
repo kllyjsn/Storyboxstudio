@@ -10,6 +10,8 @@ import {
   storyDigest,
   verifyApprovalToken,
 } from "../lib/storybox.mjs";
+import { requireUser } from "../lib/auth.mjs";
+import { saveCloudAudio, validStoryId } from "../lib/cloud-library.mjs";
 
 export default async (req, context) => {
   if (req.method !== "POST") {
@@ -61,6 +63,18 @@ export default async (req, context) => {
       .map((chapter) => `${chapter.title}. ${chapter.text}`)
       .join("\n\n");
     const audio = await openrouterAudio(transcript, voice);
+    let cloudSaved = false;
+    if (validStoryId(body.story_id)) {
+      const auth = await requireUser(req);
+      if (!auth.error) {
+        try {
+          await saveCloudAudio(auth.user.id, body.story_id, audio);
+          cloudSaved = true;
+        } catch {
+          cloudSaved = false;
+        }
+      }
+    }
     const safeTitle =
       normalized.title
         .replace(/[^a-zA-Z0-9]+/g, "-")
@@ -72,6 +86,7 @@ export default async (req, context) => {
         "Content-Type": "audio/wav",
         "Content-Disposition": `attachment; filename="${safeTitle}.wav"`,
         "Cache-Control": "no-store",
+        "X-Storybox-Cloud-Saved": String(cloudSaved),
       },
     });
   } catch (err) {

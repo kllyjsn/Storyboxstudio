@@ -1,0 +1,28 @@
+{
+  "name": "storybox-studio",
+  "version": "1.0.0",
+  "description": "Storybox Studio helps parents create original, narrated children's stories and download them as audio files compatible with Creative Tonies and other audio players.",
+  "type": "module",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/kllyjsn/Storyboxstudio.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/kllyjsn/Storyboxstudio/issues"
+  },
+  "homepage": "https://github.com/kllyjsn/Storyboxstudio#readme",
+  "dependencies": {
+    "@netlify/blobs": "^11.1.15",
+    "@workos-inc/node": "^12.6.0"
+  }
+}

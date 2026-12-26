@@ -1,6 +1,7 @@
 const state = {
   currentStory: null,
-  config: { voices: [], audioEnabled: false },
+  config: { voices: [], audioEnabled: false, accountEnabled: false },
+  account: null,
   generating: false,
   approvingStory: null,
   narratingStory: null,
@@ -40,11 +41,11 @@ async function useAudioStore(mode, operation) {
   });
 }
 
-const saveStoryAudio = (storyId, blob) =>
+const saveLocalStoryAudio = (storyId, blob) =>
   useAudioStore("readwrite", (store) => store.put(blob, storyId));
-const getStoryAudio = (storyId) =>
+const getLocalStoryAudio = (storyId) =>
   useAudioStore("readonly", (store) => store.get(storyId));
-const deleteStoryAudio = (storyId) =>
+const deleteLocalStoryAudio = (storyId) =>
   useAudioStore("readwrite", (store) => store.delete(storyId));
 
 function escapeHtml(value) {
@@ -80,13 +81,76 @@ function getStories() {
 }
 
 function saveStory(story) {
-  const stories = getStories().filter((item) => item.id !== story.id);
-  stories.unshift(story);
+  const savedStory = { ...story, updatedAt: new Date().toISOString() };
+  const stories = getStories().filter((item) => item.id !== savedStory.id);
+  stories.unshift(savedStory);
   const retainedStories = stories.slice(0, 20);
   localStorage.setItem("storybox-stories", JSON.stringify(retainedStories));
   stories.slice(20).forEach((evictedStory) => {
-    deleteStoryAudio(evictedStory.id).catch(() => {});
+    deleteLocalStoryAudio(evictedStory.id).catch(() => {});
   });
+  saveCloudStory(savedStory).catch(() => {});
+  return savedStory;
+}
+
+async function saveCloudStory(story) {
+  if (!state.account) return false;
+  const response = await fetch("/api/library", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ story }),
+  });
+  if (!response.ok) throw new Error("The story could not be saved to your family library.");
+  return true;
+}
+
+async function deleteCloudStory(storyId) {
+  if (!state.account) return;
+  await fetch(`/api/library?id=${encodeURIComponent(storyId)}`, { method: "DELETE" });
+}
+
+async function deleteCloudAudio(storyId) {
+  if (!state.account) return;
+  await fetch(`/api/library-audio?id=${encodeURIComponent(storyId)}`, { method: "DELETE" });
+}
+
+async function uploadCloudAudio(storyId, blob) {
+  if (!state.account || !blob) return false;
+  const chunkSize = 3 * 1024 * 1024;
+  const total = Math.ceil(blob.size / chunkSize);
+  if (total < 1 || total > 10) throw new Error("This audio file is too large to sync.");
+  for (let part = 0; part < total; part += 1) {
+    const response = await fetch(
+      `/api/library-audio?id=${encodeURIComponent(storyId)}&part=${part}&total=${total}`,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/octet-stream" },
+        body: blob.slice(part * chunkSize, Math.min(blob.size, (part + 1) * chunkSize)),
+      }
+    );
+    if (!response.ok) throw new Error("The audio could not be added to your family library.");
+  }
+  const finish = await fetch(
+    `/api/library-audio?id=${encodeURIComponent(storyId)}&part=finish&total=${total}`,
+    { method: "POST" }
+  );
+  if (!finish.ok) throw new Error("The audio could not be added to your family library.");
+  return true;
+}
+
+async function getStoryAudio(storyId) {
+  const localBlob = await getLocalStoryAudio(storyId);
+  if (localBlob || !state.account) return localBlob;
+  const response = await fetch(`/api/library-audio?id=${encodeURIComponent(storyId)}`);
+  if (!response.ok) return null;
+  const cloudBlob = await response.blob();
+  await saveLocalStoryAudio(storyId, cloudBlob).catch(() => {});
+  return cloudBlob;
+}
+
+async function deleteStoryAudio(storyId, cloud = false) {
+  await deleteLocalStoryAudio(storyId).catch(() => {});
+  if (cloud) await deleteCloudAudio(storyId).catch(() => {});
 }
 
 function hasSameStoryContent(left, right) {
@@ -154,7 +218,11 @@ function renderStory(story) {
   const approved = story.approved === true && typeof story.approvalToken === "string" && !!story.approvalToken;
   state.currentStory = { ...story, approved, approvalToken: approved ? story.approvalToken : null };
   clearAudio();
-  renderApproval(approved ? "Saved in My stories on this device." : "Review and approve this draft to save it and create audio.");
+  renderApproval(approved
+    ? state.account
+      ? "Saved in your private family library."
+      : "Saved in My stories on this device."
+    : "Review and approve this draft to save it and create audio.");
   $("#empty-preview").classList.add("hidden");
   $("#story-preview").classList.remove("hidden");
   $("#story-title").value = story.title;
@@ -226,12 +294,124 @@ async function loadConfig() {
       `<option value="${escapeHtml(voice.id)}">${escapeHtml(voice.id)} · ${escapeHtml(voice.description)}</option>`
     ).join("");
   } catch {
-    state.config = { voices: [{ id: "Kore", description: "Warm and reassuring" }], audioEnabled: false };
+    state.config = {
+      voices: [{ id: "Kore", description: "Warm and reassuring" }],
+      audioEnabled: false,
+      accountEnabled: false,
+    };
     $("#voice-select").innerHTML = '<option value="Kore">Kore · Warm and reassuring</option>';
   } finally {
     renderApproval();
   }
 }
+
+function mergeCloudStories(cloudStories) {
+  const stories = new Map(getStories().map((story) => [story.id, story]));
+  cloudStories.forEach((cloudStory) => {
+    const localStory = stories.get(cloudStory.id);
+    const localUpdated = localStory?.updatedAt || localStory?.createdAt || "";
+    const cloudUpdated = cloudStory.updatedAt || cloudStory.createdAt || "";
+    if (!localStory || cloudUpdated >= localUpdated) {
+      stories.set(cloudStory.id, {
+        ...cloudStory,
+        approvalToken: hasSameStoryContent(localStory, cloudStory)
+          ? localStory.approvalToken
+          : null,
+        hasAudio: cloudStory.hasAudio === true || localStory?.hasAudio === true,
+      });
+    }
+  });
+  const merged = [...stories.values()]
+    .sort((left, right) =>
+      String(right.updatedAt || right.createdAt).localeCompare(String(left.updatedAt || left.createdAt))
+    )
+    .slice(0, 20);
+  localStorage.setItem("storybox-stories", JSON.stringify(merged));
+}
+
+function renderAccount() {
+  const controls = $("#account-controls");
+  controls.hidden = !state.config.accountEnabled;
+  if (!state.config.accountEnabled) return;
+  const signedIn = Boolean(state.account);
+  $("#sign-in-link").hidden = signedIn;
+  $("#account-name").hidden = !signedIn;
+  $("#sign-out-form").hidden = !signedIn;
+  $("#cloud-library-panel").classList.toggle("hidden", !signedIn);
+  $("#account-name").textContent = signedIn
+    ? state.account.firstName || state.account.email
+    : "";
+  $("#library-description").textContent = signedIn
+    ? "Your private family library is available on every device where you sign in."
+    : "Approved stories are saved on this device. Sign in as a parent to use them across devices.";
+}
+
+async function loadAccount() {
+  if (!state.config.accountEnabled) {
+    renderAccount();
+    return;
+  }
+  try {
+    const response = await fetch("/api/account");
+    const result = await response.json();
+    state.account = result.authenticated ? result.user : null;
+    if (state.account) {
+      const libraryResponse = await fetch("/api/library");
+      if (libraryResponse.ok) {
+        const library = await libraryResponse.json();
+        mergeCloudStories(library.stories || []);
+      }
+    }
+  } catch {
+    state.account = null;
+  }
+  renderAccount();
+}
+
+$("#sync-device-stories").addEventListener("click", async () => {
+  if (!state.account) return;
+  const stories = getStories();
+  const status = $("#cloud-library-status");
+  if (!stories.length) {
+    status.textContent = "There are no device-only stories to add yet.";
+    return;
+  }
+  if (!window.confirm(`Add ${stories.length} saved ${stories.length === 1 ? "story" : "stories"} from this device to your private family library?`)) return;
+  status.textContent = "Adding this device's stories…";
+  try {
+    for (const story of stories) {
+      const audio = story.hasAudio ? await getLocalStoryAudio(story.id).catch(() => null) : null;
+      if (audio) await uploadCloudAudio(story.id, audio);
+      await saveCloudStory({ ...story, hasAudio: Boolean(audio) });
+    }
+    status.textContent = "This device's stories and saved audio are now in your private family library.";
+  } catch {
+    status.textContent = "Some stories could not be added. Please try again.";
+  }
+});
+
+$("#export-library").addEventListener("click", () => {
+  const stories = getStories().map(({ approvalToken, ...story }) => story);
+  const exportBlob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), stories }, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(exportBlob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "storybox-family-library.json";
+  link.click();
+  URL.revokeObjectURL(url);
+});
+
+$("#delete-cloud-library").addEventListener("click", async () => {
+  if (!state.account || !window.confirm("Delete every story and audio file from your cloud library? Copies saved on this device will remain.")) return;
+  const status = $("#cloud-library-status");
+  status.textContent = "Deleting cloud library…";
+  const response = await fetch("/api/library", { method: "DELETE" });
+  status.textContent = response.ok
+    ? "Cloud library deleted. Stories saved on this device remain here."
+    : "The cloud library could not be deleted. Please try again.";
+});
 
 $("#story-form").addEventListener("submit", async (event) => {
   event.preventDefault();
@@ -304,10 +484,11 @@ $("#approve-button").addEventListener("click", async () => {
       approvalToken: result.approval_token,
       hasAudio: hasSameStoryContent(story, savedStory) && savedStory.hasAudio === true,
     };
-    saveStory(approvedStory);
-    state.currentStory = approvedStory;
-    renderApproval("Approved and saved in My stories on this device.");
-    if (contentChanged) await deleteStoryAudio(story.id).catch(() => {});
+    state.currentStory = saveStory(approvedStory);
+    renderApproval(state.account
+      ? "Approved and saved in your private family library."
+      : "Approved and saved in My stories on this device.");
+    if (contentChanged) await deleteStoryAudio(story.id, true).catch(() => {});
   } catch (error) {
     if (state.currentStory === story) renderApproval(error.message);
   } finally {
@@ -335,6 +516,7 @@ $("#narrate-button").addEventListener("click", async () => {
         chapters: story.chapters,
         approval_token: story.approvalToken,
         voice: $("#voice-select").value,
+        story_id: story.id,
       }),
     });
     if (!response.ok) {
@@ -350,7 +532,7 @@ $("#narrate-button").addEventListener("click", async () => {
     if (!isSameApprovedStory(state.currentStory, story)) return;
     showAudio(blob, state.currentStory);
     try {
-      await saveStoryAudio(story.id, blob);
+      await saveLocalStoryAudio(story.id, blob);
     } catch {
       if (isSameApprovedStory(state.currentStory, story)) {
         setStatus(status, "Ready to listen and download, but this browser could not save the audio in My stories.");
@@ -362,13 +544,12 @@ $("#narrate-button").addEventListener("click", async () => {
       if (isSameApprovedStory(savedStory, story)) {
         saveStory({ ...savedStory, hasAudio: true });
       } else {
-        await deleteStoryAudio(story.id).catch(() => {});
+        await deleteStoryAudio(story.id, true).catch(() => {});
       }
       return;
     }
     const storyWithAudio = { ...state.currentStory, hasAudio: true };
-    state.currentStory = storyWithAudio;
-    saveStory(storyWithAudio);
+    state.currentStory = saveStory(storyWithAudio);
     showAudio(blob, storyWithAudio, "Ready to listen. Play it here or from My stories, or download the WAV.");
   } catch (error) {
     if (state.currentStory?.id === story.id) setStatus(status, error.message);
@@ -420,7 +601,8 @@ async function renderLibrary() {
       $("#story-preview").classList.add("hidden");
       $("#empty-preview").classList.remove("hidden");
     }
-    deleteStoryAudio(button.dataset.deleteStory).catch(() => {});
+    deleteLocalStoryAudio(button.dataset.deleteStory).catch(() => {});
+    deleteCloudStory(button.dataset.deleteStory).catch(() => {});
     renderLibrary();
   }));
 
@@ -436,6 +618,8 @@ async function renderLibrary() {
           item.id === story.id ? { ...item, hasAudio: false } : item
         );
         localStorage.setItem("storybox-stories", JSON.stringify(updatedStories));
+        const updatedStory = updatedStories.find((item) => item.id === story.id);
+        if (updatedStory) saveCloudStory(updatedStory).catch(() => {});
         return;
       }
       const url = URL.createObjectURL(blob);
@@ -451,4 +635,13 @@ async function renderLibrary() {
   }));
 }
 
-loadConfig();
+async function initialize() {
+  await loadConfig();
+  await loadAccount();
+  if (new URLSearchParams(window.location.search).has("signed_in")) {
+    history.replaceState({}, "", window.location.pathname);
+    showView("library");
+  }
+}
+
+initialize();

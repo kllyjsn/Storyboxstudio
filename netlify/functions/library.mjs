@@ -1,0 +1,42 @@
+import {
+  isSameOrigin,
+  requireUser,
+  withRefreshedSession,
+} from "../lib/auth.mjs";
+import {
+  deleteCloudLibrary,
+  deleteCloudStory,
+  listCloudStories,
+  saveCloudStory,
+} from "../lib/cloud-library.mjs";
+import { jsonResponse, parseJsonBody } from "../lib/storybox.mjs";
+
+export default async (req) => {
+  const auth = await requireUser(req);
+  if (auth.error) return jsonResponse({ error: "Sign in as a parent to use the family library." }, 401);
+
+  try {
+    if (req.method === "GET") {
+      return withRefreshedSession(jsonResponse({ stories: await listCloudStories(auth.user.id) }), auth);
+    }
+    if (!isSameOrigin(req)) return jsonResponse({ error: "Invalid request." }, 403);
+    if (req.method === "PUT") {
+      const parsed = await parseJsonBody(req);
+      if (parsed.error) return parsed.error;
+      const story = await saveCloudStory(auth.user.id, parsed.body?.story);
+      return withRefreshedSession(jsonResponse({ story }), auth);
+    }
+    if (req.method === "DELETE") {
+      const url = new URL(req.url);
+      const storyId = url.searchParams.get("id");
+      if (storyId) await deleteCloudStory(auth.user.id, storyId);
+      else await deleteCloudLibrary(auth.user.id);
+      return withRefreshedSession(jsonResponse({ ok: true }), auth);
+    }
+    return jsonResponse({ error: "Method not allowed." }, 405);
+  } catch (error) {
+    return jsonResponse({ error: error?.message || "The family library could not be updated." }, 400);
+  }
+};
+
+export const config = { path: "/api/library" };
