@@ -411,7 +411,8 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .empty-preview h2 { margin-bottom: 8px; font-family: Georgia, serif; font-size: 27px; font-weight: 500; }
 .empty-preview p { max-width: 300px; color: var(--ink-soft); font-size: 14px; }
 .hidden { display: none !important; }
-.story-preview h2 { margin-bottom: 10px; font-family: Georgia, serif; font-size: 34px; font-weight: 500; }
+.story-editor-label { display: block; margin-bottom: 7px; font-size: 13px; font-weight: 750; }
+#story-title { height: auto; margin-bottom: 10px; padding: 8px 13px; font-family: Georgia, serif; font-size: clamp(22px, 4vw, 32px); }
 .story-summary { color: var(--ink-soft); }
 
 .chapter-list { margin: 24px 0; border-top: 1px solid var(--line); }
@@ -435,8 +436,11 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
   font-weight: 750;
 }
 
-.chapter p { display: none; margin: 12px 0 0; color: var(--ink-soft); font-family: Georgia, serif; font-size: 16px; }
-.chapter.open p { display: block; }
+.chapter-editor { display: none; margin-top: 12px; }
+.chapter.open .chapter-editor { display: block; }
+.chapter-editor input { margin-bottom: 12px; }
+.chapter-editor textarea { min-height: 220px; font-family: Georgia, serif; font-size: 16px; }
+.chapter-heading { min-width: 0; overflow-wrap: anywhere; }
 .chapter .toggle { color: var(--coral); font-size: 20px; }
 
 .parent-note, .export-steps {
@@ -452,6 +456,8 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .narration-box h3 { margin-bottom: 4px; font-size: 18px; }
 .narration-box p { color: var(--ink-soft); font-size: 12px; }
 .narration-box select { margin: 8px 0 10px; }
+.audio-result { display: grid; gap: 10px; margin-top: 12px; }
+.audio-result audio { display: block; width: 100%; }
 .export-steps { background: var(--green); }
 .export-steps ol { margin: 8px 0 0; padding-left: 20px; }
 

@@ -1,6 +1,10 @@
 const state = {
   currentStory: null,
   config: { voices: [] },
+  generating: false,
+  approvingStory: null,
+  narratingStory: null,
+  audioUrl: null,
 };
 
 const $ = (selector) => document.querySelector(selector);
@@ -44,24 +48,76 @@ function saveStory(story) {
   localStorage.setItem("storybox-stories", JSON.stringify(stories.slice(0, 20)));
 }
 
+function renderApproval(message, loading = false) {
+  const story = state.currentStory;
+  const approved = story?.approved;
+  $("#story-state").textContent = approved ? "Approved by parent" : "Draft · Parent review required";
+  $("#approve-button").disabled = !story || state.generating || approved || state.approvingStory === story;
+  $("#narrate-button").disabled = !approved || state.generating || state.narratingStory === story;
+  if (message !== undefined) setStatus($("#approval-status"), message, loading);
+}
+
+function clearAudio() {
+  $("#audio-result").classList.add("hidden");
+  const player = $("#audio-player");
+  if (state.audioUrl) {
+    player.removeAttribute("src");
+    player.load();
+    URL.revokeObjectURL(state.audioUrl);
+    state.audioUrl = null;
+  }
+  $("#download-audio-button").removeAttribute("href");
+  $("#download-audio-button").setAttribute("download", "");
+  setStatus($("#audio-status"), "");
+}
+
+function invalidateApproval(message) {
+  state.currentStory = { ...state.currentStory, approved: false, approvalToken: null };
+  clearAudio();
+  renderApproval(message);
+}
+
 function renderStory(story) {
-  state.currentStory = story;
+  const approved = story.approved === true && typeof story.approvalToken === "string" && !!story.approvalToken;
+  state.currentStory = { ...story, approved, approvalToken: approved ? story.approvalToken : null };
+  clearAudio();
+  renderApproval(approved ? "Saved in My stories on this device." : "Review and approve this draft to save it and create audio.");
   $("#empty-preview").classList.add("hidden");
   $("#story-preview").classList.remove("hidden");
-  $("#story-title").textContent = story.title;
+  $("#story-title").value = story.title;
   $("#story-summary").textContent = story.summary;
   $("#parent-note").textContent = story.parent_note || "Review the full story before creating audio.";
   $("#chapter-list").innerHTML = story.chapters.map((chapter, index) => `
     <article class="chapter ${index === 0 ? "open" : ""}">
       <button type="button" aria-expanded="${index === 0}">
-        <span>${index + 1}. ${escapeHtml(chapter.title)}</span>
+        <span class="chapter-heading">${index + 1}. ${escapeHtml(chapter.title)}</span>
         <span class="toggle" aria-hidden="true">${index === 0 ? "−" : "+"}</span>
       </button>
-      <p>${escapeHtml(chapter.text)}</p>
+      <div class="chapter-editor">
+        <label class="story-editor-label" for="chapter-title-${index}">Chapter title</label>
+        <input id="chapter-title-${index}" type="text" maxlength="100">
+        <label class="story-editor-label" for="chapter-text-${index}">Chapter text</label>
+        <textarea id="chapter-text-${index}" maxlength="12000"></textarea>
+      </div>
     </article>
   `).join("");
 
-  $$(".chapter button").forEach((button) => {
+  $$(".chapter button").forEach((button, index) => {
+    const heading = button.querySelector(".chapter-heading");
+    const title = $(`#chapter-title-${index}`);
+    const text = $(`#chapter-text-${index}`);
+    title.value = story.chapters[index].title;
+    text.value = story.chapters[index].text;
+
+    title.addEventListener("input", () => {
+      state.currentStory.chapters[index].title = title.value;
+      heading.textContent = `${index + 1}. ${title.value || "Untitled chapter"}`;
+      invalidateApproval("Story changed. Approve it again to save changes and create audio.");
+    });
+    text.addEventListener("input", () => {
+      state.currentStory.chapters[index].text = text.value;
+      invalidateApproval("Story changed. Approve it again to save changes and create audio.");
+    });
     button.addEventListener("click", () => {
       const chapter = button.closest(".chapter");
       const open = chapter.classList.toggle("open");
@@ -70,6 +126,11 @@ function renderStory(story) {
     });
   });
 }
+
+$("#story-title").addEventListener("input", (event) => {
+  state.currentStory.title = event.target.value;
+  invalidateApproval("Story changed. Approve it again to save changes and create audio.");
+});
 
 async function loadConfig() {
   try {
@@ -99,6 +160,8 @@ $("#story-form").addEventListener("submit", async (event) => {
   };
 
   button.disabled = true;
+  state.generating = true;
+  if (state.currentStory) invalidateApproval("Approve the draft before saving or creating audio.");
   setStatus(status, "Writing an original story. This usually takes under a minute…", true);
 
   try {
@@ -114,51 +177,91 @@ $("#story-form").addEventListener("submit", async (event) => {
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       nickname: payload.nickname || "",
+      approved: false,
+      approvalToken: null,
     };
     renderStory(story);
-    saveStory(story);
-    setStatus(status, "Story ready. Review every chapter before creating audio.");
+    setStatus(status, "Draft ready. Review every chapter, then approve the story.");
     if (window.innerWidth < 900) $("#preview-panel").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     setStatus(status, error.message);
   } finally {
+    state.generating = false;
     button.disabled = false;
+    renderApproval();
+  }
+});
+
+$("#approve-button").addEventListener("click", async () => {
+  const story = state.currentStory;
+  if (!story || story.approved || state.generating || state.approvingStory === story) return;
+  state.approvingStory = story;
+  renderApproval("Saving parent approval…", true);
+  try {
+    const response = await fetch("/api/approve-story", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title: story.title, chapters: story.chapters }),
+    });
+    const result = await response.json();
+    if (state.currentStory !== story) return;
+    if (!response.ok || !result.approval_token) throw new Error(result.error || "We could not approve the story.");
+    const approvedStory = { ...story, approved: true, approvalToken: result.approval_token };
+    saveStory(approvedStory);
+    state.currentStory = approvedStory;
+    renderApproval("Approved and saved in My stories on this device.");
+  } catch (error) {
+    if (state.currentStory === story) renderApproval(error.message);
+  } finally {
+    if (state.approvingStory === story) state.approvingStory = null;
+    renderApproval();
   }
 });
 
 $("#narrate-button").addEventListener("click", async () => {
-  if (!state.currentStory) return;
-  const button = $("#narrate-button");
+  const story = state.currentStory;
+  if (!story?.approved || state.generating || state.narratingStory === story) return;
   const status = $("#audio-status");
-  button.disabled = true;
-  setStatus(status, "Narrating the reviewed story. Longer stories can take a few minutes…", true);
+  state.narratingStory = story;
+  clearAudio();
+  renderApproval();
+  setStatus(status, "Narrating the approved story. Longer stories can take a few minutes…", true);
 
   try {
     const response = await fetch("/api/narrate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        title: state.currentStory.title,
-        chapters: state.currentStory.chapters,
+        title: story.title,
+        chapters: story.chapters,
+        approval_token: story.approvalToken,
         voice: $("#voice-select").value,
       }),
     });
     if (!response.ok) {
       const result = await response.json();
+      if (state.currentStory !== story) return;
+      if (response.status === 403) {
+        invalidateApproval(result.error || "Please approve the story again.");
+        return;
+      }
       throw new Error(result.error || "We could not create the audio.");
     }
     const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    anchor.href = url;
-    anchor.download = `${state.currentStory.title.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}.wav`;
-    anchor.click();
-    setTimeout(() => URL.revokeObjectURL(url), 1000);
-    setStatus(status, "Audio downloaded. Add it through the official app for your player.");
+    if (state.currentStory !== story) return;
+    state.audioUrl = URL.createObjectURL(blob);
+    $("#audio-player").src = state.audioUrl;
+    const download = $("#download-audio-button");
+    download.href = state.audioUrl;
+    const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
+    download.download = `${filename}.wav`;
+    $("#audio-result").classList.remove("hidden");
+    setStatus(status, "Audio ready. Listen here or download the WAV file.");
   } catch (error) {
-    setStatus(status, error.message);
+    if (state.currentStory === story) setStatus(status, error.message);
   } finally {
-    button.disabled = false;
+    if (state.narratingStory === story) state.narratingStory = null;
+    renderApproval();
   }
 });
 

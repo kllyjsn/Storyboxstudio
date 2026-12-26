@@ -1,8 +1,11 @@
 import base64
+import hashlib
+import hmac
 import io
 import json
 import os
 import re
+import secrets
 import threading
 import time
 import wave
@@ -19,6 +22,8 @@ app.config["MAX_CONTENT_LENGTH"] = 64 * 1024
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
+APPROVAL_SECRET = os.environ.get("APPROVAL_SECRET", "").encode("utf-8") or secrets.token_bytes(32)
+APPROVAL_TOKEN_TTL = int(os.environ.get("APPROVAL_TOKEN_TTL", str(60 * 60 * 24)))
 STORY_MODEL = os.environ.get("STORY_MODEL", "google/gemini-3.8-flash")
 TTS_MODEL = os.environ.get("TTS_MODEL", "google/gemini-3.8-flash-lite-tts")
 GEMINI_STORY_MODEL = os.environ.get("GEMINI_STORY_MODEL", STORY_MODEL.removeprefix("google/"))
@@ -110,6 +115,53 @@ def clean_text(value, max_length: int) -> str:
     if not isinstance(value, str):
         return ""
     return re.sub(r"\s+", " ", value).strip()[:max_length]
+
+
+def normalize_story_for_narration(title, chapters) -> tuple[str, list[dict]]:
+    if not isinstance(chapters, list) or not 1 <= len(chapters) <= 6:
+        raise ValueError("Generate a story before creating audio.")
+    if not all(isinstance(chapter, dict) for chapter in chapters):
+        raise ValueError("Every chapter must contain a title and story text.")
+
+    cleaned_chapters = [
+        {"title": clean_text(chapter.get("title"), 100), "text": clean_text(chapter.get("text"), 12000)}
+        for chapter in chapters
+    ]
+    total_chars = sum(len(chapter["text"]) for chapter in cleaned_chapters)
+    if not total_chars:
+        raise ValueError("Add story text before creating audio.")
+    if total_chars > 30000:
+        raise ValueError("This story is too long to narrate in one file.")
+    return clean_text(title, 100), cleaned_chapters
+
+
+def story_digest(title, chapters) -> str:
+    story = {"title": title, "chapters": chapters}
+    canonical_json = json.dumps(story, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical_json.encode("utf-8")).hexdigest()
+
+
+def approval_signature(payload: bytes) -> bytes:
+    return base64.urlsafe_b64encode(hmac.digest(APPROVAL_SECRET, payload, "sha256"))
+
+
+def issue_approval_token(digest: str, issued_at: int) -> str:
+    claims = {"h": digest, "iat": issued_at, "exp": issued_at + APPROVAL_TOKEN_TTL}
+    payload = base64.urlsafe_b64encode(json.dumps(claims, separators=(",", ":")).encode("utf-8"))
+    return b".".join((payload, approval_signature(payload))).decode("ascii")
+
+
+def verify_approval_token(token, digest: str) -> bool:
+    if not isinstance(token, str) or len(token) > 512:
+        return False
+    try:
+        payload, signature = token.encode("ascii").split(b".")
+        if not hmac.compare_digest(approval_signature(payload), signature):
+            return False
+        claims = json.loads(base64.urlsafe_b64decode(payload))
+        return claims["exp"] >= time.time() and hmac.compare_digest(claims["h"], digest)
+    except (ValueError, KeyError, TypeError):
+        return False
 
 
 def gemini_generate(model: str, payload: dict, timeout: int = 120) -> dict:
@@ -408,37 +460,48 @@ Safety and quality rules:
         return jsonify({"error": str(exc)}), 502
 
 
+@app.post("/api/approve-story")
+def approve_story():
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        body = {}
+    title, chapters = body.get("title"), body.get("chapters")
+    try:
+        normalize_story_for_narration(title, chapters)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+
+    approved_at = int(time.time())
+    approval_token = issue_approval_token(story_digest(title, chapters), approved_at)
+    return jsonify({"approval_token": approval_token, "approved_at": approved_at})
+
+
 @app.post("/api/narrate")
 def narrate():
     if not check_rate_limit():
         return jsonify({"error": "You have reached the hourly audio limit. Try again later."}), 429
 
-    body = request.get_json(silent=True) or {}
-    title = clean_text(body.get("title"), 100)
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        body = {}
     voice = clean_text(body.get("voice"), 32)
-    chapters = body.get("chapters")
-
     if voice not in ALLOWED_VOICES:
         return jsonify({"error": "Choose a supported narrator."}), 400
-    if not isinstance(chapters, list) or not 1 <= len(chapters) <= 6:
-        return jsonify({"error": "Generate a story before creating audio."}), 400
 
-    transcript_parts = []
-    total_chars = 0
-    for chapter in chapters:
-        if not isinstance(chapter, dict):
-            continue
-        chapter_title = clean_text(chapter.get("title"), 100)
-        text = clean_text(chapter.get("text"), 12000)
-        total_chars += len(text)
-        if text:
-            transcript_parts.append(f"{chapter_title}. {text}")
+    story_title, story_chapters = body.get("title"), body.get("chapters")
+    try:
+        title, chapters = normalize_story_for_narration(story_title, story_chapters)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
 
-    if not transcript_parts or total_chars > 30000:
-        return jsonify({"error": "This story is too long to narrate in one file."}), 400
+    approval_token = body.get("approval_token")
+    if approval_token is None or approval_token == "":
+        return jsonify({"error": "Approve the story before creating audio."}), 403
+    if not verify_approval_token(approval_token, story_digest(story_title, story_chapters)):
+        return jsonify({"error": "Story approval is invalid or expired. Please approve the story again."}), 403
 
     try:
-        transcript = "\n\n".join(transcript_parts)
+        transcript = "\n\n".join(f"{chapter['title']}. {chapter['text']}" for chapter in chapters if chapter["text"])
         if OPENROUTER_API_KEY:
             try:
                 audio = openrouter_audio(transcript, voice)

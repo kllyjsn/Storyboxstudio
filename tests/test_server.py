@@ -12,6 +12,10 @@ class StoryboxServerTests(unittest.TestCase):
         server.app.config["TESTING"] = True
         server.request_times.clear()
         self.client = server.app.test_client()
+        self.story = {
+            "title": "Cloud Friends",
+            "chapters": [{"title": "Hello", "text": "A cloud waved."}],
+        }
 
     def test_pages_load(self):
         for path in ("/", "/privacy", "/terms"):
@@ -86,6 +90,87 @@ class StoryboxServerTests(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 400)
+
+    def approve_story(self):
+        response = self.client.post("/api/approve-story", json=self.story)
+        self.assertEqual(response.status_code, 200)
+        result = response.get_json()
+        self.assertIsInstance(result["approved_at"], int)
+        self.assertTrue(result["approval_token"])
+        return result["approval_token"]
+
+    def test_approval_rejects_invalid_chapters(self):
+        for chapters in (None, [], ["not a chapter"], [{"title": "Empty", "text": " "}], [
+            {"title": "Long", "text": "a" * 11000},
+        ] * 3):
+            with self.subTest(chapters_type=type(chapters), count=len(chapters or [])):
+                response = self.client.post("/api/approve-story", json={**self.story, "chapters": chapters})
+                self.assertEqual(response.status_code, 400)
+                self.assertNotIn("approval_token", response.get_json())
+
+    @patch.object(server, "piper_audio")
+    @patch.object(server, "OPENROUTER_API_KEY", "")
+    @patch.object(server, "GEMINI_API_KEY", "")
+    def test_narration_rejects_missing_or_empty_approval(self, piper_audio):
+        for fields in ({}, {"approval_token": ""}):
+            with self.subTest(fields=fields):
+                response = self.client.post("/api/narrate", json={**self.story, "voice": "Kore", **fields})
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(response.get_json()["error"], "Approve the story before creating audio.")
+        piper_audio.assert_not_called()
+
+    def test_narration_rejects_forged_approval(self):
+        payload, signature = self.approve_story().split(".")
+        forged_signature = ("A" if signature[0] != "A" else "B") + signature[1:]
+        for token in ("not-a-token", f"{payload}.{forged_signature}"):
+            with self.subTest(token_type=token == "not-a-token"):
+                response = self.client.post(
+                    "/api/narrate", json={**self.story, "voice": "Kore", "approval_token": token}
+                )
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(
+                    response.get_json()["error"],
+                    "Story approval is invalid or expired. Please approve the story again.",
+                )
+
+    def test_narration_rejects_modified_story(self):
+        token = self.approve_story()
+        changes = {
+            "story title": {"title": "Moon Friends"},
+            "chapter title": {"chapters": [{"title": "Goodbye", "text": "A cloud waved."}]},
+            "chapter text": {"chapters": [{"title": "Hello", "text": "A cloud laughed."}]},
+            "whitespace": {"title": "Cloud  Friends"},
+        }
+        for field, change in changes.items():
+            with self.subTest(field=field):
+                response = self.client.post(
+                    "/api/narrate", json={**self.story, **change, "voice": "Kore", "approval_token": token}
+                )
+                self.assertEqual(response.status_code, 403)
+
+    @patch.object(server, "APPROVAL_TOKEN_TTL", 60)
+    def test_narration_rejects_expired_approval(self):
+        with patch.object(server.time, "time", return_value=100):
+            token = self.approve_story()
+        with patch.object(server.time, "time", return_value=161):
+            response = self.client.post(
+                "/api/narrate", json={**self.story, "voice": "Kore", "approval_token": token}
+            )
+        self.assertEqual(response.status_code, 403)
+
+    @patch.object(server, "piper_audio", return_value=b"mock WAV")
+    @patch.object(server, "OPENROUTER_API_KEY", "")
+    @patch.object(server, "GEMINI_API_KEY", "")
+    def test_narration_accepts_approved_story(self, piper_audio):
+        token = self.approve_story()
+        response = self.client.post(
+            "/api/narrate", json={**self.story, "voice": "Kore", "approval_token": token}
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "audio/wav")
+        self.assertEqual(response.headers["Content-Disposition"], 'attachment; filename="cloud-friends.wav"')
+        self.assertEqual(response.data, b"mock WAV")
+        piper_audio.assert_called_once_with("Hello. A cloud waved.")
 
 
 if __name__ == "__main__":
