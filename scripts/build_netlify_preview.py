@@ -10,7 +10,11 @@ OUTPUT = ROOT / "netlify-dist"
 if OUTPUT.exists():
     shutil.rmtree(OUTPUT)
 
-shutil.copytree(SOURCE, OUTPUT, ignore=shutil.ignore_patterns("art"))
+shutil.copytree(
+    SOURCE,
+    OUTPUT,
+    ignore=shutil.ignore_patterns("art", "privacy.html", "terms.html"),
+)
 
 index_path = OUTPUT / "index.html"
 index = index_path.read_text(encoding="utf-8")
@@ -20,12 +24,12 @@ index = index.replace(
     '  <link rel="stylesheet" href="/netlify-preview.css">',
 )
 index = index.replace(
-    '      <div class="workspace">',
-    '      <div class="netlify-preview-note" role="status">\n'
-    '        <strong>Design preview</strong>\n'
-    '        <span>Story creation and audio are being adapted for Netlify and are not enabled on this preview yet.</span>\n'
-    '      </div>\n\n'
-    '      <div class="workspace">',
+    "  <main>",
+    '  <main>\n'
+    '    <div class="netlify-preview-note" role="status">\n'
+    '      <strong>Design preview</strong>\n'
+    '      <span>Story creation, audio, policies, and commerce are not enabled on this public preview.</span>\n'
+    '    </div>',
     1,
 )
 index = index.replace(
@@ -34,7 +38,7 @@ index = index.replace(
     '  <script src="/netlify-preview.js" defer></script>',
 )
 index = re.sub(
-    r'<div class="hero-art">.*?</div>\s*</div>\s*(?=<div class="netlify-preview-note")',
+    r'<div class="hero-art">.*?</div>\s*</div>\s*(?=<div class="workspace")',
     '<div class="hero-art" role="img" aria-label="Abstract Storybox Studio editorial graphic"></div>\n'
     '      </div>\n\n      ',
     index,
@@ -81,13 +85,54 @@ index = re.sub(
 <div class="empty-preview static-story-sample" id="empty-preview">
             <p class="eyebrow">Editorial story sample</p>
             <h2>Mara and the Moonlit Map</h2>
-            <p>Mara found a silver map tucked beneath the porch swing. It showed one winding path, one sleepy pond, and a tiny star beside the words: “Bring a brave friend.”</p>
-            <p>She packed two oat biscuits and called Pip, the terrier next door. Together they followed the fireflies until the path ended at a boat no bigger than a bathtub.</p>
-            <p><strong>Chapter 1 of 4</strong> · A short example of the parent-reviewed story experience.</p>
+            <p>A short example of the planned parent-review experience.</p>
+            <details class="sample-chapter" open>
+              <summary>1. The Silver Map</summary>
+              <p>Mara found a silver map beneath the porch swing. One tiny star marked the words: “Bring a brave friend.”</p>
+            </details>
+            <details class="sample-chapter">
+              <summary>2. The Firefly Path</summary>
+              <p>She packed two oat biscuits and called Pip, the terrier next door. Together they followed the fireflies to the pond.</p>
+            </details>
+            <details class="sample-chapter">
+              <summary>3. The Teacup Boat</summary>
+              <p>A boat no bigger than a bathtub waited in the reeds, with room for one child, one dog, and exactly two biscuits.</p>
+            </details>
+            <details class="sample-chapter">
+              <summary>4. A Star for Home</summary>
+              <p>Across the pond, Mara found a warm little star and carried its glow home in her coat pocket.</p>
+            </details>
           </div>""".strip(),
     index,
     count=1,
     flags=re.DOTALL,
+)
+index = re.sub(
+    r'(<div class="workspace">\s*)(<form id="story-form".*?</form>)\s*'
+    r'(<aside class="preview-panel".*?</aside>)(\s*</div>)',
+    r"\1\3\n\n\2\4",
+    index,
+    count=1,
+    flags=re.DOTALL,
+)
+index = re.sub(
+    r'<div class="legal-callout">.*?</div>\s*</div>',
+    '<div class="legal-callout">\n'
+    '        <div>\n'
+    '          <h2>Public design preview only.</h2>\n'
+    '          <p>Formal privacy notices and terms remain under legal review and are not published from this preview.</p>\n'
+    '        </div>\n'
+    '      </div>',
+    index,
+    count=1,
+    flags=re.DOTALL,
+)
+index = index.replace(
+    '    <div>\n'
+    '      <a href="/privacy">Privacy</a>\n'
+    '      <a href="/terms">Terms</a>\n'
+    '    </div>',
+    "    <div><span>Design preview only</span></div>",
 )
 index_path.write_text(index, encoding="utf-8")
 
@@ -183,6 +228,22 @@ index_path.write_text(index, encoding="utf-8")
   max-width: 44ch;
 }
 
+.sample-chapter {
+  width: 100%;
+  padding: 12px 0;
+  border-top: 1px solid rgba(23, 36, 59, .12);
+}
+
+.sample-chapter summary {
+  cursor: pointer;
+  color: #17243b;
+  font-weight: 750;
+}
+
+.sample-chapter p {
+  margin: 10px 0 0;
+}
+
 @media (max-width: 900px) {
   .hero {
     grid-template-columns: 1fr;
@@ -197,15 +258,7 @@ index_path.write_text(index, encoding="utf-8")
     margin-left: 20px;
   }
 
-  .workspace {
-    display: flex;
-    flex-direction: column;
-    margin-top: 24px;
-  }
-
-  .preview-panel {
-    order: -1;
-  }
+  .workspace { margin-top: 24px; }
 }
 
 @media (max-width: 620px) {

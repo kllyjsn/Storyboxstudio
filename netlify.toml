@@ -2,16 +2,6 @@
   command = "python3 scripts/build_netlify_preview.py"
   publish = "netlify-dist"
 
-[[redirects]]
-  from = "/privacy"
-  to = "/privacy.html"
-  status = 200
-
-[[redirects]]
-  from = "/terms"
-  to = "/terms.html"
-  status = 200
-
 [[headers]]
   for = "/*"
   [headers.values]
