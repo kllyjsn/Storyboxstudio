@@ -9,7 +9,13 @@ import {
   listCloudStories,
   saveCloudStory,
 } from "../lib/cloud-library.mjs";
-import { jsonResponse, parseJsonBody } from "../lib/storybox.mjs";
+import {
+  jsonResponse,
+  normalizeStoryForNarration,
+  parseJsonBody,
+  storyDigest,
+  verifyApprovalToken,
+} from "../lib/storybox.mjs";
 
 export default async (req) => {
   const auth = await requireUser(req);
@@ -23,7 +29,20 @@ export default async (req) => {
     if (req.method === "PUT") {
       const parsed = await parseJsonBody(req);
       if (parsed.error) return parsed.error;
-      const story = await saveCloudStory(auth.user.id, parsed.body?.story);
+      const requestedStory = parsed.body?.story;
+      let approved = false;
+      if (requestedStory?.approved === true) {
+        const normalized = normalizeStoryForNarration(requestedStory.title, requestedStory.chapters);
+        approved = verifyApprovalToken(
+          requestedStory.approvalToken,
+          storyDigest(normalized.title, normalized.chapters)
+        );
+        if (!approved) return jsonResponse({ error: "Approve this story again before saving it." }, 403);
+      }
+      const story = await saveCloudStory(auth.user.id, requestedStory, {
+        approved,
+        hasAudio: approved && requestedStory?.hasAudio === true,
+      });
       return withRefreshedSession(jsonResponse({ story }), auth);
     }
     if (req.method === "DELETE") {

@@ -40,7 +40,7 @@ test("cloud story sanitizer keeps only bounded family-library fields", () => {
     approvalToken: "token",
     hasAudio: true,
     ignored: "not persisted",
-  });
+  }, { approved: true, hasAudio: true });
   assert.equal(story.title, "The Lantern");
   assert.equal(story.estimated_minutes, 10);
   assert.equal(story.approved, true);
@@ -60,4 +60,16 @@ test("cloud story sanitizer rejects invalid identifiers and empty chapters", () 
     title: "No chapters",
     chapters: [],
   }));
+});
+
+test("cloud story sanitizer ignores client approval and audio claims", () => {
+  const story = sanitizeCloudStory({
+    id: "story-1",
+    title: "A safe story",
+    chapters: [{ title: "One", text: "Text" }],
+    approved: true,
+    hasAudio: true,
+  });
+  assert.equal(story.approved, false);
+  assert.equal(story.hasAudio, false);
 });

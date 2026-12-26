@@ -3,9 +3,15 @@ import {
   deleteCloudAudio,
   finishCloudAudioUpload,
   getCloudAudio,
+  getCloudStory,
   saveCloudAudioPart,
 } from "../lib/cloud-library.mjs";
-import { jsonResponse } from "../lib/storybox.mjs";
+import {
+  jsonResponse,
+  normalizeStoryForNarration,
+  storyDigest,
+  verifyApprovalToken,
+} from "../lib/storybox.mjs";
 
 export default async (req) => {
   const auth = await requireUser(req);
@@ -17,6 +23,13 @@ export default async (req) => {
     const total = Number(url.searchParams.get("total"));
     const partValue = url.searchParams.get("part");
     try {
+      const story = await getCloudStory(auth.user.id, storyId);
+      if (!story?.approved) return jsonResponse({ error: "Approve this story before adding audio." }, 403);
+      const normalized = normalizeStoryForNarration(story.title, story.chapters);
+      const approvalToken = req.headers.get("x-storybox-approval");
+      if (!verifyApprovalToken(approvalToken, storyDigest(normalized.title, normalized.chapters))) {
+        return jsonResponse({ error: "Story approval is invalid or expired." }, 403);
+      }
       if (partValue === "finish") {
         await finishCloudAudioUpload(auth.user.id, storyId, total);
       } else {

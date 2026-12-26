@@ -16,7 +16,7 @@ export function validStoryId(value) {
   return typeof value === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(value);
 }
 
-export function sanitizeCloudStory(value) {
+export function sanitizeCloudStory(value, trusted = {}) {
   if (!value || typeof value !== "object" || !validStoryId(value.id)) {
     throw new Error("A valid story is required.");
   }
@@ -39,9 +39,9 @@ export function sanitizeCloudStory(value) {
     nickname: cleanString(value.nickname, 32),
     chapters,
     estimated_minutes: Math.min(10, Math.max(3, Number(value.estimated_minutes) || 5)),
-    approved: value.approved === true,
+    approved: trusted.approved === true,
     approvalToken: null,
-    hasAudio: value.hasAudio === true,
+    hasAudio: trusted.hasAudio === true,
     createdAt: cleanString(value.createdAt, 40) || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
@@ -74,10 +74,15 @@ export async function listCloudStories(userId) {
     .slice(0, 20);
 }
 
-export async function saveCloudStory(userId, story) {
-  const sanitized = sanitizeCloudStory(story);
+export async function saveCloudStory(userId, story, trusted = {}) {
+  const sanitized = sanitizeCloudStory(story, trusted);
   await storiesStore().setJSON(storyKey(userId, sanitized.id), sanitized);
   return sanitized;
+}
+
+export async function getCloudStory(userId, storyId) {
+  if (!validStoryId(storyId)) return null;
+  return storiesStore().get(storyKey(userId, storyId), { type: "json" });
 }
 
 export async function deleteCloudStory(userId, storyId) {
