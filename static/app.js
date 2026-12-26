@@ -4,6 +4,7 @@ const state = {
   configError: false,
   account: null,
   preferences: null,
+  cloudOwner: null,
   cloudStories: new Map(),
   generating: false,
   approvingStory: null,
@@ -504,6 +505,7 @@ async function loadAccount() {
     state.account = result.authenticated ? result.user : null;
     if (state.account) {
       const cloudOwner = await accountFingerprint(state.account.id);
+      state.cloudOwner = cloudOwner;
       await removeCloudOnlyStories(cloudOwner);
       const libraryResponse = await fetch("/api/library");
       if (libraryResponse.ok) {
@@ -516,6 +518,7 @@ async function loadAccount() {
       }
       await loadCloudPreferences();
     } else {
+      state.cloudOwner = null;
       await removeCloudOnlyStories();
     }
   } catch {
@@ -809,7 +812,13 @@ function clearLibraryAudioUrls() {
 async function renderLibrary() {
   clearLibraryAudioUrls();
   const renderId = ++libraryRenderId;
-  const stories = getStories();
+  const stories = getStories().flatMap((story) => {
+    const canShowCloudStory =
+      story._cloudOnly !== true ||
+      (state.account && state.cloudOwner && story._cloudOwner === state.cloudOwner);
+    if (canShowCloudStory) return [story];
+    return story._deviceCopy ? [story._deviceCopy] : [];
+  });
   $("#empty-library").classList.toggle("hidden", stories.length > 0);
   $("#library-grid").innerHTML = stories.map((story, index) => `
     <article class="library-card">
@@ -825,7 +834,7 @@ async function renderLibrary() {
   `).join("");
 
   $$("[data-open-story]").forEach((button) => button.addEventListener("click", () => {
-    const story = getStories().find((item) => item.id === button.dataset.openStory);
+    const story = stories.find((item) => item.id === button.dataset.openStory);
     if (story) {
       renderStory(story);
       showView("create");
