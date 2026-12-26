@@ -16,6 +16,10 @@ const APPROVAL_TOKEN_TTL = Number.parseInt(process.env.APPROVAL_TOKEN_TTL || Str
 const STORY_MODEL = process.env.STORY_MODEL || "google/gemini-3.8-flash";
 const TTS_MODEL = process.env.TTS_MODEL || "google/gemini-3.8-flash-lite-tts";
 
+function getOpenRouterBaseUrl() {
+  return (process.env.OPENROUTER_BASE_URL || "https://openrouter.ai/api/v1").trim().replace(/\/+$/, "");
+}
+
 const OPENAI_STORY_SCHEMA = {
   type: "object",
   properties: {
@@ -51,10 +55,7 @@ function getApprovalSecret() {
   if (explicit) {
     return Buffer.from(explicit, "utf8");
   }
-  const seed =
-    getOpenRouterKey() ||
-    process.env.SITE_ID ||
-    "storybox-netlify-demo-approval-secret";
+  const seed = (process.env.SITE_ID || "").trim() || "storybox-netlify-demo-approval-secret";
   return crypto.createHash("sha256").update(`storybox-approval:${seed}`).digest();
 }
 
@@ -270,7 +271,7 @@ function openrouterHeaders() {
 }
 
 export async function openrouterStory(prompt) {
-  const response = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+  const response = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
     method: "POST",
     headers: openrouterHeaders(),
     body: JSON.stringify({
@@ -314,7 +315,7 @@ export async function openrouterStory(prompt) {
 }
 
 export async function openrouterAudio(transcript, voice) {
-  const response = await fetch("https://openrouter.ai/api/v1/audio/speech", {
+  const response = await fetch(`${getOpenRouterBaseUrl()}/audio/speech`, {
     method: "POST",
     headers: openrouterHeaders(),
     body: JSON.stringify({
