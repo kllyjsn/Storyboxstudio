@@ -23,6 +23,22 @@ class StoryboxServerTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             response.close()
 
+    def test_homepage_watercolor_assets_serve(self):
+        assets = (
+            "/art/s1-morning-kitchen.webp",
+            "/art/s2-rainy-forest.webp",
+            "/art/s3-sunlit-meadow.webp",
+            "/art/s4-treehouse.webp",
+            "/art/s5-twilight-lantern.webp",
+            "/art/s6-bedtime-story.webp",
+        )
+        for path in assets:
+            with self.subTest(path=path):
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertGreater(len(response.data), 1000)
+                response.close()
+
     def test_security_headers_are_present(self):
         response = self.client.get("/")
         self.assertEqual(response.headers["X-Frame-Options"], "DENY")
