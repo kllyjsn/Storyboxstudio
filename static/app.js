@@ -576,7 +576,6 @@ $("#sync-device-stories").addEventListener("click", async () => {
 });
 
 $("#generate-another").addEventListener("click", () => {
-  if (state.preferences) applyPreferences(state.preferences);
   if (!$("#parent-confirm").checked) {
     setStatus($("#form-status"), "Confirm that you are the parent or guardian, then make another story.");
     $("#parent-confirm").focus();
@@ -600,7 +599,7 @@ $("#export-library").addEventListener("click", () => {
 });
 
 $("#delete-cloud-library").addEventListener("click", async () => {
-  if (!state.account || !window.confirm("Delete every story and audio file from your cloud library? Copies saved on this device will remain.")) return;
+  if (!state.account || !window.confirm("Delete every cloud story, audio file, and saved family setup? Story copies saved on this device will remain.")) return;
   const status = $("#cloud-library-status");
   status.textContent = "Deleting cloud library…";
   const response = await fetch("/api/library", { method: "DELETE" });
@@ -612,7 +611,7 @@ $("#delete-cloud-library").addEventListener("click", async () => {
     $("#saved-preferences-panel").hidden = true;
     clearPreferenceFields();
     await renderLibrary();
-    status.textContent = "Cloud library deleted. Stories saved on this device remain here.";
+    status.textContent = "Cloud library and saved family setup deleted. Stories saved on this device remain here.";
   } else {
     status.textContent = "The cloud library could not be deleted. Please try again.";
   }
