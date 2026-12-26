@@ -128,7 +128,7 @@ function showAudio(blob, story, message = "Ready to listen. Play it here or down
 }
 
 function invalidateApproval(message) {
-  state.currentStory = { ...state.currentStory, approved: false, approvalToken: null };
+  state.currentStory = { ...state.currentStory, approved: false, approvalToken: null, hasAudio: false };
   clearAudio();
   renderApproval(message);
 }
@@ -184,7 +184,7 @@ function renderStory(story) {
 
   if (story.hasAudio) {
     getStoryAudio(story.id).then((blob) => {
-      if (blob && state.currentStory?.id === story.id) {
+      if (blob && state.currentStory?.id === story.id && state.currentStory.hasAudio) {
         showAudio(blob, state.currentStory, "Saved audio is ready to play or download.");
       }
     }).catch(() => {
@@ -279,7 +279,8 @@ $("#approve-button").addEventListener("click", async () => {
     const result = await response.json();
     if (state.currentStory !== story) return;
     if (!response.ok || !result.approval_token) throw new Error(result.error || "We could not approve the story.");
-    const approvedStory = { ...story, approved: true, approvalToken: result.approval_token };
+    await deleteStoryAudio(story.id).catch(() => {});
+    const approvedStory = { ...story, approved: true, approvalToken: result.approval_token, hasAudio: false };
     saveStory(approvedStory);
     state.currentStory = approvedStory;
     renderApproval("Approved and saved in My stories on this device.");
@@ -322,11 +323,23 @@ $("#narrate-button").addEventListener("click", async () => {
     }
     const blob = await response.blob();
     if (state.currentStory !== story) return;
-    await saveStoryAudio(story.id, blob);
+    showAudio(blob, story);
+    try {
+      await saveStoryAudio(story.id, blob);
+    } catch {
+      if (state.currentStory === story) {
+        setStatus(status, "Ready to listen and download, but this browser could not save the audio in My stories.");
+      }
+      return;
+    }
+    if (state.currentStory !== story) {
+      await deleteStoryAudio(story.id).catch(() => {});
+      return;
+    }
     const storyWithAudio = { ...story, hasAudio: true };
     state.currentStory = storyWithAudio;
     saveStory(storyWithAudio);
-    showAudio(blob, storyWithAudio);
+    setStatus(status, "Ready to listen. Play it here or from My stories, or download the WAV.");
   } catch (error) {
     if (state.currentStory?.id === story.id) setStatus(status, error.message);
   } finally {
@@ -370,6 +383,13 @@ async function renderLibrary() {
   $$("[data-delete-story]").forEach((button) => button.addEventListener("click", () => {
     const remaining = getStories().filter((item) => item.id !== button.dataset.deleteStory);
     localStorage.setItem("storybox-stories", JSON.stringify(remaining));
+    if (state.currentStory?.id === button.dataset.deleteStory) {
+      state.currentStory = null;
+      state.narratingStory = null;
+      clearAudio();
+      $("#story-preview").classList.add("hidden");
+      $("#empty-preview").classList.remove("hidden");
+    }
     deleteStoryAudio(button.dataset.deleteStory).catch(() => {});
     renderLibrary();
   }));
