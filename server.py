@@ -42,10 +42,10 @@ request_times: dict[str, deque] = defaultdict(deque)
 ALLOWED_AGES = {"2-3", "4-5", "6-7", "8-10"}
 ALLOWED_LENGTHS = {3: 390, 5: 650, 8: 1040, 10: 1300}
 ALLOWED_VOICES = {
+    "Charon": "Gentle British Storyteller",
     "Kore": "Warm and reassuring",
     "Sulafat": "Gentle and expressive",
     "Puck": "Playful and bright",
-    "Charon": "Calm and grounded",
 }
 
 STORY_SCHEMA = {
@@ -240,6 +240,16 @@ def openrouter_story(prompt: str) -> dict:
 
 
 def openrouter_audio(transcript: str, voice: str) -> bytes:
+    instructions = (
+        "Warm, refined British children's storyteller. Sound gentle, reassuring, "
+        "and unhurried, with natural expression and no cartoon affect. Pause "
+        "naturally between chapters."
+        if voice == "Charon"
+        else (
+            "Warm children's audiobook narration. Speak clearly, gently, and at a "
+            "relaxed bedtime pace. Pause naturally between chapters."
+        )
+    )
     response = requests.post(
         "https://openrouter.ai/api/v1/audio/speech",
         headers=openrouter_headers(),
@@ -248,10 +258,7 @@ def openrouter_audio(transcript: str, voice: str) -> bytes:
             "input": transcript,
             "voice": voice,
             "response_format": "wav",
-            "instructions": (
-                "Warm children's audiobook narration. Speak clearly, gently, and at a "
-                "relaxed bedtime pace. Pause naturally between chapters."
-            ),
+            "instructions": instructions,
         },
         timeout=300,
     )

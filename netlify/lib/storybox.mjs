@@ -3,10 +3,10 @@ import crypto from "node:crypto";
 export const ALLOWED_AGES = new Set(["2-3", "4-5", "6-7", "8-10"]);
 export const ALLOWED_LENGTHS = { 3: 390, 5: 650, 8: 1040, 10: 1300 };
 export const ALLOWED_VOICES = {
+  Charon: "Gentle British Storyteller",
   Kore: "Warm and reassuring",
   Sulafat: "Gentle and expressive",
   Puck: "Playful and bright",
-  Charon: "Calm and grounded",
 };
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -331,6 +331,9 @@ export async function openrouterStory(prompt) {
 }
 
 export async function openrouterAudio(transcript, voice) {
+  const instructions = voice === "Charon"
+    ? "Warm, refined British children's storyteller. Sound gentle, reassuring, and unhurried, with natural expression and no cartoon affect. Pause naturally between chapters."
+    : "Warm children's audiobook narration. Speak clearly, gently, and at a relaxed bedtime pace. Pause naturally between chapters.";
   const response = await fetch(`${getOpenRouterBaseUrl()}/audio/speech`, {
     method: "POST",
     headers: openrouterHeaders(),
@@ -339,8 +342,7 @@ export async function openrouterAudio(transcript, voice) {
       input: transcript,
       voice,
       response_format: "wav",
-      instructions:
-        "Warm children's audiobook narration. Speak clearly, gently, and at a relaxed bedtime pace. Pause naturally between chapters.",
+      instructions,
     }),
   });
   if (!response.ok) {
