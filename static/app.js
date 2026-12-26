@@ -110,7 +110,11 @@ async function saveCloudStory(story) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ story }),
   });
-  if (!response.ok) throw new Error("The story could not be saved to your family library.");
+  if (!response.ok) {
+    const error = new Error("The story could not be saved to your family library.");
+    error.status = response.status;
+    throw error;
+  }
   const result = await response.json();
   return result.story;
 }
@@ -455,18 +459,43 @@ $("#sync-device-stories").addEventListener("click", async () => {
   }
   if (!window.confirm(`Add ${stories.length} saved ${stories.length === 1 ? "story" : "stories"} from this device to your private family library?`)) return;
   status.textContent = "Adding this device's stories…";
-  try {
-    for (const story of stories) {
+  let added = 0;
+  let needsApproval = 0;
+  let failed = 0;
+  for (const story of stories) {
+    try {
       const audio = story.hasAudio ? await getLocalStoryAudio(story.id).catch(() => null) : null;
       let cloudStory = await saveCloudStory({ ...story, hasAudio: false });
       if (audio) await uploadCloudAudio(story, audio);
       cloudStory = await saveCloudStory({ ...story, hasAudio: Boolean(audio) });
       state.cloudStoryIds.add(story.id);
       state.cloudStories.set(story.id, cloudStory);
+      added += 1;
+    } catch (error) {
+      if (error.status === 403) {
+        const updatedStories = getStories().map((item) =>
+          item.id === story.id
+            ? { ...item, approved: false, approvalToken: null }
+            : item
+        );
+        localStorage.setItem("storybox-stories", JSON.stringify(updatedStories));
+        if (state.currentStory?.id === story.id) {
+          state.currentStory = { ...state.currentStory, approved: false, approvalToken: null };
+          renderApproval("Approval expired. Review and approve this story again before adding it.");
+        }
+        needsApproval += 1;
+      } else {
+        failed += 1;
+      }
     }
+  }
+  await renderLibrary();
+  if (needsApproval) {
+    status.textContent = `${added} added. ${needsApproval} ${needsApproval === 1 ? "story needs" : "stories need"} renewed parent approval before syncing.`;
+  } else if (failed) {
+    status.textContent = `${added} added. ${failed} could not be added; please try again.`;
+  } else {
     status.textContent = "This device's stories and saved audio are now in your private family library.";
-  } catch {
-    status.textContent = "Some stories could not be added. Please try again.";
   }
 });
 
