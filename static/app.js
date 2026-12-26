@@ -9,6 +9,7 @@ const state = {
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
+const editedStoryMessage = "Edits made. Approve again to save and create audio.";
 
 function escapeHtml(value) {
   return String(value)
@@ -51,8 +52,11 @@ function saveStory(story) {
 function renderApproval(message, loading = false) {
   const story = state.currentStory;
   const approved = story?.approved;
-  $("#story-state").textContent = approved ? "Approved by parent" : "Draft · Parent review required";
-  $("#approve-button").disabled = !story || state.generating || approved || state.approvingStory === story;
+  $("#story-state").textContent = approved ? "Approved by parent" : "Draft · Ready for parent review";
+  const approveButton = $("#approve-button");
+  approveButton.classList.toggle("primary-button", !approved);
+  approveButton.classList.toggle("secondary-button", Boolean(approved));
+  approveButton.disabled = !story || state.generating || approved || state.approvingStory === story;
   $("#narrate-button").disabled = !approved || state.generating || state.narratingStory === story;
   if (message !== undefined) setStatus($("#approval-status"), message, loading);
 }
@@ -88,10 +92,10 @@ function renderStory(story) {
   $("#story-summary").textContent = story.summary;
   $("#parent-note").textContent = story.parent_note || "Review the full story before creating audio.";
   $("#chapter-list").innerHTML = story.chapters.map((chapter, index) => `
-    <article class="chapter ${index === 0 ? "open" : ""}">
-      <button type="button" aria-expanded="${index === 0}">
+    <article class="chapter open">
+      <button type="button" aria-expanded="true">
         <span class="chapter-heading">${index + 1}. ${escapeHtml(chapter.title)}</span>
-        <span class="toggle" aria-hidden="true">${index === 0 ? "−" : "+"}</span>
+        <span class="toggle" aria-hidden="true">−</span>
       </button>
       <div class="chapter-editor">
         <label class="story-editor-label" for="chapter-title-${index}">Chapter title</label>
@@ -112,11 +116,11 @@ function renderStory(story) {
     title.addEventListener("input", () => {
       state.currentStory.chapters[index].title = title.value;
       heading.textContent = `${index + 1}. ${title.value || "Untitled chapter"}`;
-      invalidateApproval("Story changed. Approve it again to save changes and create audio.");
+      invalidateApproval(editedStoryMessage);
     });
     text.addEventListener("input", () => {
       state.currentStory.chapters[index].text = text.value;
-      invalidateApproval("Story changed. Approve it again to save changes and create audio.");
+      invalidateApproval(editedStoryMessage);
     });
     button.addEventListener("click", () => {
       const chapter = button.closest(".chapter");
@@ -129,7 +133,7 @@ function renderStory(story) {
 
 $("#story-title").addEventListener("input", (event) => {
   state.currentStory.title = event.target.value;
-  invalidateApproval("Story changed. Approve it again to save changes and create audio.");
+  invalidateApproval(editedStoryMessage);
 });
 
 async function loadConfig() {
@@ -157,6 +161,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     lesson: form.get("lesson"),
     mood: form.get("mood"),
     minutes: Number(form.get("minutes")),
+    parent_confirmed: $("#parent-confirm").checked,
   };
 
   button.disabled = true;
@@ -196,12 +201,12 @@ $("#approve-button").addEventListener("click", async () => {
   const story = state.currentStory;
   if (!story || story.approved || state.generating || state.approvingStory === story) return;
   state.approvingStory = story;
-  renderApproval("Saving parent approval…", true);
+  renderApproval("Approving story…", true);
   try {
     const response = await fetch("/api/approve-story", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: story.title, chapters: story.chapters }),
+      body: JSON.stringify({ title: story.title, chapters: story.chapters, parent_confirmed: true }),
     });
     const result = await response.json();
     if (state.currentStory !== story) return;
@@ -256,7 +261,7 @@ $("#narrate-button").addEventListener("click", async () => {
     const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
     download.download = `${filename}.wav`;
     $("#audio-result").classList.remove("hidden");
-    setStatus(status, "Audio ready. Listen here or download the WAV file.");
+    setStatus(status, "Ready to listen. Play it here or download the WAV.");
   } catch (error) {
     if (state.currentStory === story) setStatus(status, error.message);
   } finally {

@@ -32,7 +32,7 @@ class StoryboxServerTests(unittest.TestCase):
     def test_story_requires_age(self):
         response = self.client.post(
             "/api/generate-story",
-            json={"interests": "friendly dinosaurs", "minutes": 5},
+            json={"interests": "friendly dinosaurs", "minutes": 5, "parent_confirmed": True},
         )
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.get_json()["error"], "Choose an age range.")
@@ -40,9 +40,31 @@ class StoryboxServerTests(unittest.TestCase):
     def test_story_requires_interests(self):
         response = self.client.post(
             "/api/generate-story",
-            json={"age": "4-5", "minutes": 5},
+            json={"age": "4-5", "minutes": 5, "parent_confirmed": True},
         )
         self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.get_json()["error"], "Add at least one interest or story idea.")
+
+    @patch.object(server, "OPENROUTER_API_KEY", "")
+    @patch.object(server, "GEMINI_API_KEY", "")
+    @patch.object(server, "demo_story")
+    def test_generation_requires_boolean_parent_confirmation(self, demo_story):
+        story_request = {"age": "4-5", "interests": "clouds", "minutes": 5}
+        for confirmation in ({}, *({"parent_confirmed": value} for value in (False, None, 1, "true"))):
+            with self.subTest(confirmation=confirmation):
+                response = self.client.post("/api/generate-story", json={**story_request, **confirmation})
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    response.get_json()["error"], "Confirm that you are the parent or guardian before creating a story."
+                )
+        demo_story.assert_not_called()
+
+    def test_generation_rejects_non_object_json(self):
+        for body in ('[]', '[1]', '"clouds"', '1', 'true', 'null'):
+            with self.subTest(body=body):
+                response = self.client.post("/api/generate-story", data=body, content_type="application/json")
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(response.get_json()["error"], "Send a JSON object to create a story.")
 
     @patch.object(server, "OPENROUTER_API_KEY", "")
     @patch.object(server, "GEMINI_API_KEY", "")
@@ -55,6 +77,7 @@ class StoryboxServerTests(unittest.TestCase):
                 "interests": "clouds",
                 "lesson": "asking for help",
                 "minutes": 5,
+                "parent_confirmed": True,
             },
         )
         self.assertEqual(response.status_code, 200)
@@ -74,7 +97,7 @@ class StoryboxServerTests(unittest.TestCase):
         }
         response = self.client.post(
             "/api/generate-story",
-            json={"age": "4-5", "interests": "clouds", "minutes": 3},
+            json={"age": "4-5", "interests": "clouds", "minutes": 3, "parent_confirmed": True},
         )
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.get_json()["title"], "Cloud Friends")
@@ -92,19 +115,38 @@ class StoryboxServerTests(unittest.TestCase):
         self.assertEqual(response.status_code, 400)
 
     def approve_story(self):
-        response = self.client.post("/api/approve-story", json=self.story)
+        response = self.client.post("/api/approve-story", json={**self.story, "parent_confirmed": True})
         self.assertEqual(response.status_code, 200)
         result = response.get_json()
         self.assertIsInstance(result["approved_at"], int)
         self.assertTrue(result["approval_token"])
         return result["approval_token"]
 
+    def test_approval_requires_boolean_parent_confirmation(self):
+        for confirmation in ({}, *({"parent_confirmed": value} for value in (False, None, 1, "true"))):
+            with self.subTest(confirmation=confirmation):
+                response = self.client.post("/api/approve-story", json={**self.story, **confirmation})
+                self.assertEqual(response.status_code, 400)
+                self.assertEqual(
+                    response.get_json(),
+                    {"error": "Confirm that you are the parent or guardian before approving a story."},
+                )
+
+    @patch.object(server, "RATE_LIMIT_MAX", 1)
+    def test_approval_is_rate_limited(self):
+        self.approve_story()
+        response = self.client.post("/api/approve-story", json={**self.story, "parent_confirmed": True})
+        self.assertEqual(response.status_code, 429)
+        self.assertEqual(response.get_json(), {"error": "You have reached the hourly approval limit. Try again later."})
+
     def test_approval_rejects_invalid_chapters(self):
         for chapters in (None, [], ["not a chapter"], [{"title": "Empty", "text": " "}], [
             {"title": "Long", "text": "a" * 11000},
         ] * 3):
             with self.subTest(chapters_type=type(chapters), count=len(chapters or [])):
-                response = self.client.post("/api/approve-story", json={**self.story, "chapters": chapters})
+                response = self.client.post(
+                    "/api/approve-story", json={**self.story, "chapters": chapters, "parent_confirmed": True}
+                )
                 self.assertEqual(response.status_code, 400)
                 self.assertNotIn("approval_token", response.get_json())
 
@@ -118,6 +160,18 @@ class StoryboxServerTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 403)
                 self.assertEqual(response.get_json()["error"], "Approve the story before creating audio.")
         piper_audio.assert_not_called()
+
+    def test_narration_rejects_non_string_approval(self):
+        for token in (True, 123, [], {"token": "invalid"}):
+            with self.subTest(token=token):
+                response = self.client.post(
+                    "/api/narrate", json={**self.story, "voice": "Kore", "approval_token": token}
+                )
+                self.assertEqual(response.status_code, 403)
+                self.assertEqual(
+                    response.get_json()["error"],
+                    "Story approval is invalid or expired. Please approve the story again.",
+                )
 
     def test_narration_rejects_forged_approval(self):
         payload, signature = self.approve_story().split(".")
@@ -147,6 +201,18 @@ class StoryboxServerTests(unittest.TestCase):
                     "/api/narrate", json={**self.story, **change, "voice": "Kore", "approval_token": token}
                 )
                 self.assertEqual(response.status_code, 403)
+
+    def test_narration_rejects_reordered_chapters(self):
+        self.story["chapters"].append({"title": "Goodbye", "text": "The cloud floated home."})
+        token = self.approve_story()
+        response = self.client.post(
+            "/api/narrate",
+            json={**self.story, "chapters": self.story["chapters"][::-1], "voice": "Kore", "approval_token": token},
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(
+            response.get_json()["error"], "Story approval is invalid or expired. Please approve the story again."
+        )
 
     @patch.object(server, "APPROVAL_TOKEN_TTL", 60)
     def test_narration_rejects_expired_approval(self):
