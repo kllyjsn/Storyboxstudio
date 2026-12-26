@@ -15,7 +15,7 @@ const RATE_LIMIT_MAX = Number.parseInt(process.env.RATE_LIMIT_MAX || "12", 10) |
 const APPROVAL_TOKEN_TTL = Number.parseInt(process.env.APPROVAL_TOKEN_TTL || String(60 * 60 * 24), 10) || 86400;
 const STORY_MODEL = process.env.STORY_MODEL || "google/gemini-3.8-flash";
 const TTS_MODEL = process.env.TTS_MODEL || "google/gemini-3.8-flash-lite-tts";
-const IMAGE_MODEL = process.env.IMAGE_MODEL || "google/gemini-2.5-flash-image";
+export const IMAGE_MODEL = process.env.IMAGE_MODEL || "google/gemini-2.5-flash-image";
 const ILLUSTRATION_RATE_LIMIT_MAX =
   Number.parseInt(process.env.ILLUSTRATION_RATE_LIMIT_MAX || "24", 10) || 24;
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -349,30 +349,21 @@ export async function openrouterStory(prompt) {
   };
 }
 
-export function buildIllustrationPrompt({
-  title,
-  summary,
-  visualBible,
-  chapterTitle,
-  chapterText,
-  chapterIndex,
-  totalChapters,
-}) {
+export function buildIllustrationPrompt({ title, chapters, chapterIndex }) {
   const safeTitle = cleanText(title, 100) || "Children's Story";
-  const safeSummary = cleanText(summary, 300);
-  const safeBible = cleanText(visualBible, 600);
-  const safeChapterTitle = cleanText(chapterTitle, 100);
-  const safeExcerpt = cleanText(chapterText, 500);
-  const continuity = safeBible
-    ? `Consistent character and world guide (keep exact same character design, clothing, colors, and palette across all chapters): ${safeBible}`
-    : `Consistent story world: ${safeSummary || safeTitle}`;
+  const chapter = chapters[chapterIndex] || { title: "", text: "" };
+  const opening = chapters[0] || chapter;
+  const safeOpening = cleanText(opening.text, 280);
+  const safeChapterTitle = cleanText(chapter.title, 100);
+  const safeExcerpt = cleanText(chapter.text, 500);
+  const continuity = `Consistent story world and recurring character design anchored to the parent-approved story "${safeTitle}" (opening context: ${safeOpening}). Keep the exact same character appearance, clothing, colors, and palette across all chapters.`;
 
   return [
     "Create a warm, hand-painted cold-press watercolor children's picture-book illustration in 16:9 widescreen composition.",
     "Art style: classic storybook watercolor and soft gouache on textured cream paper, gentle natural lighting, rounded expressive characters, calm cozy mood, uncluttered composition.",
     "Rules: strictly child-safe, wholesome, no text, no letters, no captions, no speech bubbles, no watermarks, no copyrighted characters.",
     continuity,
-    `Scene (chapter ${chapterIndex + 1} of ${totalChapters} — ${safeChapterTitle || `Chapter ${chapterIndex + 1}`}): ${safeExcerpt}`,
+    `Scene (chapter ${chapterIndex + 1} of ${chapters.length} — ${safeChapterTitle || `Chapter ${chapterIndex + 1}`}): ${safeExcerpt}`,
   ].join("\n\n");
 }
 

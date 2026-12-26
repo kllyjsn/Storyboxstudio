@@ -92,11 +92,22 @@ async function useIllustrationStore(mode, operation) {
 
 const illustrationKey = (storyId, index) => `${storyId}:${index}`;
 
-const saveLocalIllustration = (storyId, index, blob) =>
-  useIllustrationStore("readwrite", (store) => store.put(blob, illustrationKey(storyId, index)));
+const saveLocalIllustration = (storyId, index, blob, provenance = null) =>
+  useIllustrationStore("readwrite", (store) =>
+    store.put(
+      provenance ? { blob, ...provenance } : blob,
+      illustrationKey(storyId, index)
+    )
+  );
 
-const getLocalIllustration = (storyId, index) =>
-  useIllustrationStore("readonly", (store) => store.get(illustrationKey(storyId, index)));
+const getLocalIllustration = async (storyId, index) => {
+  const record = await useIllustrationStore("readonly", (store) =>
+    store.get(illustrationKey(storyId, index))
+  );
+  if (!record) return null;
+  if (record instanceof Blob) return record;
+  return record.blob instanceof Blob ? record.blob : null;
+};
 
 async function getStoryIllustrations(storyId, count) {
   const results = await Promise.all(
@@ -388,7 +399,7 @@ function renderApproval(message, loading = false) {
   if (approved && audioUnavailable && !state.audioUrl) {
     setStatus($("#audio-status"), "Audio narration is not enabled on this preview yet.");
   }
-  const illustrationsUnavailable = Boolean(state.config && state.config.illustrationsEnabled === false);
+  const illustrationsUnavailable = state.config?.illustrationsEnabled !== true;
   $("#illustrate-button").disabled =
     !approved ||
     illustrationsUnavailable ||
@@ -637,7 +648,7 @@ async function mergeCloudStories(cloudStories, cloudOwner) {
     if (!localStory || cloudUpdated >= localUpdated) {
       const sameContent = hasSameStoryContent(localStory, cloudStory);
       if (localStory?.hasAudio && !sameContent) staleAudioIds.push(cloudStory.id);
-      if (localStory?.hasIllustrations && !sameContent) {
+      if (localStory?._cloudOnly === true && !localStory?._deviceCopy && localStory?.hasIllustrations && !sameContent) {
         deleteLocalStoryIllustrations(cloudStory.id).catch(() => {});
       }
       stories.set(cloudStory.id, {
@@ -1021,6 +1032,12 @@ $("#illustrate-button").addEventListener("click", async () => {
     let painted = 0;
     for (let index = 0; index < story.chapters.length; index += 1) {
       if (!isSameApprovedStory(state.currentStory, story)) return;
+      const existing = await getLocalIllustration(story.id, index).catch(() => null);
+      if (existing) {
+        painted += 1;
+        await renderPreviewIllustrations(state.currentStory);
+        continue;
+      }
       setStatus(
         status,
         `Painting watercolor scene ${index + 1} of ${story.chapters.length}…`,
@@ -1031,8 +1048,6 @@ $("#illustrate-button").addEventListener("click", async () => {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           title: story.title,
-          summary: story.summary,
-          visual_bible: story.visual_bible || "",
           chapters: story.chapters,
           chapter_index: index,
           approval_token: story.approvalToken,
@@ -1047,15 +1062,21 @@ $("#illustrate-button").addEventListener("click", async () => {
         }
         throw new Error(result.error || "We could not paint that chapter illustration.");
       }
+      const provenance = {
+        model: response.headers.get("X-Storybox-Image-Model") || "",
+        aspectRatio: response.headers.get("X-Storybox-Image-Aspect-Ratio") || "16:9",
+        storyDigest: response.headers.get("X-Storybox-Story-Digest") || "",
+        createdAt: new Date().toISOString(),
+      };
       const rawBlob = await response.blob();
       const storedBlob = await compressIllustrationBlob(rawBlob);
       if (!isSameApprovedStory(state.currentStory, story)) return;
-      await saveLocalIllustration(story.id, index, storedBlob);
+      await saveLocalIllustration(story.id, index, storedBlob, provenance);
+      state.currentStory = saveStory({ ...state.currentStory, hasIllustrations: true });
       painted += 1;
       await renderPreviewIllustrations(state.currentStory);
     }
     if (!isSameApprovedStory(state.currentStory, story)) return;
-    state.currentStory = saveStory({ ...state.currentStory, hasIllustrations: true });
     trackPilotEvent("storybook_illustrated");
     setStatus(
       status,
@@ -1198,9 +1219,13 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null) 
 
   $("#storybook-caption").classList.remove("hidden");
   $("#toggle-captions").textContent = "Hide text";
-  $("#video-interest-yes").disabled = false;
-  $("#video-interest-no").disabled = false;
-  setStatus($("#video-interest-status"), "");
+  const alreadyVoted = localStorage.getItem("storybox-video-vote") === "1";
+  $("#video-interest-yes").disabled = alreadyVoted;
+  $("#video-interest-no").disabled = alreadyVoted;
+  setStatus(
+    $("#video-interest-status"),
+    alreadyVoted ? "Thanks — your free pilot vote has already been counted on this browser." : ""
+  );
   setStatus(
     $("#storybook-status"),
     modalState.hasAudio
@@ -1208,10 +1233,28 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null) 
       : "Read-aloud picture book mode. Press Play for gentle page turns, or add narration in Create."
   );
 
+  if (modalState.hasAudio && startIndex > 0) {
+    const seekToStart = () => {
+      if (!modalState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+      const starts = chapterStartTimes(story.chapters, audio.duration);
+      audio.currentTime = starts[modalState.index] || 0;
+    };
+    if (audio.readyState >= 1) seekToStart();
+    else audio.addEventListener("loadedmetadata", seekToStart, { once: true });
+  }
+
+  setBackgroundInert(true);
   $("#storybook-modal").classList.remove("hidden");
   document.body.style.overflow = "hidden";
   renderStorybookChapter(startIndex);
   $("#close-storybook").focus();
+}
+
+function setBackgroundInert(isInert) {
+  ["header", "main", "footer"].forEach((selector) => {
+    const element = $(selector);
+    if (element) element.inert = isInert;
+  });
 }
 
 function closeStorybookModal() {
@@ -1230,6 +1273,7 @@ function closeStorybookModal() {
   modalIllustrationUrls.clear();
   modalState = null;
   $("#storybook-modal").classList.add("hidden");
+  setBackgroundInert(false);
   document.body.style.overflow = "";
   if (modalTrigger && typeof modalTrigger.focus === "function") {
     modalTrigger.focus();
@@ -1243,7 +1287,28 @@ $("#storybook-modal").addEventListener("click", (event) => {
 });
 document.addEventListener("keydown", (event) => {
   if (!modalState) return;
-  if (event.key === "Escape") closeStorybookModal();
+  if (event.key === "Escape") {
+    closeStorybookModal();
+    return;
+  }
+  if (event.key === "Tab") {
+    const focusable = [
+      ...$("#storybook-modal").querySelectorAll(
+        'button:not([disabled]):not(.hidden), [href], [tabindex]:not([tabindex="-1"])'
+      ),
+    ].filter((el) => el.offsetParent !== null);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+    return;
+  }
   if (event.key === "ArrowLeft") renderStorybookChapter(modalState.index - 1, { seekAudio: true });
   if (event.key === "ArrowRight") renderStorybookChapter(modalState.index + 1, { seekAudio: true });
 });
@@ -1269,6 +1334,10 @@ $("#storybook-play").addEventListener("click", async () => {
   }
   if (modalState.hasAudio) {
     const audio = $("#storybook-audio");
+    if (audio.currentTime === 0 && modalState.index > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
+      const starts = chapterStartTimes(modalState.story.chapters, audio.duration);
+      audio.currentTime = starts[modalState.index] || 0;
+    }
     try {
       await audio.play();
       setStorybookPlaying(true);
@@ -1312,6 +1381,7 @@ $("#storybook-audio").addEventListener("ended", () => {
 });
 
 function submitVideoInterest(interested) {
+  localStorage.setItem("storybox-video-vote", "1");
   trackPilotEvent(interested ? "video_interest_yes" : "video_interest_no");
   $("#video-interest-yes").disabled = true;
   $("#video-interest-no").disabled = true;

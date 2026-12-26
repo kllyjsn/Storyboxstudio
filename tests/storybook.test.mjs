@@ -9,19 +9,24 @@ import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
 import illustrateChapter from "../netlify/functions/illustrate-chapter.mjs";
 import pilotMetrics, { ALLOWED_PILOT_EVENTS } from "../netlify/functions/pilot-metrics.mjs";
 
-test("buildIllustrationPrompt carries the visual bible and child-safe rules", () => {
+test("buildIllustrationPrompt uses only parent-approved story text and child-safe rules", () => {
   const prompt = buildIllustrationPrompt({
     title: "Pippa and the Lantern",
-    summary: "A calm forest adventure.",
-    visualBible: "Pippa wears a mustard knit sweater and blue boots beside a small brown fox.",
-    chapterTitle: "The Mossy Bridge",
-    chapterText: "Pippa stepped gently onto the mossy bridge while fireflies danced overhead.",
+    chapters: [
+      {
+        title: "The Garden Gate",
+        text: "Pippa wore her mustard knit sweater and blue boots beside a small brown fox.",
+      },
+      {
+        title: "The Mossy Bridge",
+        text: "Pippa stepped gently onto the mossy bridge while fireflies danced overhead.",
+      },
+    ],
     chapterIndex: 1,
-    totalChapters: 4,
   });
 
   assert.match(prompt, /mustard knit sweater/i);
-  assert.match(prompt, /chapter 2 of 4/i);
+  assert.match(prompt, /chapter 2 of 2/i);
   assert.match(prompt, /no text/i);
   assert.match(prompt, /cold-press watercolor/i);
 });
@@ -106,7 +111,24 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
         Origin: "https://storybox.example",
       },
       body: JSON.stringify({ event: "child_name_leak" }),
-    })
+    }),
+    { ip: "127.0.0.1" }
   );
   assert.equal(badEvent.status, 400);
+
+  const duplicateVote = await pilotMetrics(
+    new Request("https://storybox.example/api/pilot-metrics", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://storybox.example",
+        Cookie: "storybox-video-vote=1",
+      },
+      body: JSON.stringify({ event: "video_interest_yes" }),
+    }),
+    { ip: "127.0.0.1" }
+  );
+  assert.equal(duplicateVote.status, 200);
+  const dupBody = await duplicateVote.json();
+  assert.equal(dupBody.alreadyCounted, true);
 });

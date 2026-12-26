@@ -1,7 +1,7 @@
 import {
+  IMAGE_MODEL,
   buildIllustrationPrompt,
   checkIllustrationRateLimit,
-  cleanText,
   getOpenRouterKey,
   jsonResponse,
   normalizeStoryForNarration,
@@ -35,11 +35,12 @@ export default async (req, context) => {
     return jsonResponse({ error: "Choose a valid chapter to illustrate." }, 400);
   }
 
+  const digest = storyDigest(normalized.title, normalized.chapters);
   const approvalToken = body.approval_token;
   if (approvalToken === undefined || approvalToken === null || approvalToken === "") {
     return jsonResponse({ error: "Approve the story before illustrating chapters." }, 403);
   }
-  if (!verifyApprovalToken(approvalToken, storyDigest(normalized.title, normalized.chapters))) {
+  if (!verifyApprovalToken(approvalToken, digest)) {
     return jsonResponse(
       { error: "Story approval is invalid or expired. Please approve the story again." },
       403
@@ -54,15 +55,10 @@ export default async (req, context) => {
   }
 
   try {
-    const chapter = normalized.chapters[chapterIndex];
     const prompt = buildIllustrationPrompt({
       title: normalized.title,
-      summary: cleanText(body.summary, 300),
-      visualBible: cleanText(body.visual_bible, 600),
-      chapterTitle: chapter.title,
-      chapterText: chapter.text,
+      chapters: normalized.chapters,
       chapterIndex,
-      totalChapters: normalized.chapters.length,
     });
     const { bytes, mediaType } = await openrouterIllustration(prompt);
     return new Response(bytes, {
@@ -70,6 +66,9 @@ export default async (req, context) => {
       headers: {
         "Content-Type": mediaType,
         "Cache-Control": "no-store",
+        "X-Storybox-Image-Model": IMAGE_MODEL,
+        "X-Storybox-Image-Aspect-Ratio": "16:9",
+        "X-Storybox-Story-Digest": digest,
       },
     });
   } catch (err) {

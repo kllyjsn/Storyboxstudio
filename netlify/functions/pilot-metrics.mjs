@@ -1,8 +1,10 @@
 import { getStore } from "@netlify/blobs";
-import { isSameOrigin } from "../lib/auth.mjs";
-import { jsonResponse, parseJsonBody } from "../lib/storybox.mjs";
+import { isSameOrigin, parseCookies } from "../lib/auth.mjs";
+import { checkRateLimit, jsonResponse, parseJsonBody } from "../lib/storybox.mjs";
 
 const METRICS_STORE = "storybox-pilot-metrics";
+const VIDEO_VOTE_COOKIE = "storybox-video-vote";
+const VIDEO_INTEREST_EVENTS = new Set(["video_interest_yes", "video_interest_no"]);
 export const ALLOWED_PILOT_EVENTS = new Set([
   "story_created",
   "story_repeated",
@@ -22,18 +24,29 @@ function incrementCount(record, eventName) {
   return next;
 }
 
-export default async (req) => {
+export default async (req, context) => {
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
   if (!isSameOrigin(req)) {
     return jsonResponse({ error: "Invalid request." }, 403);
   }
+  if (!checkRateLimit(req, context, { bucketName: "pilot-metrics", max: 30 })) {
+    return jsonResponse({ error: "Too many pilot metric requests." }, 429);
+  }
   const parsed = await parseJsonBody(req);
   if (parsed.error) return parsed.error;
   const eventName = typeof parsed.body?.event === "string" ? parsed.body.event.trim() : "";
   if (!ALLOWED_PILOT_EVENTS.has(eventName)) {
     return jsonResponse({ error: "Unsupported pilot event." }, 400);
+  }
+
+  const isVideoVote = VIDEO_INTEREST_EVENTS.has(eventName);
+  if (isVideoVote) {
+    const cookies = parseCookies(req);
+    if (cookies[VIDEO_VOTE_COOKIE] === "1") {
+      return jsonResponse({ ok: true, alreadyCounted: true });
+    }
   }
 
   try {
@@ -51,7 +64,14 @@ export default async (req) => {
     // Non-blocking: pilot analytics must never interrupt parents.
   }
 
-  return jsonResponse({ ok: true });
+  const response = jsonResponse({ ok: true });
+  if (isVideoVote) {
+    response.headers.append(
+      "Set-Cookie",
+      `${VIDEO_VOTE_COOKIE}=1; Path=/api/pilot-metrics; HttpOnly; Secure; SameSite=Lax; Max-Age=31536000`
+    );
+  }
+  return response;
 };
 
 export const config = {
