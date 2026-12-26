@@ -1,5 +1,6 @@
 [build]
-  publish = "static"
+  command = "python3 scripts/build_netlify_preview.py"
+  publish = "netlify-dist"
 
 [[redirects]]
   from = "/privacy"

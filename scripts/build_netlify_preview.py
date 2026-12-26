@@ -1,0 +1,105 @@
+from pathlib import Path
+import shutil
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = ROOT / "static"
+OUTPUT = ROOT / "netlify-dist"
+
+if OUTPUT.exists():
+    shutil.rmtree(OUTPUT)
+
+shutil.copytree(SOURCE, OUTPUT, ignore=shutil.ignore_patterns("art"))
+
+index_path = OUTPUT / "index.html"
+index = index_path.read_text(encoding="utf-8")
+index = index.replace(
+    '<link rel="stylesheet" href="/styles.css">',
+    '<link rel="stylesheet" href="/styles.css">\n'
+    '  <link rel="stylesheet" href="/netlify-preview.css">',
+)
+index_path.write_text(index, encoding="utf-8")
+
+(OUTPUT / "netlify-preview.css").write_text(
+    """
+.hero {
+  grid-template-columns: minmax(0, 1.25fr) minmax(260px, .75fr);
+}
+
+.hero-art {
+  min-height: 330px;
+  border: 1px solid rgba(23, 36, 59, .12);
+  border-radius: 28px;
+  background:
+    radial-gradient(circle at 70% 25%, rgba(243, 201, 99, .95) 0 16%, transparent 16.5%),
+    linear-gradient(145deg, transparent 0 42%, rgba(255, 255, 255, .58) 42.5% 62%, transparent 62.5%),
+    linear-gradient(160deg, #d5e2cd 0 34%, #fbf8f1 34.5% 67%, #e9664c 67.5% 100%);
+  box-shadow: 0 24px 50px rgba(23, 36, 59, .12);
+  overflow: hidden;
+}
+
+.hero-art::before {
+  content: "Storybox Studio";
+  position: absolute;
+  inset: 38px 34px auto;
+  color: #17243b;
+  font-family: Georgia, "Times New Roman", serif;
+  font-size: clamp(30px, 4vw, 52px);
+  line-height: 1;
+}
+
+.hero-art::after {
+  content: "Original stories for your family";
+  position: absolute;
+  right: 28px;
+  bottom: 28px;
+  left: 28px;
+  padding: 17px 20px;
+  border: 1px solid rgba(23, 36, 59, .13);
+  border-radius: 16px;
+  background: rgba(255, 255, 255, .8);
+  color: #344d5e;
+  font-size: 14px;
+  font-weight: 750;
+  backdrop-filter: blur(8px);
+}
+
+.hero-spread-card,
+.hero-spread-stack,
+.watercolor-showcase {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .hero {
+    grid-template-columns: 1fr;
+  }
+
+  .hero-art {
+    min-height: 210px;
+  }
+}
+
+@media (max-width: 620px) {
+  .hero-art {
+    min-height: 165px;
+    border-radius: 20px;
+  }
+
+  .hero-art::before {
+    inset: 24px 22px auto;
+    font-size: 34px;
+  }
+
+  .hero-art::after {
+    right: 18px;
+    bottom: 18px;
+    left: 18px;
+    padding: 12px 14px;
+    font-size: 12px;
+  }
+}
+""".strip()
+    + "\n",
+    encoding="utf-8",
+)
