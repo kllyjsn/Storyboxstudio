@@ -220,6 +220,15 @@ index_path.write_text(index, encoding="utf-8")
     padding: 12px 14px;
     font-size: 12px;
   }
+
+  .workspace {
+    display: flex;
+    flex-direction: column;
+  }
+
+  .preview-panel {
+    order: -1;
+  }
 }
 """.strip()
     + "\n",
@@ -238,10 +247,11 @@ document.addEventListener("DOMContentLoaded", () => {
       "[data-go-create]"
     ).forEach((control) => {
       if (!control.disabled) control.disabled = true;
-      control.title = "Story creation is not enabled on this design preview.";
+      const title = "Story creation is not enabled on this design preview.";
+      if (control.title !== title) control.title = title;
     });
     const download = document.querySelector("#download-audio-button");
-    if (download) download.removeAttribute("href");
+    if (download?.hasAttribute("href")) download.removeAttribute("href");
   };
   lockControls();
   new MutationObserver(lockControls).observe(document.querySelector("#preview-panel"), {
