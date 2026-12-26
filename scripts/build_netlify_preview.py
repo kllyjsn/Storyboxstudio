@@ -231,13 +231,31 @@ index_path.write_text(index, encoding="utf-8")
 document.addEventListener("DOMContentLoaded", () => {
   const form = document.querySelector("#story-form");
   if (!form) return;
-  form.querySelectorAll("input, textarea, select, button").forEach((control) => {
-    control.disabled = true;
+  const lockControls = () => {
+    document.querySelectorAll(
+      "#story-form input, #story-form textarea, #story-form select, #story-form button, " +
+      "#story-preview input, #story-preview textarea, #story-preview select, #story-preview button, " +
+      "[data-go-create]"
+    ).forEach((control) => {
+      if (!control.disabled) control.disabled = true;
+      control.title = "Story creation is not enabled on this design preview.";
+    });
+    const download = document.querySelector("#download-audio-button");
+    if (download) download.removeAttribute("href");
+  };
+  lockControls();
+  new MutationObserver(lockControls).observe(document.querySelector("#preview-panel"), {
+    attributes: true,
+    childList: true,
+    subtree: true,
   });
-  document.querySelectorAll("[data-go-create]").forEach((control) => {
-    control.disabled = true;
-    control.title = "Story creation is not enabled on this design preview.";
-  });
+  document.addEventListener("click", (event) => {
+    if (event.target.closest("#approve-button, #narrate-button, #download-audio-button")) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }, true);
+  form.addEventListener("submit", (event) => event.preventDefault(), true);
   const button = document.querySelector("#generate-button");
   if (button) button.textContent = "Story creation coming to this preview";
   const status = document.querySelector("#form-status");
