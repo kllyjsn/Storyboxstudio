@@ -31,7 +31,10 @@ export default async (req) => {
         const normalized = normalizeStoryForNarration(story.title, story.chapters);
         return {
           ...story,
-          approvalToken: issueApprovalToken(storyDigest(normalized.title, normalized.chapters), issuedAt),
+          approvalToken: issueApprovalToken(
+            storyDigest(normalized.title, normalized.chapters, story.visual_bible),
+            issuedAt
+          ),
         };
       });
       return withRefreshedSession(jsonResponse({ stories: authorizedStories }), auth);
@@ -46,7 +49,7 @@ export default async (req) => {
         const normalized = normalizeStoryForNarration(requestedStory.title, requestedStory.chapters);
         approved = verifyApprovalToken(
           requestedStory.approvalToken,
-          storyDigest(normalized.title, normalized.chapters)
+          storyDigest(normalized.title, normalized.chapters, requestedStory.visual_bible)
         );
         if (!approved) return jsonResponse({ error: "Approve this story again before saving it." }, 403);
       }

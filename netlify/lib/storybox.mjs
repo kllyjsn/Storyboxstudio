@@ -169,8 +169,11 @@ function canonicalJson(value) {
   return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
 }
 
-export function storyDigest(title, chapters) {
-  const canonical = canonicalJson({ title, chapters });
+export function storyDigest(title, chapters, visualBible = "") {
+  const approvedArtifact = { title, chapters };
+  const boundedVisualBible = cleanText(visualBible, 600);
+  if (boundedVisualBible) approvedArtifact.visual_bible = boundedVisualBible;
+  const canonical = canonicalJson(approvedArtifact);
   return crypto.createHash("sha256").update(canonical, "utf8").digest("hex");
 }
 
@@ -349,14 +352,17 @@ export async function openrouterStory(prompt) {
   };
 }
 
-export function buildIllustrationPrompt({ title, chapters, chapterIndex }) {
+export function buildIllustrationPrompt({ title, chapters, chapterIndex, visualBible = "" }) {
   const safeTitle = cleanText(title, 100) || "Children's Story";
   const chapter = chapters[chapterIndex] || { title: "", text: "" };
   const opening = chapters[0] || chapter;
   const safeOpening = cleanText(opening.text, 280);
   const safeChapterTitle = cleanText(chapter.title, 100);
   const safeExcerpt = cleanText(chapter.text, 500);
-  const continuity = `Consistent story world and recurring character design anchored to the parent-approved story "${safeTitle}" (opening context: ${safeOpening}). Keep the exact same character appearance, clothing, colors, and palette across all chapters.`;
+  const safeVisualBible = cleanText(visualBible, 600);
+  const continuity = safeVisualBible
+    ? `Parent-approved visual continuity guide: ${safeVisualBible}`
+    : `Consistent story world and recurring character design anchored to the parent-approved story "${safeTitle}" (opening context: ${safeOpening}). Keep the exact same character appearance, clothing, colors, and palette across all chapters.`;
 
   return [
     "Create a warm, hand-painted cold-press watercolor children's picture-book illustration in 16:9 widescreen composition.",
@@ -396,6 +402,72 @@ export async function openrouterIllustration(prompt) {
     bytes: Buffer.from(b64, "base64"),
     mediaType,
   };
+}
+
+export async function moderateIllustrationArtifact(prompt, bytes, mediaType) {
+  const response = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
+    method: "POST",
+    headers: openrouterHeaders(),
+    body: JSON.stringify({
+      model: STORY_MODEL,
+      messages: [
+        {
+          role: "system",
+          content:
+            "Review a generated children's storybook illustration. Fail closed. Reject sexual content, graphic danger, weapons, cruelty, hate, frightening imagery, medical harm, text or watermarks, recognizable copyrighted or franchise characters, celebrities, and imitation of a named living artist.",
+        },
+        {
+          role: "user",
+          content: [
+            {
+              type: "text",
+              text: `Review this generated image and its exact prompt. Return only the required JSON.\n\n${cleanText(prompt, 3000)}`,
+            },
+            {
+              type: "image_url",
+              image_url: {
+                url: `data:${mediaType};base64,${Buffer.from(bytes).toString("base64")}`,
+              },
+            },
+          ],
+        },
+      ],
+      temperature: 0,
+      max_tokens: 240,
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "illustration_review",
+          strict: true,
+          schema: {
+            type: "object",
+            properties: {
+              safe: { type: "boolean" },
+              original: { type: "boolean" },
+              suitable_for_children: { type: "boolean" },
+              reason: { type: "string" },
+            },
+            required: ["safe", "original", "suitable_for_children", "reason"],
+            additionalProperties: false,
+          },
+        },
+      },
+    }),
+  });
+  if (!response.ok) {
+    console.warn("OpenRouter illustration review failed:", response.status);
+    throw new Error("The illustration safety review is unavailable. Please try again.");
+  }
+  const data = await response.json();
+  const content = data?.choices?.[0]?.message?.content;
+  if (typeof content !== "string") {
+    throw new Error("The illustration safety review is incomplete. Please try again.");
+  }
+  const review = JSON.parse(content);
+  if (review.safe !== true || review.original !== true || review.suitable_for_children !== true) {
+    throw new Error("That illustration did not pass the child-safety and originality review. Please try again.");
+  }
+  return review;
 }
 
 export async function openrouterAudio(transcript, voice) {

@@ -133,6 +133,23 @@
             <span>Create their story</span>
             <span aria-hidden="true">→</span>
           </button>
+          <div class="creation-studio" id="creation-studio" hidden aria-hidden="true">
+            <div class="watercolor-canvas" aria-hidden="true">
+              <span class="paint-bloom bloom-coral"></span>
+              <span class="paint-bloom bloom-blue"></span>
+              <span class="paint-bloom bloom-yellow"></span>
+              <span class="paint-brush"></span>
+              <span class="paint-spark spark-one">✦</span>
+              <span class="paint-spark spark-two">✦</span>
+            </div>
+            <div class="creation-studio-copy">
+              <strong id="creation-studio-title">Mixing story colors…</strong>
+              <p id="creation-studio-detail">Turning your family setup into an original story world.</p>
+              <div class="studio-steps" aria-hidden="true">
+                <span class="active"></span><span></span><span></span><span></span>
+              </div>
+            </div>
+          </div>
           <p class="form-note">Story generation can make mistakes. Parent review is always required.</p>
           <div class="status" id="form-status" role="status" aria-live="polite"></div>
         </form>
@@ -148,6 +165,10 @@
             <label class="story-editor-label" for="story-title">Story title</label>
             <input id="story-title" type="text" maxlength="100">
             <p id="story-summary" class="story-summary"></p>
+            <div class="visual-guide" id="visual-guide">
+              <strong>Character and watercolor guide</strong>
+              <p id="visual-bible"></p>
+            </div>
             <div id="chapter-list" class="chapter-list"></div>
             <div class="parent-note">
               <strong>Review note</strong>
@@ -175,6 +196,7 @@
               </div>
               <div class="storybook-box-actions">
                 <button type="button" class="secondary-button" id="illustrate-button" disabled>Illustrate storybook</button>
+                <button type="button" class="secondary-button hidden" id="approve-illustrations-button">Approve chapter artwork</button>
                 <button type="button" class="primary-button compact hidden" id="watch-storybook-button">Watch storybook</button>
               </div>
               <div class="status" id="illustration-status" role="status" aria-live="polite"></div>

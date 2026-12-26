@@ -23,12 +23,14 @@ test("buildIllustrationPrompt uses only parent-approved story text and child-saf
       },
     ],
     chapterIndex: 1,
+    visualBible: "Pippa always wears a mustard knit sweater and blue boots beside a small brown fox.",
   });
 
   assert.match(prompt, /mustard knit sweater/i);
   assert.match(prompt, /chapter 2 of 2/i);
   assert.match(prompt, /no text/i);
   assert.match(prompt, /cold-press watercolor/i);
+  assert.match(prompt, /parent-approved visual continuity guide/i);
 });
 
 test("sanitizeCloudStory preserves a bounded visual_bible", () => {
@@ -44,6 +46,14 @@ test("sanitizeCloudStory preserves a bounded visual_bible", () => {
   );
 
   assert.equal(sanitized.visual_bible.length, 600);
+});
+
+test("story approval digest binds the parent-reviewed visual guide", () => {
+  const chapters = [{ title: "One", text: "A fox crossed a mossy bridge." }];
+  const first = storyDigest("Lantern Walk", chapters, "Fox wears a blue scarf.");
+  const second = storyDigest("Lantern Walk", chapters, "Fox wears a red scarf.");
+
+  assert.notEqual(first, second);
 });
 
 test("illustrate-chapter requires parent approval and a valid chapter index", async () => {

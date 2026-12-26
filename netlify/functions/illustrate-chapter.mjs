@@ -4,6 +4,7 @@ import {
   checkIllustrationRateLimit,
   getOpenRouterKey,
   jsonResponse,
+  moderateIllustrationArtifact,
   normalizeStoryForNarration,
   openrouterIllustration,
   parseJsonBody,
@@ -35,7 +36,8 @@ export default async (req, context) => {
     return jsonResponse({ error: "Choose a valid chapter to illustrate." }, 400);
   }
 
-  const digest = storyDigest(normalized.title, normalized.chapters);
+  const visualBible = typeof body.visual_bible === "string" ? body.visual_bible : "";
+  const digest = storyDigest(normalized.title, normalized.chapters, visualBible);
   const approvalToken = body.approval_token;
   if (approvalToken === undefined || approvalToken === null || approvalToken === "") {
     return jsonResponse({ error: "Approve the story before illustrating chapters." }, 403);
@@ -59,8 +61,10 @@ export default async (req, context) => {
       title: normalized.title,
       chapters: normalized.chapters,
       chapterIndex,
+      visualBible,
     });
     const { bytes, mediaType } = await openrouterIllustration(prompt);
+    await moderateIllustrationArtifact(prompt, bytes, mediaType);
     return new Response(bytes, {
       status: 200,
       headers: {

@@ -31,7 +31,10 @@ export default async (req, context) => {
   }
 
   const approvedAt = Math.floor(Date.now() / 1000);
-  const approvalToken = issueApprovalToken(storyDigest(normalized.title, normalized.chapters), approvedAt);
+  const approvalToken = issueApprovalToken(
+    storyDigest(normalized.title, normalized.chapters, body.visual_bible),
+    approvedAt
+  );
   return jsonResponse({ approval_token: approvalToken, approved_at: approvedAt });
 };
 

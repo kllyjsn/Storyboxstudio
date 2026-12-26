@@ -49,6 +49,7 @@ export default async (req, context) => {
     }
   }
 
+  let counted = true;
   try {
     const store = getStore(METRICS_STORE, { consistency: "strong" });
     const dayKey = `day/${new Date().toISOString().slice(0, 10)}`;
@@ -61,10 +62,13 @@ export default async (req, context) => {
       store.setJSON(dayKey, incrementCount(daily, eventName)),
     ]);
   } catch {
-    // Non-blocking: pilot analytics must never interrupt parents.
+    counted = false;
+  }
+  if (!counted && isVideoVote) {
+    return jsonResponse({ error: "The pilot vote could not be counted. Please try again." }, 503);
   }
 
-  const response = jsonResponse({ ok: true });
+  const response = jsonResponse({ ok: true, counted });
   if (isVideoVote) {
     response.headers.append(
       "Set-Cookie",

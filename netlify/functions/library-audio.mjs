@@ -27,7 +27,10 @@ export default async (req) => {
       if (!story?.approved) return jsonResponse({ error: "Approve this story before adding audio." }, 403);
       const normalized = normalizeStoryForNarration(story.title, story.chapters);
       const approvalToken = req.headers.get("x-storybox-approval");
-      if (!verifyApprovalToken(approvalToken, storyDigest(normalized.title, normalized.chapters))) {
+      if (!verifyApprovalToken(
+        approvalToken,
+        storyDigest(normalized.title, normalized.chapters, story.visual_bible)
+      )) {
         return jsonResponse({ error: "Story approval is invalid or expired." }, 403);
       }
       if (partValue === "finish") {

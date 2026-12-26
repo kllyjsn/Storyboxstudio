@@ -31,6 +31,7 @@ let modalAudioUrl = null;
 let modalTimer = null;
 let modalState = null;
 let modalTrigger = null;
+let writingStudioTimer = null;
 const DEVICE_PREFERENCES_KEY = "storybox-device-preferences";
 
 function openAudioDb() {
@@ -166,12 +167,12 @@ async function compressIllustrationBlob(blob) {
 }
 
 function trackPilotEvent(eventName) {
-  fetch("/api/pilot-metrics", {
+  return fetch("/api/pilot-metrics", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ event: eventName }),
     keepalive: true,
-  }).catch(() => {});
+  }).catch(() => null);
 }
 
 function escapeHtml(value) {
@@ -196,6 +197,47 @@ $$("[data-go-create]").forEach((button) => button.addEventListener("click", () =
 function setStatus(element, message, loading = false) {
   element.textContent = message;
   element.classList.toggle("loading", loading);
+}
+
+const writingStages = [
+  ["Mixing story colors…", "Turning your family setup into an original story world."],
+  ["Sketching the characters…", "Giving every original character a clear role and gentle personality."],
+  ["Building the chapters…", "Shaping a beginning, a warm adventure, and a satisfying ending."],
+  ["Adding the final wash…", "Polishing the language and preparing the draft for parent review."],
+];
+
+function showWritingStage(index) {
+  const stage = writingStages[Math.min(index, writingStages.length - 1)];
+  $("#creation-studio-title").textContent = stage[0];
+  $("#creation-studio-detail").textContent = stage[1];
+  $$("#creation-studio .studio-steps span").forEach((step, stepIndex) => {
+    step.classList.toggle("active", stepIndex <= index);
+  });
+  setStatus($("#form-status"), `${stage[0]} ${stage[1]}`, true);
+}
+
+function startWritingStudio() {
+  if (writingStudioTimer) window.clearInterval(writingStudioTimer);
+  const studio = $("#creation-studio");
+  studio.hidden = false;
+  studio.setAttribute("aria-hidden", "false");
+  let index = 0;
+  showWritingStage(index);
+  writingStudioTimer = window.setInterval(() => {
+    index = Math.min(index + 1, writingStages.length - 1);
+    showWritingStage(index);
+  }, 3800);
+  $("#generate-button span:first-child").textContent = "Creating your story…";
+}
+
+function stopWritingStudio() {
+  if (writingStudioTimer) {
+    window.clearInterval(writingStudioTimer);
+    writingStudioTimer = null;
+  }
+  $("#creation-studio").hidden = true;
+  $("#creation-studio").setAttribute("aria-hidden", "true");
+  $("#generate-button span:first-child").textContent = "Create their story";
 }
 
 function preferencePayload(form = new FormData($("#story-form"))) {
@@ -418,6 +460,7 @@ function clearPreviewIllustrations() {
   const strip = $("#illustration-strip");
   strip.innerHTML = "";
   strip.classList.add("hidden");
+  $("#approve-illustrations-button").classList.add("hidden");
   $("#watch-storybook-button").classList.add("hidden");
   setStatus($("#illustration-status"), "");
 }
@@ -436,13 +479,26 @@ async function renderPreviewIllustrations(story) {
   const blobs = await getStoryIllustrations(story.id, story.chapters.length);
   if (renderId !== previewIllustrationRenderId || state.currentStory?.id !== story.id) return 0;
   const paintedCount = blobs.filter(Boolean).length;
-  if (!paintedCount) {
+  const painting = state.illustratingStory?.id === story.id;
+  if (!paintedCount && !painting) {
     strip.classList.add("hidden");
+    $("#approve-illustrations-button").classList.add("hidden");
     $("#watch-storybook-button").classList.add("hidden");
     return 0;
   }
   blobs.forEach((blob, index) => {
-    if (!blob) return;
+    if (!blob) {
+      if (painting) {
+        const placeholder = document.createElement("div");
+        placeholder.className = "painting-placeholder";
+        placeholder.setAttribute("aria-label", `Painting chapter ${index + 1}`);
+        const label = document.createElement("span");
+        label.textContent = `Painting chapter ${index + 1}…`;
+        placeholder.append(label);
+        strip.append(placeholder);
+      }
+      return;
+    }
     const url = URL.createObjectURL(blob);
     previewIllustrationUrls.add(url);
     const button = document.createElement("button");
@@ -459,7 +515,15 @@ async function renderPreviewIllustrations(story) {
     strip.append(button);
   });
   strip.classList.remove("hidden");
-  $("#watch-storybook-button").classList.remove("hidden");
+  const complete = paintedCount === story.chapters.length;
+  $("#approve-illustrations-button").classList.toggle(
+    "hidden",
+    !complete || story.illustrationsApproved === true
+  );
+  $("#watch-storybook-button").classList.toggle(
+    "hidden",
+    !complete || story.illustrationsApproved !== true
+  );
   return paintedCount;
 }
 
@@ -496,6 +560,7 @@ function invalidateApproval(message) {
     approvalToken: null,
     hasAudio: false,
     hasIllustrations: false,
+    illustrationsApproved: false,
   };
   clearAudio();
   clearPreviewIllustrations();
@@ -516,6 +581,9 @@ function renderStory(story) {
   $("#story-preview").classList.remove("hidden");
   $("#story-title").value = story.title;
   $("#story-summary").textContent = story.summary;
+  $("#visual-bible").textContent =
+    story.visual_bible ||
+    "Illustrations will use the approved story text as their shared character and watercolor guide.";
   $("#parent-note").textContent = story.parent_note || "Review the full story before creating audio.";
   $("#chapter-list").innerHTML = story.chapters.map((chapter, index) => `
     <article class="chapter open">
@@ -857,8 +925,8 @@ $("#story-form").addEventListener("submit", async (event) => {
   };
   button.disabled = true;
   state.generating = true;
+  startWritingStudio();
   if (state.currentStory) invalidateApproval("Approve the draft before saving or creating audio.");
-  setStatus(status, "Writing an original story. This usually takes under a minute…", true);
 
   try {
     const response = await fetch("/api/generate-story", {
@@ -895,6 +963,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     state.generating = false;
     state.repeatSubmission = false;
     button.disabled = false;
+    stopWritingStudio();
     renderApproval();
   }
 });
@@ -908,7 +977,12 @@ $("#approve-button").addEventListener("click", async () => {
     const response = await fetch("/api/approve-story", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: story.title, chapters: story.chapters, parent_confirmed: true }),
+      body: JSON.stringify({
+        title: story.title,
+        chapters: story.chapters,
+        visual_bible: story.visual_bible || "",
+        parent_confirmed: true,
+      }),
     });
     const result = await response.json();
     if (state.currentStory !== story) return;
@@ -921,6 +995,8 @@ $("#approve-button").addEventListener("click", async () => {
       approvalToken: result.approval_token,
       hasAudio: hasSameStoryContent(story, savedStory) && savedStory.hasAudio === true,
       hasIllustrations: hasSameStoryContent(story, savedStory) && savedStory.hasIllustrations === true,
+      illustrationsApproved:
+        hasSameStoryContent(story, savedStory) && savedStory.illustrationsApproved === true,
     };
     state.currentStory = saveStory(approvedStory);
     trackPilotEvent("story_approved");
@@ -964,6 +1040,7 @@ $("#narrate-button").addEventListener("click", async () => {
       body: JSON.stringify({
         title: story.title,
         chapters: story.chapters,
+        visual_bible: story.visual_bible || "",
         approval_token: story.approvalToken,
         voice: $("#voice-select").value,
         story_id: story.id,
@@ -1027,67 +1104,108 @@ $("#illustrate-button").addEventListener("click", async () => {
   const status = $("#illustration-status");
   state.illustratingStory = story;
   renderApproval();
+  await renderPreviewIllustrations(state.currentStory);
+  const controller = new AbortController();
 
   try {
-    let painted = 0;
-    for (let index = 0; index < story.chapters.length; index += 1) {
-      if (!isSameApprovedStory(state.currentStory, story)) return;
-      const existing = await getLocalIllustration(story.id, index).catch(() => null);
-      if (existing) {
+    const existing = await getStoryIllustrations(story.id, story.chapters.length);
+    let painted = existing.filter(Boolean).length;
+    const pending = existing
+      .map((blob, index) => (blob ? null : index))
+      .filter((index) => index !== null);
+    let cursor = 0;
+
+    const paintNext = async () => {
+      while (cursor < pending.length) {
+        const index = pending[cursor];
+        cursor += 1;
+        if (!isSameApprovedStory(state.currentStory, story)) return;
+        setStatus(
+          status,
+          `Two watercolor brushes are working · ${painted} of ${story.chapters.length} scenes ready…`,
+          true
+        );
+        const response = await fetch("/api/illustrate-chapter", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            title: story.title,
+            chapters: story.chapters,
+            visual_bible: story.visual_bible || "",
+            chapter_index: index,
+            approval_token: story.approvalToken,
+          }),
+        });
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}));
+          if (!isSameApprovedStory(state.currentStory, story)) return;
+          if (response.status === 403) {
+            invalidateApproval(result.error || "Please approve the story again.");
+            return;
+          }
+          throw new Error(result.error || "We could not paint that chapter illustration.");
+        }
+        const provenance = {
+          model: response.headers.get("X-Storybox-Image-Model") || "",
+          aspectRatio: response.headers.get("X-Storybox-Image-Aspect-Ratio") || "16:9",
+          storyDigest: response.headers.get("X-Storybox-Story-Digest") || "",
+          createdAt: new Date().toISOString(),
+        };
+        const rawBlob = await response.blob();
+        const storedBlob = await compressIllustrationBlob(rawBlob);
+        if (!isSameApprovedStory(state.currentStory, story)) return;
+        await saveLocalIllustration(story.id, index, storedBlob, provenance);
+        state.currentStory = saveStory({
+          ...state.currentStory,
+          hasIllustrations: true,
+          illustrationsApproved: false,
+        });
         painted += 1;
         await renderPreviewIllustrations(state.currentStory);
-        continue;
       }
-      setStatus(
-        status,
-        `Painting watercolor scene ${index + 1} of ${story.chapters.length}…`,
-        true
-      );
-      const response = await fetch("/api/illustrate-chapter", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          title: story.title,
-          chapters: story.chapters,
-          chapter_index: index,
-          approval_token: story.approvalToken,
-        }),
-      });
-      if (!response.ok) {
-        const result = await response.json().catch(() => ({}));
-        if (!isSameApprovedStory(state.currentStory, story)) return;
-        if (response.status === 403) {
-          invalidateApproval(result.error || "Please approve the story again.");
-          return;
-        }
-        throw new Error(result.error || "We could not paint that chapter illustration.");
-      }
-      const provenance = {
-        model: response.headers.get("X-Storybox-Image-Model") || "",
-        aspectRatio: response.headers.get("X-Storybox-Image-Aspect-Ratio") || "16:9",
-        storyDigest: response.headers.get("X-Storybox-Story-Digest") || "",
-        createdAt: new Date().toISOString(),
-      };
-      const rawBlob = await response.blob();
-      const storedBlob = await compressIllustrationBlob(rawBlob);
-      if (!isSameApprovedStory(state.currentStory, story)) return;
-      await saveLocalIllustration(story.id, index, storedBlob, provenance);
-      state.currentStory = saveStory({ ...state.currentStory, hasIllustrations: true });
-      painted += 1;
-      await renderPreviewIllustrations(state.currentStory);
-    }
+    };
+
+    const brushCount = Math.min(2, Math.max(1, pending.length));
+    await Promise.all(Array.from({ length: brushCount }, () => paintNext()));
     if (!isSameApprovedStory(state.currentStory, story)) return;
-    trackPilotEvent("storybook_illustrated");
+    await renderPreviewIllustrations(state.currentStory);
     setStatus(
       status,
-      `All ${painted} chapter illustrations are ready. Click Watch storybook to play with gentle motion.`
+      `All ${painted} chapter paintings are ready. Review each scene, then approve the artwork.`
     );
   } catch (error) {
-    if (state.currentStory?.id === story.id) setStatus(status, error.message);
+    controller.abort();
+    if (error.name !== "AbortError" && state.currentStory?.id === story.id) {
+      setStatus(status, error.message);
+    }
   } finally {
     if (state.illustratingStory?.id === story.id) state.illustratingStory = null;
+    if (state.currentStory?.id === story.id) {
+      await renderPreviewIllustrations(state.currentStory);
+    }
     renderApproval();
   }
+});
+
+$("#approve-illustrations-button").addEventListener("click", async () => {
+  const story = state.currentStory;
+  if (!story?.approved || !story.hasIllustrations) return;
+  const illustrations = await getStoryIllustrations(story.id, story.chapters.length);
+  if (illustrations.some((blob) => !blob)) {
+    setStatus(
+      $("#illustration-status"),
+      "Finish every chapter painting before approving the artwork."
+    );
+    return;
+  }
+  state.currentStory = saveStory({ ...story, illustrationsApproved: true });
+  trackPilotEvent("storybook_illustrated");
+  await renderPreviewIllustrations(state.currentStory);
+  setStatus(
+    $("#illustration-status"),
+    "Chapter artwork approved. Watch the animated storybook when you’re ready."
+  );
 });
 
 $("#watch-storybook-button").addEventListener("click", (event) => {
@@ -1380,11 +1498,18 @@ $("#storybook-audio").addEventListener("ended", () => {
   }
 });
 
-function submitVideoInterest(interested) {
-  localStorage.setItem("storybox-video-vote", "1");
-  trackPilotEvent(interested ? "video_interest_yes" : "video_interest_no");
+async function submitVideoInterest(interested) {
   $("#video-interest-yes").disabled = true;
   $("#video-interest-no").disabled = true;
+  setStatus($("#video-interest-status"), "Counting your free pilot vote…", true);
+  const response = await trackPilotEvent(interested ? "video_interest_yes" : "video_interest_no");
+  if (!response?.ok) {
+    $("#video-interest-yes").disabled = false;
+    $("#video-interest-no").disabled = false;
+    setStatus($("#video-interest-status"), "Your vote was not counted. Please try again.");
+    return;
+  }
+  localStorage.setItem("storybox-video-vote", "1");
   setStatus(
     $("#video-interest-status"),
     interested
@@ -1419,7 +1544,7 @@ async function renderLibrary() {
       <p>${escapeHtml(story.summary)}</p>
       ${story.hasAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
       <div class="library-actions">
-        ${story.hasIllustrations ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
+        ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
         <button class="text-button" data-open-story="${story.id}">Open story</button>
         <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
       </div>

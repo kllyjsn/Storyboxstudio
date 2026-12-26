@@ -43,7 +43,10 @@ export default async (req, context) => {
   if (approvalToken === undefined || approvalToken === null || approvalToken === "") {
     return jsonResponse({ error: "Approve the story before creating audio." }, 403);
   }
-  if (!verifyApprovalToken(approvalToken, storyDigest(normalized.title, normalized.chapters))) {
+  if (!verifyApprovalToken(
+    approvalToken,
+    storyDigest(normalized.title, normalized.chapters, body.visual_bible)
+  )) {
     return jsonResponse(
       { error: "Story approval is invalid or expired. Please approve the story again." },
       403
