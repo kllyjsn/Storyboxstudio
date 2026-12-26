@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   buildIllustrationPrompt,
   issueApprovalToken,
+  parseModelJsonObject,
   storyDigest,
 } from "../netlify/lib/storybox.mjs";
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
@@ -31,6 +32,11 @@ test("buildIllustrationPrompt uses only parent-approved story text and child-saf
   assert.match(prompt, /no text/i);
   assert.match(prompt, /cold-press watercolor/i);
   assert.match(prompt, /parent-approved visual continuity guide/i);
+});
+
+test("model JSON parser tolerates explanatory wrapper text", () => {
+  const result = parseModelJsonObject('Here is the review: {"safe":true,"original":true} Thanks.');
+  assert.deepEqual(result, { safe: true, original: true });
 });
 
 test("sanitizeCloudStory preserves a bounded visual_bible", () => {

@@ -382,7 +382,7 @@ def config():
     return jsonify(
         {
             "aiEnabled": bool(OPENROUTER_API_KEY or GEMINI_API_KEY),
-            "audioEnabled": bool(OPENROUTER_API_KEY or GEMINI_API_KEY),
+            "audioEnabled": True,
             "illustrationsEnabled": False,
             "accountEnabled": False,
             "voices": [{"id": key, "description": value} for key, value in voices],

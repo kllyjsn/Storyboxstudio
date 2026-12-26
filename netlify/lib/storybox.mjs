@@ -15,7 +15,7 @@ const RATE_LIMIT_MAX = Number.parseInt(process.env.RATE_LIMIT_MAX || "12", 10) |
 const APPROVAL_TOKEN_TTL = Number.parseInt(process.env.APPROVAL_TOKEN_TTL || String(60 * 60 * 24), 10) || 86400;
 const STORY_MODEL = process.env.STORY_MODEL || "google/gemini-3.8-flash";
 const TTS_MODEL = process.env.TTS_MODEL || "google/gemini-3.8-flash-lite-tts";
-export const IMAGE_MODEL = process.env.IMAGE_MODEL || "google/gemini-2.5-flash-image";
+export const IMAGE_MODEL = process.env.IMAGE_MODEL || "google/gemini-nano-banana-3";
 const ILLUSTRATION_RATE_LIMIT_MAX =
   Number.parseInt(process.env.ILLUSTRATION_RATE_LIMIT_MAX || "24", 10) || 24;
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -291,6 +291,25 @@ function openrouterHeaders() {
   };
 }
 
+export function parseModelJsonObject(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start === -1 || end <= start) return null;
+    try {
+      const parsed = JSON.parse(trimmed.slice(start, end + 1));
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
 export async function openrouterStory(prompt) {
   const response = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
     method: "POST",
@@ -325,11 +344,8 @@ export async function openrouterStory(prompt) {
   }
   const data = await response.json();
   const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== "string") {
-    throw new Error("The story came back incomplete. Please try again.");
-  }
-  const story = JSON.parse(content);
-  if (!Array.isArray(story?.chapters) || story.chapters.length === 0) {
+  const story = parseModelJsonObject(content);
+  if (!story || !Array.isArray(story?.chapters) || story.chapters.length === 0) {
     throw new Error("The story came back incomplete. Please try again.");
   }
   let remainingChars = 30000;
@@ -460,10 +476,10 @@ export async function moderateIllustrationArtifact(prompt, bytes, mediaType) {
   }
   const data = await response.json();
   const content = data?.choices?.[0]?.message?.content;
-  if (typeof content !== "string") {
-    throw new Error("The illustration safety review is incomplete. Please try again.");
+  const review = parseModelJsonObject(content);
+  if (!review) {
+    throw new Error("The illustration safety review came back incomplete. Please try again.");
   }
-  const review = JSON.parse(content);
   if (review.safe !== true || review.original !== true || review.suitable_for_children !== true) {
     throw new Error("That illustration did not pass the child-safety and originality review. Please try again.");
   }

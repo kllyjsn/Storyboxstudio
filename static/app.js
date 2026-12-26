@@ -501,18 +501,21 @@ async function renderPreviewIllustrations(story) {
     }
     const url = URL.createObjectURL(blob);
     previewIllustrationUrls.add(url);
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "illustration-thumb";
-    button.setAttribute("aria-label", `Watch from chapter ${index + 1}`);
+    const artworkApproved = story.illustrationsApproved === true;
+    const tile = document.createElement(artworkApproved ? "button" : "figure");
+    if (artworkApproved) {
+      tile.type = "button";
+      tile.setAttribute("aria-label", `Watch from chapter ${index + 1}`);
+      tile.addEventListener("click", () => openStorybookModal(state.currentStory || story, index, tile));
+    }
+    tile.className = "illustration-thumb";
     const img = document.createElement("img");
     img.src = url;
     img.alt = `${story.chapters[index]?.title || `Chapter ${index + 1}`} illustration`;
     const label = document.createElement("span");
     label.textContent = `${index + 1}. ${story.chapters[index]?.title || `Chapter ${index + 1}`}`;
-    button.append(img, label);
-    button.addEventListener("click", () => openStorybookModal(state.currentStory || story, index, button));
-    strip.append(button);
+    tile.append(img, label);
+    strip.append(tile);
   });
   strip.classList.remove("hidden");
   const complete = paintedCount === story.chapters.length;
@@ -697,11 +700,14 @@ async function removeCloudOnlyStories(keepOwner = null) {
     "storybox-stories",
     JSON.stringify(retainedStories)
   );
-  await Promise.all(
-    cloudOnlyStories
+  await Promise.all([
+    ...cloudOnlyStories
       .filter((story) => !story._deviceCopy?.hasAudio || !hasSameStoryContent(story, story._deviceCopy))
-      .map((story) => deleteLocalStoryAudio(story.id).catch(() => {}))
-  );
+      .map((story) => deleteLocalStoryAudio(story.id).catch(() => {})),
+    ...cloudOnlyStories
+      .filter((story) => !story._deviceCopy?.hasIllustrations || !hasSameStoryContent(story, story._deviceCopy))
+      .map((story) => deleteLocalStoryIllustrations(story.id).catch(() => {})),
+  ]);
 }
 
 async function mergeCloudStories(cloudStories, cloudOwner) {
@@ -727,6 +733,7 @@ async function mergeCloudStories(cloudStories, cloudOwner) {
         approvalToken: cloudStory.approvalToken || (sameContent ? localStory.approvalToken : null),
         hasAudio: cloudStory.hasAudio === true || (sameContent && localStory?.hasAudio === true),
         hasIllustrations: sameContent && localStory?.hasIllustrations === true,
+        illustrationsApproved: sameContent && localStory?.illustrationsApproved === true,
       });
     }
   });
