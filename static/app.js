@@ -429,7 +429,15 @@ async function renderLibrary() {
     const container = $(`#library-audio-${index}`);
     try {
       const blob = await getStoryAudio(story.id);
-      if (!blob || renderId !== libraryRenderId || !container) return;
+      if (renderId !== libraryRenderId || !container) return;
+      if (!blob) {
+        container.textContent = "This audio is no longer saved on this device. Open the story to create it again.";
+        const updatedStories = getStories().map((item) =>
+          item.id === story.id ? { ...item, hasAudio: false } : item
+        );
+        localStorage.setItem("storybox-stories", JSON.stringify(updatedStories));
+        return;
+      }
       const url = URL.createObjectURL(blob);
       libraryAudioUrls.add(url);
       const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
