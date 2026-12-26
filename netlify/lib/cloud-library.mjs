@@ -67,10 +67,11 @@ export async function listCloudStories(userId) {
   const store = storiesStore();
   const prefix = `${userPrefix(userId)}/`;
   const { blobs } = await store.list({ prefix });
-  const stories = await Promise.all(blobs.slice(0, 20).map(({ key }) => store.get(key, { type: "json" })));
+  const stories = await Promise.all(blobs.map(({ key }) => store.get(key, { type: "json" })));
   return stories
     .filter(Boolean)
-    .sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)));
+    .sort((left, right) => String(right.updatedAt).localeCompare(String(left.updatedAt)))
+    .slice(0, 20);
 }
 
 export async function saveCloudStory(userId, story) {
@@ -82,10 +83,7 @@ export async function saveCloudStory(userId, story) {
 export async function deleteCloudStory(userId, storyId) {
   if (!validStoryId(storyId)) throw new Error("A valid story is required.");
   const key = storyKey(userId, storyId);
-  await Promise.all([
-    storiesStore().delete(key),
-    audioStore().delete(key),
-  ]);
+  await Promise.all([storiesStore().delete(key), deleteCloudAudio(userId, storyId)]);
 }
 
 export async function deleteCloudLibrary(userId) {
@@ -114,7 +112,13 @@ export async function getCloudAudio(userId, storyId) {
 
 export async function deleteCloudAudio(userId, storyId) {
   if (!validStoryId(storyId)) throw new Error("A valid story is required.");
-  await audioStore().delete(storyKey(userId, storyId));
+  const store = audioStore();
+  const key = storyKey(userId, storyId);
+  const uploads = await store.list({ prefix: `${key}.upload/` });
+  await Promise.all([
+    store.delete(key),
+    ...uploads.blobs.map(({ key: uploadKey }) => store.delete(uploadKey)),
+  ]);
 }
 
 export async function saveCloudAudioPart(userId, storyId, part, total, data) {
