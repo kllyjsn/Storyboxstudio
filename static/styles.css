@@ -375,10 +375,10 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 }
 
 .primary-button { border: 1px solid var(--coral); background: var(--coral); color: #fff; }
-.primary-button:hover { border-color: var(--coral-dark); background: var(--coral-dark); }
+.primary-button:hover:not(:disabled) { border-color: var(--coral-dark); background: var(--coral-dark); }
 .secondary-button { border: 1px solid var(--ink); background: transparent; color: var(--ink); }
 .secondary-button:hover:not(:disabled) { background: var(--ink); color: #fff; }
-.secondary-button:disabled { cursor: not-allowed; opacity: .5; }
+.primary-button:disabled, .secondary-button:disabled { cursor: not-allowed; opacity: .5; }
 .compact { display: inline-flex; width: auto; min-height: 42px; }
 .form-note { margin: 9px 0 0; color: var(--ink-soft); font-size: 11px; text-align: center; }
 

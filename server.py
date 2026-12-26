@@ -199,7 +199,6 @@ def openrouter_headers() -> dict:
     return {
         "Authorization": f"Bearer {OPENROUTER_API_KEY}",
         "Content-Type": "application/json",
-        "HTTP-Referer": "https://app.devin.ai",
         "X-Title": "Storybox Studio",
     }
 
@@ -383,7 +382,12 @@ def generate_story():
     if not check_rate_limit():
         return jsonify({"error": "You have reached the hourly story limit. Try again later."}), 429
 
-    body = request.get_json(silent=True) or {}
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict):
+        return jsonify({"error": "Send a JSON object to create a story."}), 400
+    if body.get("parent_confirmed") is not True:
+        return jsonify({"error": "Confirm that you are the parent or guardian before creating a story."}), 400
+
     nickname = clean_text(body.get("nickname"), 32)
     age = clean_text(body.get("age"), 8)
     interests = clean_text(body.get("interests"), 240)
@@ -462,9 +466,12 @@ Safety and quality rules:
 
 @app.post("/api/approve-story")
 def approve_story():
+    if not check_rate_limit():
+        return jsonify({"error": "You have reached the hourly approval limit. Try again later."}), 429
+
     body = request.get_json(silent=True)
-    if not isinstance(body, dict):
-        body = {}
+    if not isinstance(body, dict) or body.get("parent_confirmed") is not True:
+        return jsonify({"error": "Confirm that you are the parent or guardian before approving a story."}), 400
     title, chapters = body.get("title"), body.get("chapters")
     try:
         normalize_story_for_narration(title, chapters)
