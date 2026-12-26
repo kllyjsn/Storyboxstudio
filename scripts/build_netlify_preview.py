@@ -18,6 +18,20 @@ index = index.replace(
     '<link rel="stylesheet" href="/styles.css">\n'
     '  <link rel="stylesheet" href="/netlify-preview.css">',
 )
+index = index.replace(
+    '      <div class="workspace">',
+    '      <div class="netlify-preview-note" role="status">\n'
+    '        <strong>Design preview</strong>\n'
+    '        <span>Story creation and audio are being adapted for Netlify and are not enabled on this preview yet.</span>\n'
+    '      </div>\n\n'
+    '      <div class="workspace">',
+    1,
+)
+index = index.replace(
+    '<script src="/app.js"></script>',
+    '<script src="/app.js"></script>\n'
+    '  <script src="/netlify-preview.js"></script>',
+)
 index_path.write_text(index, encoding="utf-8")
 
 (OUTPUT / "netlify-preview.css").write_text(
@@ -70,6 +84,24 @@ index_path.write_text(index, encoding="utf-8")
   display: none;
 }
 
+.netlify-preview-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  max-width: 1132px;
+  margin: 24px auto 0;
+  padding: 13px 18px;
+  border: 1px solid #ded8cc;
+  border-radius: 14px;
+  background: #fff8df;
+  color: #526071;
+  font-size: 13px;
+}
+
+.netlify-preview-note strong {
+  color: #17243b;
+}
+
 @media (max-width: 900px) {
   .hero {
     grid-template-columns: 1fr;
@@ -77,6 +109,11 @@ index_path.write_text(index, encoding="utf-8")
 
   .hero-art {
     min-height: 210px;
+  }
+
+  .netlify-preview-note {
+    margin-right: 20px;
+    margin-left: 20px;
   }
 }
 
@@ -99,6 +136,24 @@ index_path.write_text(index, encoding="utf-8")
     font-size: 12px;
   }
 }
+""".strip()
+    + "\n",
+    encoding="utf-8",
+)
+
+(OUTPUT / "netlify-preview.js").write_text(
+    """
+document.addEventListener("DOMContentLoaded", () => {
+  const form = document.querySelector("#story-form");
+  if (!form) return;
+  form.querySelectorAll("input, textarea, select, button").forEach((control) => {
+    control.disabled = true;
+  });
+  const button = document.querySelector("#generate-button");
+  if (button) button.textContent = "Story creation coming to this preview";
+  const status = document.querySelector("#form-status");
+  if (status) status.textContent = "Design preview only. No story details are submitted from this page.";
+});
 """.strip()
     + "\n",
     encoding="utf-8",
