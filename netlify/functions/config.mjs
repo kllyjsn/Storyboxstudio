@@ -4,8 +4,10 @@ export default async (req) => {
   if (req.method !== "GET") {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
+  const aiEnabled = Boolean(getOpenRouterKey());
   return jsonResponse({
-    aiEnabled: Boolean(getOpenRouterKey()),
+    aiEnabled,
+    audioEnabled: aiEnabled,
     voices: Object.entries(ALLOWED_VOICES).map(([id, description]) => ({ id, description })),
   });
 };

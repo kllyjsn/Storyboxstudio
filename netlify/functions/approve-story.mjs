@@ -23,14 +23,15 @@ export default async (req, context) => {
   }
 
   const { title, chapters } = body;
+  let normalized;
   try {
-    normalizeStoryForNarration(title, chapters);
+    normalized = normalizeStoryForNarration(title, chapters);
   } catch (err) {
     return jsonResponse({ error: err.message }, 400);
   }
 
   const approvedAt = Math.floor(Date.now() / 1000);
-  const approvalToken = issueApprovalToken(storyDigest(title, chapters), approvedAt);
+  const approvalToken = issueApprovalToken(storyDigest(normalized.title, normalized.chapters), approvedAt);
   return jsonResponse({ approval_token: approvalToken, approved_at: approvedAt });
 };
 

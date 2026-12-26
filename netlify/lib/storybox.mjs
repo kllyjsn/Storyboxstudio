@@ -54,7 +54,6 @@ function getApprovalSecret() {
   const seed =
     getOpenRouterKey() ||
     process.env.SITE_ID ||
-    process.env.DEPLOY_ID ||
     "storybox-netlify-demo-approval-secret";
   return crypto.createHash("sha256").update(`storybox-approval:${seed}`).digest();
 }
@@ -118,10 +117,20 @@ export function normalizeStoryForNarration(title, chapters) {
   if (!chapters.every((chapter) => chapter && typeof chapter === "object" && !Array.isArray(chapter))) {
     throw new Error("Every chapter must contain a title and story text.");
   }
-  const cleanedChapters = chapters.map((chapter) => ({
-    title: cleanText(chapter.title, 100),
-    text: cleanText(chapter.text, 12000),
-  }));
+  if (typeof title === "string" && title.replace(/\s+/g, " ").trim().length > 100) {
+    throw new Error("The story title is too long. Keep it under 100 characters.");
+  }
+  const cleanedChapters = chapters.map((chapter) => {
+    const rawTitle = typeof chapter.title === "string" ? chapter.title.replace(/\s+/g, " ").trim() : "";
+    const rawText = typeof chapter.text === "string" ? chapter.text.replace(/\s+/g, " ").trim() : "";
+    if (rawTitle.length > 100) {
+      throw new Error("A chapter title is too long. Keep it under 100 characters.");
+    }
+    if (rawText.length > 12000) {
+      throw new Error("A chapter is too long to narrate. Please shorten it.");
+    }
+    return { title: rawTitle, text: rawText };
+  });
   const totalChars = cleanedChapters.reduce((sum, chapter) => sum + chapter.text.length, 0);
   if (!totalChars) {
     throw new Error("Add story text before creating audio.");
@@ -149,7 +158,17 @@ export function storyDigest(title, chapters) {
 }
 
 function base64UrlEncode(buffer) {
-  return Buffer.from(buffer).toString("base64url");
+  return Buffer.from(buffer)
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+function base64UrlDecode(str) {
+  const normalized = String(str).replace(/-/g, "+").replace(/_/g, "/");
+  const padding = normalized.length % 4 === 0 ? "" : "=".repeat(4 - (normalized.length % 4));
+  return Buffer.from(normalized + padding, "base64");
 }
 
 function approvalSignature(payloadStr) {
@@ -182,7 +201,7 @@ export function verifyApprovalToken(token, digest) {
     return false;
   }
   try {
-    const claims = JSON.parse(Buffer.from(payload, "base64url").toString("utf8"));
+    const claims = JSON.parse(base64UrlDecode(payload).toString("utf8"));
     if (typeof claims?.exp !== "number" || typeof claims?.h !== "string") return false;
     return claims.exp >= Date.now() / 1000 && timingSafeEqualStr(claims.h, digest);
   } catch {
@@ -197,8 +216,8 @@ export function demoStory(nickname, interests, lesson, minutes) {
   return {
     title: `${hero} and the Lantern in the Leaves`,
     summary: `A gentle adventure about ${interest} and discovering that ${moral}.`,
-    estimated_minutes: minutes,
-    parent_note: "Preview story (add OPENROUTER_API_KEY in Netlify to generate custom AI stories). Review before sharing with your child.",
+    estimated_minutes: 3,
+    parent_note: "3-minute preview story (live AI story generation is not enabled on this preview yet). Review before sharing with your child.",
     chapters: [
       {
         title: "A curious glow",
@@ -245,6 +264,7 @@ function openrouterHeaders() {
   return {
     Authorization: `Bearer ${getOpenRouterKey()}`,
     "Content-Type": "application/json",
+    "HTTP-Referer": "https://storyboxstudio.netlify.app",
     "X-Title": "Storybox Studio",
   };
 }
@@ -276,6 +296,9 @@ export async function openrouterStory(prompt) {
   });
   if (!response.ok) {
     console.warn("OpenRouter story request failed:", response.status);
+    if (response.status === 401 || response.status === 402 || response.status === 403) {
+      throw new Error("The story provider key is invalid or out of credits. Check OPENROUTER_API_KEY in Netlify.");
+    }
     throw new Error("The storyteller is taking a break. Please try again.");
   }
   const data = await response.json();

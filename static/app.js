@@ -57,7 +57,11 @@ function renderApproval(message, loading = false) {
   approveButton.classList.toggle("primary-button", !approved);
   approveButton.classList.toggle("secondary-button", Boolean(approved));
   approveButton.disabled = !story || state.generating || approved || state.approvingStory === story;
-  $("#narrate-button").disabled = !approved || state.generating || state.narratingStory === story;
+  const audioUnavailable = Boolean(state.config && state.config.audioEnabled === false);
+  $("#narrate-button").disabled = !approved || audioUnavailable || state.generating || state.narratingStory === story;
+  if (approved && audioUnavailable && !state.audioUrl) {
+    setStatus($("#audio-status"), "Audio narration is not enabled on this preview yet.");
+  }
   if (message !== undefined) setStatus($("#approval-status"), message, loading);
 }
 

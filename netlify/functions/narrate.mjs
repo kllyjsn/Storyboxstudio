@@ -41,7 +41,7 @@ export default async (req, context) => {
   if (approvalToken === undefined || approvalToken === null || approvalToken === "") {
     return jsonResponse({ error: "Approve the story before creating audio." }, 403);
   }
-  if (!verifyApprovalToken(approvalToken, storyDigest(storyTitle, storyChapters))) {
+  if (!verifyApprovalToken(approvalToken, storyDigest(normalized.title, normalized.chapters))) {
     return jsonResponse(
       { error: "Story approval is invalid or expired. Please approve the story again." },
       403
@@ -50,7 +50,7 @@ export default async (req, context) => {
 
   if (!getOpenRouterKey()) {
     return jsonResponse(
-      { error: "Add OPENROUTER_API_KEY in Netlify Site configuration → Environment variables to enable audio narration." },
+      { error: "Audio narration is not enabled on this preview yet." },
       503
     );
   }
