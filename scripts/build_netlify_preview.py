@@ -32,6 +32,20 @@ index = index.replace(
     '<script src="/app.js"></script>\n'
     '  <script src="/netlify-preview.js"></script>',
 )
+preview_copy = {
+    "Create original, narrated stories for the audio player your child already loves.":
+        "Preview the Storybox Studio design for parent-reviewed family audio stories.",
+    "You set the ingredients. Storybox writes and narrates an original adventure, ready for a Creative Tonie, Yoto card, or bedtime speaker—with printable watercolor picture books on the way.":
+        "Preview the parent-led experience we’re building for original family stories, narration, and reusable screen-free players.",
+    "Create and approve a story to save it here on this device.":
+        "Saved stories will appear here when creation is enabled.",
+    '<p class="product-kicker">Available now</p>':
+        '<p class="product-kicker">In development</p>',
+    "Create, review, narrate, and download a chaptered story for the player you already own.":
+        "The planned experience will let parents create, review, narrate, and download a chaptered story.",
+}
+for current, replacement in preview_copy.items():
+    index = index.replace(current, replacement)
 index_path.write_text(index, encoding="utf-8")
 
 (OUTPUT / "netlify-preview.css").write_text(
@@ -148,6 +162,10 @@ document.addEventListener("DOMContentLoaded", () => {
   if (!form) return;
   form.querySelectorAll("input, textarea, select, button").forEach((control) => {
     control.disabled = true;
+  });
+  document.querySelectorAll("[data-go-create]").forEach((control) => {
+    control.disabled = true;
+    control.title = "Story creation is not enabled on this design preview.";
   });
   const button = document.querySelector("#generate-button");
   if (button) button.textContent = "Story creation coming to this preview";
