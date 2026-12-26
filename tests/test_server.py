@@ -23,6 +23,30 @@ class StoryboxServerTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200)
             response.close()
 
+    def test_homepage_watercolor_assets_serve(self):
+        import json
+        from pathlib import Path
+
+        manifest_path = Path(server.BASE_DIR) / "docs" / "art-provenance.json"
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["status"], "internal_concept_preview_only")
+        self.assertFalse(manifest["public_launch_cleared"])
+        self.assertEqual(len(manifest["assets"]), 6)
+
+        not_public = self.client.get("/art/provenance.json")
+        self.assertEqual(not_public.status_code, 404)
+        not_public.close()
+
+        for entry in manifest["assets"]:
+            path = "/" + entry["file"].removeprefix("static/")
+            with self.subTest(path=path):
+                self.assertTrue(entry["model"])
+                self.assertTrue(entry["scene_id"])
+                response = self.client.get(path)
+                self.assertEqual(response.status_code, 200)
+                self.assertGreater(len(response.data), 1000)
+                response.close()
+
     def test_security_headers_are_present(self):
         response = self.client.get("/")
         self.assertEqual(response.headers["X-Frame-Options"], "DENY")
