@@ -80,4 +80,10 @@ export default async (req, context) => {
 
 export const config = {
   path: "/api/pilot-metrics",
+  rateLimit: {
+    action: "rate_limit",
+    aggregateBy: ["domain", "ip"],
+    windowLimit: 30,
+    windowSize: 3600,
+  },
 };

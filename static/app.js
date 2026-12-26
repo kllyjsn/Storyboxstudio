@@ -289,8 +289,11 @@ function loadDevicePreferences() {
 async function savePreferences(preferences, { cloud = Boolean(state.account) } = {}) {
   state.preferences = preferences;
   $("#saved-preferences-panel").hidden = false;
-  localStorage.setItem(DEVICE_PREFERENCES_KEY, JSON.stringify(preferences));
-  if (!state.account || !cloud) return;
+  if (!state.account) {
+    localStorage.setItem(DEVICE_PREFERENCES_KEY, JSON.stringify(preferences));
+    return;
+  }
+  if (!cloud) return;
   const response = await fetch("/api/preferences", {
     method: "PUT",
     headers: { "Content-Type": "application/json" },
@@ -782,6 +785,7 @@ async function loadAccount() {
     if (state.account) {
       const cloudOwner = await accountFingerprint(state.account.id);
       state.cloudOwner = cloudOwner;
+      localStorage.removeItem(DEVICE_PREFERENCES_KEY);
       await removeCloudOnlyStories(cloudOwner);
       const libraryResponse = await fetch("/api/library");
       if (libraryResponse.ok) {
@@ -876,7 +880,13 @@ $("#generate-another").addEventListener("click", () => {
 });
 
 $("#export-library").addEventListener("click", () => {
-  const stories = getStories().map(({ approvalToken, _cloudOnly, _deviceCopy, ...story }) => story);
+  const stories = getStories().map(({
+    approvalToken,
+    _cloudOnly,
+    _deviceCopy,
+    _familyPreferences,
+    ...story
+  }) => story);
   const exportBlob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), stories }, null, 2)], {
     type: "application/json",
   });
@@ -941,6 +951,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "We could not create that story.");
+    const storyPreferences = preferencePayload(form);
     const story = {
       ...result,
       id: crypto.randomUUID(),
@@ -949,6 +960,7 @@ $("#story-form").addEventListener("submit", async (event) => {
       approved: false,
       approvalToken: null,
       hasIllustrations: false,
+      _familyPreferences: state.account ? storyPreferences : undefined,
     };
     const wasRepeat = state.repeatSubmission;
     state.repeatSubmission = false;
@@ -956,7 +968,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     if (wasRepeat) trackPilotEvent("story_repeated");
     renderStory(story);
     try {
-      await savePreferences(preferencePayload(form), { cloud: false });
+      await savePreferences(storyPreferences, { cloud: false });
       setStatus(status, "Draft ready. Review every chapter, then approve the story.");
     } catch (error) {
       setStatus(status, `Draft ready, but your family setup was not saved. ${error.message}`);
@@ -1008,7 +1020,11 @@ $("#approve-button").addEventListener("click", async () => {
     if (state.account) {
       try {
         await saveCloudStory(state.currentStory);
-        if (state.preferences) await savePreferences(state.preferences, { cloud: true });
+        if (story._familyPreferences) {
+          await savePreferences(story._familyPreferences, { cloud: true });
+          const { _familyPreferences, ...approvedWithoutSetup } = state.currentStory;
+          state.currentStory = saveStory(approvedWithoutSetup);
+        }
         state.cloudStoryIds.add(story.id);
         renderApproval("Approved and saved in your private family library.");
       } catch {

@@ -73,4 +73,10 @@ export default async (req, context) => {
 
 export const config = {
   path: "/api/generate-story",
+  rateLimit: {
+    action: "rate_limit",
+    aggregateBy: ["domain", "ip"],
+    windowLimit: 12,
+    windowSize: 3600,
+  },
 };

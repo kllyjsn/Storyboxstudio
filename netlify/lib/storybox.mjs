@@ -1,5 +1,4 @@
 import crypto from "node:crypto";
-import { getStore } from "@netlify/blobs";
 
 export const ALLOWED_AGES = new Set(["2-3", "4-5", "6-7", "8-10"]);
 export const ALLOWED_LENGTHS = { 3: 390, 5: 650, 8: 1040, 10: 1300 };
@@ -78,18 +77,6 @@ export function jsonResponse(data, status = 200) {
   });
 }
 
-function checkMemoryRateLimit(key, max) {
-  const now = Date.now();
-  const bucket = (requestTimes.get(key) || []).filter((ts) => ts >= now - RATE_LIMIT_WINDOW_MS);
-  if (bucket.length >= max) {
-    requestTimes.set(key, bucket);
-    return false;
-  }
-  bucket.push(now);
-  requestTimes.set(key, bucket);
-  return true;
-}
-
 export async function checkRateLimit(
   req,
   context,
@@ -100,31 +87,16 @@ export async function checkRateLimit(
     (req.headers.get("x-nf-client-connection-ip") || "").trim() ||
     (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() ||
     "unknown";
-  const fingerprint = crypto.createHash("sha256").update(ip).digest("hex").slice(0, 24);
-  const hour = Math.floor(Date.now() / RATE_LIMIT_WINDOW_MS);
-  const key = `${bucketName}/${hour}/${fingerprint}`;
-  if (process.env.NODE_TEST_CONTEXT || process.env.NODE_ENV === "test") {
-    return checkMemoryRateLimit(key, max);
-  }
-
-  try {
-    const store = getStore("storybox-rate-limits", { consistency: "strong" });
-    for (let attempt = 0; attempt < 5; attempt += 1) {
-      const current = await store.getWithMetadata(key, { type: "json" });
-      const count = Number.isInteger(current?.data?.count) ? current.data.count : 0;
-      if (count >= max) return false;
-      const result = await store.setJSON(
-        key,
-        { count: count + 1, expiresAt: (hour + 2) * RATE_LIMIT_WINDOW_MS },
-        current?.etag ? { onlyIfMatch: current.etag } : { onlyIfNew: true }
-      );
-      if (result.modified) return true;
-    }
-    return false;
-  } catch (error) {
-    console.warn("Distributed rate limit unavailable:", error?.message || error);
+  const key = `${bucketName}:${ip}`;
+  const now = Date.now();
+  const bucket = (requestTimes.get(key) || []).filter((ts) => ts >= now - RATE_LIMIT_WINDOW_MS);
+  if (bucket.length >= max) {
+    requestTimes.set(key, bucket);
     return false;
   }
+  bucket.push(now);
+  requestTimes.set(key, bucket);
+  return true;
 }
 
 export async function checkIllustrationRateLimit(req, context) {
