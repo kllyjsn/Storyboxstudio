@@ -122,25 +122,32 @@
           <div class="empty-preview" id="empty-preview">
             <div class="mini-book" aria-hidden="true">✦</div>
             <h2>Your story will appear here</h2>
-            <p>Read every chapter, make sure it feels right, then choose a narrator.</p>
+            <p>Read and approve every chapter before saving the story or creating audio.</p>
           </div>
           <div class="story-preview hidden" id="story-preview">
-            <p class="eyebrow">Ready for parent review</p>
-            <h2 id="story-title"></h2>
+            <p class="eyebrow" id="story-state">Draft · Parent review required</p>
+            <label class="story-editor-label" for="story-title">Story title</label>
+            <input id="story-title" type="text" maxlength="100">
             <p id="story-summary" class="story-summary"></p>
             <div id="chapter-list" class="chapter-list"></div>
             <div class="parent-note">
               <strong>Review note</strong>
               <p id="parent-note"></p>
             </div>
+            <button type="button" class="secondary-button" id="approve-button">Approve story</button>
+            <div class="status" id="approval-status" role="status" aria-live="polite"></div>
             <div class="narration-box">
               <div>
                 <h3>Choose a narrator</h3>
-                <p>Creates a WAV file accepted by Creative Tonies.</p>
+                <p>After approval, listen here or download a WAV file for a Creative Tonie.</p>
               </div>
               <select id="voice-select" aria-label="Narrator voice"></select>
-              <button class="secondary-button" id="narrate-button">Create audio</button>
+              <button type="button" class="secondary-button" id="narrate-button" disabled>Create audio</button>
               <div class="status" id="audio-status" role="status" aria-live="polite"></div>
+              <div class="audio-result hidden" id="audio-result">
+                <audio id="audio-player" controls aria-label="Story narration"></audio>
+                <a id="download-audio-button" class="secondary-button button-link" download>Download WAV</a>
+              </div>
             </div>
             <div class="export-steps">
               <strong>Put it on a Creative Tonie</strong>
@@ -159,12 +166,12 @@
       <div class="page-heading">
         <p class="eyebrow">Kept close</p>
         <h1>My stories</h1>
-        <p>Generated stories stay in this browser. We do not create a child profile on our server.</p>
+        <p>Approved stories are saved on this device. We do not create a child profile on our server.</p>
       </div>
       <div id="library-grid" class="library-grid"></div>
       <div id="empty-library" class="empty-state">
         <h2>No saved stories yet</h2>
-        <p>Create a story and it will be kept here on this device.</p>
+        <p>Create and approve a story to save it here on this device.</p>
         <button class="primary-button compact" data-go-create>Create a story</button>
       </div>
     </section>
@@ -186,7 +193,7 @@
           <p>Create, review, narrate, and download a chaptered story for the player you already own.</p>
           <ul>
             <li>Original, age-aware story</li>
-            <li>Parent review before narration</li>
+            <li>Parent approval before narration</li>
             <li>Reusable audio download</li>
           </ul>
           <button class="primary-button compact" data-go-create>Make a story</button>
@@ -244,7 +251,7 @@
         <article>
           <span class="safety-number">02</span>
           <h2>Parent review is required</h2>
-          <p>Every story appears as text before narration. Read it first. AI can misunderstand a prompt or produce something that does not fit your family.</p>
+          <p>Every story starts as a draft. Read and approve it before creating audio. AI can misunderstand a prompt or produce something that does not fit your family.</p>
         </article>
         <article>
           <span class="safety-number">03</span>

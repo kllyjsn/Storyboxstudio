@@ -23,6 +23,11 @@ Piper voice for narration. A direct `GEMINI_API_KEY` is also supported.
 Optional environment variables: `STORY_MODEL`, `TTS_MODEL`, `GEMINI_STORY_MODEL`,
 `GEMINI_TTS_MODEL`, `PORT`, and `RATE_LIMIT_MAX`.
 
+Set `APPROVAL_SECRET` to the same high-entropy secret on every instance to keep
+story approval tokens valid across instances and restarts. Otherwise, Storybox
+uses a random secret for each app startup. `APPROVAL_TOKEN_TTL` sets how long
+approval tokens last in seconds (default: 86400).
+
 ## Privacy model
 
 The browser stores approved stories locally. The server does not persist story prompts or audio. Before a public launch, add production authentication, abuse controls, a retention audit, verified legal policies, and an approved Tonies affiliate or reseller agreement.
