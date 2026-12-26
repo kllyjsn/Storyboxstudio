@@ -7,6 +7,7 @@ import {
   validAuthState,
 } from "../netlify/lib/auth.mjs";
 import {
+  sanitizeFamilyPreferences,
   sanitizeCloudStory,
   validStoryId,
 } from "../netlify/lib/cloud-library.mjs";
@@ -72,4 +73,24 @@ test("cloud story sanitizer ignores client approval and audio claims", () => {
   });
   assert.equal(story.approved, false);
   assert.equal(story.hasAudio, false);
+});
+
+test("family preferences accept only bounded supported choices", () => {
+  const preferences = sanitizeFamilyPreferences({
+    nickname: "  Milo  ",
+    age: "4-5",
+    interests: "Space and friendly robots",
+    characters: "A moon rabbit",
+    lesson: "Try again",
+    mood: "gentle adventure",
+    minutes: 5,
+  });
+  assert.equal(preferences.nickname, "Milo");
+  assert.equal(preferences.minutes, 5);
+  assert.throws(() => sanitizeFamilyPreferences({
+    age: "12-13",
+    interests: "Space",
+    mood: "scary",
+    minutes: 60,
+  }));
 });

@@ -3,6 +3,10 @@ import { getStore } from "@netlify/blobs";
 
 const STORY_STORE = "storybox-family-stories";
 const AUDIO_STORE = "storybox-family-audio";
+const PREFERENCES_STORE = "storybox-family-preferences";
+const ALLOWED_AGES = new Set(["2-3", "4-5", "6-7", "8-10"]);
+const ALLOWED_MOODS = new Set(["gentle adventure", "cozy and sleepy", "silly and playful"]);
+const ALLOWED_MINUTES = new Set([3, 5, 8, 10]);
 
 function userPrefix(userId) {
   return createHash("sha256").update(userId).digest("hex");
@@ -63,6 +67,42 @@ function audioStore() {
   return getStore(AUDIO_STORE, { consistency: "strong" });
 }
 
+function preferencesStore() {
+  return getStore(PREFERENCES_STORE, { consistency: "strong" });
+}
+
+export function sanitizeFamilyPreferences(value) {
+  if (!value || typeof value !== "object") throw new Error("Story preferences are required.");
+  const age = cleanString(value.age, 8);
+  const interests = cleanString(value.interests, 240);
+  const mood = cleanString(value.mood, 32);
+  const minutes = Number(value.minutes);
+  if (!ALLOWED_AGES.has(age) || !interests) throw new Error("Age and interests are required.");
+  if (!ALLOWED_MOODS.has(mood) || !ALLOWED_MINUTES.has(minutes)) {
+    throw new Error("Choose supported story preferences.");
+  }
+  return {
+    nickname: cleanString(value.nickname, 32),
+    age,
+    interests,
+    characters: cleanString(value.characters, 180),
+    lesson: cleanString(value.lesson, 180),
+    mood,
+    minutes,
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+export async function getFamilyPreferences(userId) {
+  return preferencesStore().get(userPrefix(userId), { type: "json" });
+}
+
+export async function saveFamilyPreferences(userId, value) {
+  const preferences = sanitizeFamilyPreferences(value);
+  await preferencesStore().setJSON(userPrefix(userId), preferences);
+  return preferences;
+}
+
 export async function listCloudStories(userId) {
   const store = storiesStore();
   const prefix = `${userPrefix(userId)}/`;
@@ -100,6 +140,7 @@ export async function deleteCloudLibrary(userId) {
   await Promise.all([
     ...stories.blobs.map(({ key }) => storiesStore().delete(key)),
     ...audio.blobs.map(({ key }) => audioStore().delete(key)),
+    preferencesStore().delete(userPrefix(userId)),
   ]);
 }
 

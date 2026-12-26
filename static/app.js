@@ -2,6 +2,7 @@ const state = {
   currentStory: null,
   config: { voices: [], audioEnabled: false, accountEnabled: false },
   account: null,
+  preferences: null,
   cloudStories: new Map(),
   generating: false,
   approvingStory: null,
@@ -17,6 +18,7 @@ const AUDIO_DB_NAME = "storybox-audio";
 const AUDIO_STORE_NAME = "stories";
 const libraryAudioUrls = new Set();
 let libraryRenderId = 0;
+const DEVICE_PREFERENCES_KEY = "storybox-device-preferences";
 
 function openAudioDb() {
   return new Promise((resolve, reject) => {
@@ -72,6 +74,79 @@ $$("[data-go-create]").forEach((button) => button.addEventListener("click", () =
 function setStatus(element, message, loading = false) {
   element.textContent = message;
   element.classList.toggle("loading", loading);
+}
+
+function preferencePayload(form = new FormData($("#story-form"))) {
+  return {
+    nickname: String(form.get("nickname") || ""),
+    age: String(form.get("age") || ""),
+    interests: String(form.get("interests") || ""),
+    characters: String(form.get("characters") || ""),
+    lesson: String(form.get("lesson") || ""),
+    mood: String(form.get("mood") || "gentle adventure"),
+    minutes: Number(form.get("minutes") || 5),
+  };
+}
+
+function applyPreferences(preferences) {
+  if (!preferences) return;
+  $("#nickname").value = preferences.nickname || "";
+  $("#age").value = preferences.age || "";
+  $("#interests").value = preferences.interests || "";
+  $("#characters").value = preferences.characters || "";
+  $("#lesson").value = preferences.lesson || "";
+  const mood = $(`input[name="mood"][value="${CSS.escape(preferences.mood || "")}"]`);
+  const minutes = $(`input[name="minutes"][value="${CSS.escape(String(preferences.minutes || ""))}"]`);
+  if (mood) mood.checked = true;
+  if (minutes) minutes.checked = true;
+  state.preferences = preferences;
+  $("#saved-preferences-panel").hidden = false;
+}
+
+function clearPreferenceFields() {
+  $("#nickname").value = "";
+  $("#age").value = "";
+  $("#interests").value = "";
+  $("#characters").value = "";
+  $("#lesson").value = "";
+  $('input[name="mood"][value="gentle adventure"]').checked = true;
+  $('input[name="minutes"][value="5"]').checked = true;
+}
+
+function loadDevicePreferences() {
+  try {
+    const preferences = JSON.parse(localStorage.getItem(DEVICE_PREFERENCES_KEY) || "null");
+    if (preferences) applyPreferences(preferences);
+  } catch {
+    localStorage.removeItem(DEVICE_PREFERENCES_KEY);
+  }
+}
+
+async function savePreferences(preferences) {
+  state.preferences = preferences;
+  $("#saved-preferences-panel").hidden = false;
+  if (!state.account) {
+    localStorage.setItem(DEVICE_PREFERENCES_KEY, JSON.stringify(preferences));
+    return;
+  }
+  const response = await fetch("/api/preferences", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ preferences }),
+  });
+  if (!response.ok) throw new Error("Your story was created, but the family preferences could not be saved.");
+  const result = await response.json();
+  state.preferences = result.preferences;
+}
+
+async function loadCloudPreferences() {
+  state.preferences = null;
+  $("#saved-preferences-panel").hidden = true;
+  clearPreferenceFields();
+  const response = await fetch("/api/preferences");
+  if (!response.ok) return;
+  const result = await response.json();
+  if (result.preferences) applyPreferences(result.preferences);
 }
 
 function getStories() {
@@ -432,6 +507,7 @@ async function loadAccount() {
         $("#cloud-library-status").textContent =
           "The cloud library could not be refreshed. Showing the last copy saved on this device.";
       }
+      await loadCloudPreferences();
     } else {
       await removeCloudOnlyStories();
     }
@@ -499,6 +575,17 @@ $("#sync-device-stories").addEventListener("click", async () => {
   }
 });
 
+$("#generate-another").addEventListener("click", () => {
+  if (state.preferences) applyPreferences(state.preferences);
+  if (!$("#parent-confirm").checked) {
+    setStatus($("#form-status"), "Confirm that you are the parent or guardian, then make another story.");
+    $("#parent-confirm").focus();
+    $("#parent-confirm").scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
+  $("#story-form").requestSubmit();
+});
+
 $("#export-library").addEventListener("click", () => {
   const stories = getStories().map(({ approvalToken, _cloudOnly, _deviceCopy, ...story }) => story);
   const exportBlob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), stories }, null, 2)], {
@@ -521,6 +608,9 @@ $("#delete-cloud-library").addEventListener("click", async () => {
     await removeCloudOnlyStories();
     state.cloudStoryIds = new Set();
     state.cloudStories = new Map();
+    state.preferences = null;
+    $("#saved-preferences-panel").hidden = true;
+    clearPreferenceFields();
     await renderLibrary();
     status.textContent = "Cloud library deleted. Stories saved on this device remain here.";
   } else {
@@ -530,6 +620,7 @@ $("#delete-cloud-library").addEventListener("click", async () => {
 
 $("#story-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (state.generating) return;
   const form = new FormData(event.currentTarget);
   const button = $("#generate-button");
   const status = $("#form-status");
@@ -543,6 +634,9 @@ $("#story-form").addEventListener("submit", async (event) => {
     minutes: Number(form.get("minutes")),
     parent_confirmed: $("#parent-confirm").checked,
   };
+  savePreferences(preferencePayload(form)).catch((error) => {
+    setStatus(status, error.message);
+  });
 
   button.disabled = true;
   state.generating = true;
@@ -778,6 +872,7 @@ async function renderLibrary() {
 }
 
 async function initialize() {
+  loadDevicePreferences();
   await loadConfig();
   await loadAccount();
   if (new URLSearchParams(window.location.search).has("signed_in")) {
