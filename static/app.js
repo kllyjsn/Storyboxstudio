@@ -5324,7 +5324,11 @@ function renderPlaylistQueueList() {
     )
     .join("");
   listEl.querySelectorAll("[data-playlist-jump]").forEach((btn) => {
-    btn.addEventListener("click", () => playPlaylistIndex(Number(btn.dataset.playlistJump)));
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.dataset.playlistJump);
+      playPlaylistIndex(idx);
+      listEl.querySelector(`[data-playlist-jump="${idx}"]`)?.focus({ preventScroll: true });
+    });
   });
   listEl.querySelectorAll("[data-playlist-remove]").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -5334,6 +5338,10 @@ function renderPlaylistQueueList() {
       removeFromPlaylistByIndex(removedIdx);
       updatePlaylistTransportUi();
       updateLibraryPlaylistButtons();
+      const remainingButtons = listEl.querySelectorAll("[data-playlist-remove]");
+      const targetBtn =
+        remainingButtons[Math.min(removedIdx, remainingButtons.length - 1)] || $("#playlist-play-btn");
+      targetBtn?.focus({ preventScroll: true });
     });
   });
 }
