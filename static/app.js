@@ -5809,14 +5809,16 @@ $("#story-circle-speak-btn")?.addEventListener("click", () => speakStoryCircleCu
 $("#story-circle-back-btn")?.addEventListener("click", () => {
   if (storyCircleState.stepIndex > 0) {
     storyCircleState.stepIndex -= 1;
-    renderStoryCircleStep();
+    renderStoryCircleStep().then(() => $("#story-circle-heading")?.focus());
   }
 });
 $("#story-circle-next-btn")?.addEventListener("click", () => {
   const totalSteps = globalThis.StoryboxStoryCircle?.STORY_CIRCLE_STEPS?.length || 4;
   if (storyCircleState.stepIndex < totalSteps) {
     storyCircleState.stepIndex += 1;
-    renderStoryCircleStep();
+    renderStoryCircleStep().then(() => {
+      if (storyCircleState.stepIndex < totalSteps) $("#story-circle-heading")?.focus();
+    });
   }
 });
 $("#story-circle-apply-btn")?.addEventListener("click", () => applyStoryCircleToForm());
