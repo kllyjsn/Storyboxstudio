@@ -1167,7 +1167,7 @@ test("StoryboxStoryCircle defines 4 spoken-friendly steps, builds bounded parent
   assert.ok(draft.interests.length > 20 && draft.interests.length <= 240);
   assert.ok(draft.lesson.length > 5 && draft.lesson.length <= 180);
   assert.equal(draft.summaryLines.length, 4);
-  assert.match(draft.summaryLines[0].value, /Pippa, Bramble/);
+  assert.match(draft.summaryLines[0].value, /Pippa \(Custom\), Bramble \(Custom\)/);
   assert.equal(draft.summaryLines[1].value, "Firefly Lantern Pond");
 
   const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
