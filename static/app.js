@@ -4815,6 +4815,10 @@ async function renderLibrary() {
       if (renderId !== libraryRenderId || !cover || !blob) return;
       const url = URL.createObjectURL(blob);
       libraryCoverUrls.add(url);
+      const artwork = new Image();
+      artwork.src = url;
+      await artwork.decode();
+      if (renderId !== libraryRenderId || !cover) return;
       cover.classList.add("has-art");
       cover.innerHTML = `
         <img src="${url}" alt="" loading="lazy">
