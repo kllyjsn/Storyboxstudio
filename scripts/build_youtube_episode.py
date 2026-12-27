@@ -28,6 +28,7 @@ import json
 import math
 import os
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -219,8 +220,10 @@ def extract_json_object(raw: str) -> dict[str, Any]:
 
 def generate_episode_script(series: dict[str, Any], episode: dict[str, Any], out_dir: Path, target_beats: int, target_bridges: int) -> dict[str, Any]:
     script_path = out_dir / "script.json"
+    target_minutes = float(series.get("target_minutes", 10))
     bible_hash = content_digest(
         SCRIPT_MODEL,
+        str(target_minutes),
         series.get("visual_bible", ""),
         episode.get("title", ""),
         episode.get("premise", ""),
@@ -232,20 +235,25 @@ def generate_episode_script(series: dict[str, Any], episode: dict[str, Any], out
         if (
             meta.get("target_beats") == target_beats
             and meta.get("target_bridges") == target_bridges
+            and meta.get("target_minutes") == target_minutes
             and meta.get("bible_hash") == bible_hash
         ):
             return cached
 
     acts = episode.get("acts", [])
+    min_words = int(target_minutes * 130)
+    target_words_high = int(target_minutes * 150)
+    words_per_beat_low = max(35, math.ceil(min_words / max(1, target_beats)))
+    words_per_beat_high = max(words_per_beat_low + 10, math.ceil(target_words_high / max(1, target_beats)))
     prompt = f"""You are the showrunner for "{series['series_title']}", a calm, warm, wholesome original watercolor bedtime animated series for children ages 3-8.
 
-Create a complete {series.get('target_minutes', 10)}-minute episode screenplay in strict JSON for Episode {episode['episode_number']}: "{episode['title']}".
+Create a complete {target_minutes:g}-minute episode screenplay in strict JSON for Episode {episode['episode_number']}: "{episode['title']}".
 Premise: {episode['premise']}
 Four Acts: {json.dumps(acts)}
 Visual Bible (keep consistent in every scene): {series['visual_bible']}
 
 Requirements:
-- Return exactly {target_beats} sequential visual beats evenly distributed across the 4 acts (~45-55 spoken words per beat, ~1,350-1,500 words total so narration lasts ~9.5-10 minutes).
+- Return exactly {target_beats} sequential visual beats evenly distributed across the 4 acts (~{words_per_beat_low}-{words_per_beat_high} spoken words per beat, ~{min_words:,}-{target_words_high:,} words total so narration lasts ~{target_minutes:g} minutes).
 - Mark exactly {target_bridges} beats (never the final beat) with `"bridge_to_next": true`, focusing on act transitions and emotional turning points where an animated first_frame->last_frame transition shines.
 - Each beat has `"lines"`: an array of 1-3 short spoken items with `"speaker"` in `["narrator", "pippa", "friend"]` and `"text"` (warm, rhythmic, read-aloud prose, zero sound-effect brackets, strictly child-safe).
 - `"mood"` must be one of `["meadow", "adventure", "lullaby", "winter"]`, easing into `"lullaby"` for Act 4.
@@ -296,19 +304,23 @@ Return ONLY valid JSON with this exact shape:
         for beat in beats
         for line in beat.get("lines", [])
     )
-    min_words = int(series.get("target_minutes", 10) * 130)
     if word_count < min_words:
         raise RuntimeError(
-            f"Expected at least {min_words} spoken words for a {series.get('target_minutes', 10)}-minute episode, got {word_count}"
+            f"Expected at least {min_words} spoken words for a {target_minutes:g}-minute episode, got {word_count}"
         )
     # Ensure final beat never requests a bridge past the end
     beats[-1]["bridge_to_next"] = False
     beats[-1]["bridge_prompt"] = ""
     script["_meta"] = {
+        "script_model": SCRIPT_MODEL,
+        "target_minutes": target_minutes,
         "target_beats": target_beats,
         "target_bridges": target_bridges,
         "bible_hash": bible_hash,
     }
+    if script_path.exists():
+        backup_path = out_dir / f"script.backup.{int(time.time())}.json"
+        shutil.copy2(script_path, backup_path)
     script_path.write_text(json.dumps(script, indent=2), encoding="utf-8")
     return script
 
@@ -1210,43 +1222,7 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
     script = generate_episode_script(series, episode, work_dir, target_beats, target_bridges)
     beats = script["beats"]
 
-    print(f"[2/5] Generating {len(beats)} watercolor plates (1920x1080) + thumbnail (1280x720)…", flush=True)
-    art_dir = work_dir / "art"
-    plates: list[Path] = [art_dir / f"beat_{i+1:02d}.png" for i in range(len(beats))]
-    art_cost = 0.0
-    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
-        futs = [
-            pool.submit(generate_watercolor_plate, series["visual_bible"], beats[i]["visual_prompt"], plates[i], VIDEO_WIDTH, VIDEO_HEIGHT)
-            for i in range(len(beats))
-        ]
-        thumb_prompt = script.get("thumbnail_prompt") or beats[0]["visual_prompt"]
-        futs.append(pool.submit(generate_watercolor_plate, series["visual_bible"], thumb_prompt, work_dir / "thumbnail.png", 1280, 720))
-        for fut in concurrent.futures.as_completed(futs):
-            art_cost += fut.result()
-
-    bridge_indices = [i for i, b in enumerate(beats[:-1]) if b.get("bridge_to_next")][:target_bridges]
-    print(f"[3/5] Generating {len(bridge_indices)} Mischief 2 first_frame->last_frame scene bridges…", flush=True)
-    bridges: dict[int, Path] = {}
-    bridge_cost = 0.0
-    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
-        fut_map = {
-            pool.submit(
-                generate_bridge_clip,
-                series["visual_bible"],
-                beats[i],
-                beats[i + 1],
-                plates[i],
-                plates[i + 1],
-                work_dir / "bridges" / f"bridge_{i+1:02d}.mp4",
-            ): i
-            for i in bridge_indices
-        }
-        for fut in concurrent.futures.as_completed(fut_map):
-            idx = fut_map[fut]
-            bridge_cost += fut.result()
-            bridges[idx] = work_dir / "bridges" / f"bridge_{idx+1:02d}.mp4"
-
-    print(f"[4/5] Synthesizing multi-voice narration ({len(beats)} beats) + Cinema Audio score…", flush=True)
+    print(f"[2/5] Synthesizing multi-voice narration ({len(beats)} beats) & verifying episode duration…", flush=True)
     audio_dir = work_dir / "audio"
     voices = series.get("voices", {})
     beat_wavs: list[Path] = []
@@ -1296,8 +1272,44 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
         raise RuntimeError(
             f"Narration is too short for the {series.get('target_minutes', 10)}-minute target "
             f"({rendered_total_sec:.1f}s rendered vs >= {expected_total_sec * 0.95:.1f}s required). "
-            "Regenerate or expand script.json before rendering."
+            "Regenerate or expand script.json before generating artwork or rendering."
         )
+
+    print(f"[3/5] Generating {len(beats)} watercolor plates (1920x1080) + thumbnail (1280x720)…", flush=True)
+    art_dir = work_dir / "art"
+    plates: list[Path] = [art_dir / f"beat_{i+1:02d}.png" for i in range(len(beats))]
+    art_cost = 0.0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [
+            pool.submit(generate_watercolor_plate, series["visual_bible"], beats[i]["visual_prompt"], plates[i], VIDEO_WIDTH, VIDEO_HEIGHT)
+            for i in range(len(beats))
+        ]
+        thumb_prompt = script.get("thumbnail_prompt") or beats[0]["visual_prompt"]
+        futs.append(pool.submit(generate_watercolor_plate, series["visual_bible"], thumb_prompt, work_dir / "thumbnail.png", 1280, 720))
+        for fut in concurrent.futures.as_completed(futs):
+            art_cost += fut.result()
+
+    bridge_indices = [i for i, b in enumerate(beats[:-1]) if b.get("bridge_to_next")][:target_bridges]
+    print(f"[4/5] Generating {len(bridge_indices)} Mischief 2 first_frame->last_frame scene bridges…", flush=True)
+    bridges: dict[int, Path] = {}
+    bridge_cost = 0.0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        fut_map = {
+            pool.submit(
+                generate_bridge_clip,
+                series["visual_bible"],
+                beats[i],
+                beats[i + 1],
+                plates[i],
+                plates[i + 1],
+                work_dir / "bridges" / f"bridge_{i+1:02d}.mp4",
+            ): i
+            for i in bridge_indices
+        }
+        for fut in concurrent.futures.as_completed(fut_map):
+            idx = fut_map[fut]
+            bridge_cost += fut.result()
+            bridges[idx] = work_dir / "bridges" / f"bridge_{idx+1:02d}.mp4"
 
     print("[5/5] Mastering -14 LUFS audio & rendering 1080p 30fps YouTube MP4…", flush=True)
     result = stitch_episode_video(work_dir, series, episode, script, plates, bridges, beat_wavs)
@@ -1305,7 +1317,12 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
         **result,
         "series_id": series["series_id"],
         "episode_id": episode["id"],
-        "models": {"script": SCRIPT_MODEL, "image": IMAGE_MODEL, "tts": TTS_MODEL, "video": VIDEO_MODEL},
+        "models": {
+            "script": (script.get("_meta") or {}).get("script_model", SCRIPT_MODEL),
+            "image": IMAGE_MODEL,
+            "tts": TTS_MODEL,
+            "video": VIDEO_MODEL,
+        },
         "plate_provenance": [str(p.with_suffix(".provenance.json")) for p in plates + [work_dir / "thumbnail.png"]],
         "costs_usd": {
             "art_est": round(art_cost, 2),
