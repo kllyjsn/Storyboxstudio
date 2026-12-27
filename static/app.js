@@ -2300,7 +2300,7 @@ $("#approve-illustrations-button").addEventListener("click", async () => {
 });
 
 $("#print-book-button")?.addEventListener("click", (event) => {
-  if (!state.currentStory || !isApproved(state.currentStory)) return;
+  if (!state.currentStory || state.currentStory.approved !== true) return;
   printStorybookPdf(state.currentStory, {
     statusEl: $("#illustration-status"),
     buttonEl: event.currentTarget,
@@ -3335,18 +3335,29 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
     const { layout, spreads } = getStoryDisplaySpreads(story);
     const includeArt = story.illustrationsApproved === true;
     const blobs = includeArt ? await getStoryIllustrations(story.id, spreads.length, layout) : [];
+    let missingArtCount = 0;
     const dataUrls = await Promise.all(
       spreads.map(async (_, idx) => {
         const blob = blobs[idx];
-        if (!blob) return "";
+        if (!blob) {
+          if (includeArt) missingArtCount += 1;
+          return "";
+        }
         try {
           return await blobToDataUrl(blob);
         } catch {
+          if (includeArt) missingArtCount += 1;
           return "";
         }
       })
     );
-    const html = reader.buildPrintableBookHtml(story, spreads, dataUrls);
+    const html = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
+      stylesheetHref: "/print-book.css",
+    });
+    const missingArtNote =
+      includeArt && missingArtCount > 0
+        ? ` Note: ${missingArtCount} of ${spreads.length} approved watercolor illustrations are saved on another device and were omitted.`
+        : "";
     const iframe = document.createElement("iframe");
     iframe.setAttribute("aria-hidden", "true");
     iframe.style.position = "fixed";
@@ -3371,7 +3382,10 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
         win.print();
         window.setTimeout(cleanup, 60000);
         if (statusEl) {
-          setStatus(statusEl, "Print / Save as PDF dialog opened. Choose 'Save as PDF' to keep a digital picture book.");
+          setStatus(
+            statusEl,
+            `Print / Save as PDF dialog opened. Choose 'Save as PDF' to keep a digital picture book.${missingArtNote}`
+          );
         }
       } catch {
         cleanup();
@@ -3386,7 +3400,10 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
         }
         window.setTimeout(() => URL.revokeObjectURL(url), 60000);
         if (statusEl) {
-          setStatus(statusEl, "Opened your printable picture book — use your browser's Print → Save as PDF.");
+          setStatus(
+            statusEl,
+            `Opened your printable picture book — use your browser's Print → Save as PDF.${missingArtNote}`
+          );
         }
       }
     };
@@ -3441,14 +3458,26 @@ function applyReadAlongHighlightIndex(activeIdx) {
   });
 }
 
+function getSpreadNarrationLeadIn(spread, index) {
+  if (!modalState?.hasAudio || !spread) return "";
+  const prev = index > 0 ? modalState.spreads?.[index - 1] : null;
+  const isFirstOfChapter = !prev || prev.chapterIndex !== spread.chapterIndex;
+  if (!isFirstOfChapter) return "";
+  const num = Number.isInteger(spread.chapterIndex) ? spread.chapterIndex + 1 : 1;
+  return `Chapter ${num}. ${spread.chapterTitle || ""}.`;
+}
+
 function updateReadAlongFromAudio() {
   if (!modalState || !readAlongPreferred || !modalState.hasAudio) return;
   const reader = globalThis.StoryboxBookReader;
   if (!reader || !modalState.sentenceTimings?.length) return;
   const audio = $("#storybook-audio");
   if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+  const spread = modalState.spreads?.[modalState.index];
   const { start, end } = getModalSpreadWindow(modalState.index);
-  const timings = reader.computeSentenceTimings(modalState.currentSentences || [], start, end);
+  const timings = reader.computeSentenceTimings(modalState.currentSentences || [], start, end, {
+    leadInText: getSpreadNarrationLeadIn(spread, modalState.index),
+  });
   modalState.sentenceTimings = timings;
   const activeIdx = reader.activeSentenceIndexAtTime(timings, audio.currentTime);
   applyReadAlongHighlightIndex(activeIdx);
@@ -3494,24 +3523,32 @@ function renderStorybookCaptionText(spread, index) {
   captionBox?.classList.add("read-along-active");
   const sentences = reader.splitReadAlongSentences(rawText);
   const { start, end } = getModalSpreadWindow(index);
-  const timings = reader.computeSentenceTimings(sentences, start, end);
+  const leadInText = getSpreadNarrationLeadIn(spread, index);
+  const timings = reader.computeSentenceTimings(sentences, start, end, { leadInText });
   if (modalState) {
     modalState.currentSentences = sentences;
     modalState.sentenceTimings = timings;
   }
   textEl.innerHTML = "";
   sentences.forEach((sentence, sIdx) => {
-    const span = document.createElement("span");
-    span.className = `read-along-sentence${modalState?.hasAudio ? " clickable" : ""}`;
-    span.dataset.sentenceIndex = String(sIdx);
-    span.textContent = sentence;
+    const el = document.createElement(modalState?.hasAudio ? "button" : "span");
     if (modalState?.hasAudio) {
-      span.title = "Tap to hear from this sentence";
-      span.addEventListener("click", () => {
+      el.type = "button";
+      el.setAttribute("aria-label", `Read from: ${sentence}`);
+    }
+    el.className = `read-along-sentence${modalState?.hasAudio ? " clickable" : ""}`;
+    el.dataset.sentenceIndex = String(sIdx);
+    el.textContent = sentence;
+    if (modalState?.hasAudio) {
+      el.title = "Tap to hear from this sentence";
+      el.addEventListener("click", () => {
         const audio = $("#storybook-audio");
         if (!modalState || !audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
         const win = getModalSpreadWindow(modalState.index);
-        const freshTimings = reader.computeSentenceTimings(modalState.currentSentences || [], win.start, win.end);
+        const curSpread = modalState.spreads?.[modalState.index];
+        const freshTimings = reader.computeSentenceTimings(modalState.currentSentences || [], win.start, win.end, {
+          leadInText: getSpreadNarrationLeadIn(curSpread, modalState.index),
+        });
         const target = freshTimings[sIdx]?.start;
         if (Number.isFinite(target)) {
           audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), target + 0.02);
@@ -3519,7 +3556,7 @@ function renderStorybookCaptionText(spread, index) {
         }
       });
     }
-    textEl.append(span);
+    textEl.append(el);
     if (sIdx < sentences.length - 1) textEl.append(document.createTextNode(" "));
   });
   if (modalState?.hasAudio) {

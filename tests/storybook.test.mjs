@@ -933,6 +933,12 @@ test("StoryboxBookReader splits read-along sentences cleanly, computes timings, 
   assert.equal(reader.activeSentenceIndexAtTime(timings, 10.1), 0);
   assert.equal(reader.activeSentenceIndexAtTime(timings, 21.95), 4);
 
+  const timingsWithLeadIn = reader.computeSentenceTimings(sentences, 10, 22, {
+    leadInText: "Chapter 1. Willow Creek.",
+  });
+  assert.ok(timingsWithLeadIn[0].start > 10.5);
+  assert.equal(reader.activeSentenceIndexAtTime(timingsWithLeadIn, 10.05), -1);
+
   const html = reader.buildPrintableBookHtml(
     {
       title: 'Pippa & <script>alert(1)</script> Boat',
@@ -946,6 +952,8 @@ test("StoryboxBookReader splits read-along sentences cleanly, computes timings, 
     ],
     ["/art/characters/pippa.webp", "javascript:alert(1)"]
   );
+  assert.ok(!html.includes("<style>"));
+  assert.ok(html.includes('<link rel="stylesheet" href="/print-book.css">'));
   assert.ok(!html.includes("<script>alert(1)</script>"));
   assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
   assert.ok(html.includes("/art/characters/pippa.webp"));
@@ -953,4 +961,13 @@ test("StoryboxBookReader splits read-along sentences cleanly, computes timings, 
   assert.ok(html.includes("Page 2 of 4"));
   assert.ok(html.includes("Page 3 of 4"));
   assert.ok(html.includes("The End"));
+
+  const longChapter = Array.from({ length: 24 }, (_, i) => `Pippa walked further down the sunlit creek path past willow tree number ${i + 1}.`).join(" ");
+  const longHtml = reader.buildPrintableBookHtml(
+    { title: "Long Creek", estimated_minutes: 8 },
+    [{ chapterIndex: 0, chapterTitle: "The Long Walk", text: longChapter }],
+    ["/art/characters/pippa.webp"]
+  );
+  assert.ok(longHtml.includes("(continued)"));
+  assert.ok(longHtml.includes("Page 3 of 4"));
 });

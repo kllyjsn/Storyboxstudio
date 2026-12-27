@@ -1551,6 +1551,12 @@ footer a { color: #fff; text-decoration: none; }
   display: inline;
   padding: 0.1rem 0.22rem;
   border-radius: 7px;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  color: inherit;
+  text-align: inherit;
+  line-height: inherit;
   transition: background-color 0.22s ease, color 0.22s ease, box-shadow 0.22s ease;
 }
 
@@ -1558,8 +1564,11 @@ footer a { color: #fff; text-decoration: none; }
   cursor: pointer;
 }
 
-.read-along-sentence.clickable:hover {
-  background: rgba(246, 208, 122, 0.3);
+.read-along-sentence.clickable:hover,
+.read-along-sentence.clickable:focus-visible {
+  background: rgba(246, 208, 122, 0.35);
+  outline: 2px solid rgba(199, 100, 68, 0.65);
+  outline-offset: 1px;
 }
 
 .read-along-sentence.spoken {
