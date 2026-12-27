@@ -137,6 +137,10 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   assert.ok(ALLOWED_PILOT_EVENTS.has("create_opened"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_submitted"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("seven_day_return"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("onboarding_recipe_used"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("generation_failed"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_feedback_positive"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_feedback_negative"));
 
   const crossOrigin = await pilotMetrics(
     new Request("https://storybox.example/api/pilot-metrics", {
@@ -273,6 +277,9 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   assert.equal(dashboard.conversions.visitToStory, 50);
   assert.equal(dashboard.conversions.visitToApproval, 50);
 
+  await recordMetricEvent(memStore, "story_feedback_positive", visitorA, day);
+  assert.equal((await readDashboardData(memStore, day)).totals.story_feedback_positive, 1);
+
   // Server-side visitor markers must be domain-separated per event and per day
   const markerKeys = [...blobs.keys()].filter((k) => k.startsWith("unique/landing_visit/") || k.startsWith("unique/story_created/") || k.startsWith("daily-unique/"));
   const markerHashes = markerKeys.map((k) => k.split("/").pop());
@@ -285,6 +292,27 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
     },
   };
   await assert.rejects(() => readDashboardData(brokenStore, day));
+});
+
+test("first-story onboarding, recovery, feedback, and accessibility controls are present", () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
+
+  assert.match(html, /class="skip-link"/);
+  assert.match(html, /data-story-spark="moon"/);
+  assert.match(html, /id="generation-progress" role="progressbar"/);
+  assert.match(html, /id="generation-recovery"/);
+  assert.match(html, /data-story-feedback="positive"/);
+  assert.match(app, /function applyFirstStorySpark/);
+  assert.match(app, /trackPilotEvent\("generation_failed"\)/);
+  assert.match(app, /JSON\.stringify\(\{\s*event:\s*`story_feedback_\$\{feedback\}`\s*\}\)/);
+  assert.doesNotMatch(
+    app,
+    /startWritingStudio\(\);\s*if \(state\.currentStory\) invalidateApproval/
+  );
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(css, /button:focus-visible/);
 });
 
 test("buildStorySpreads splits chapters into 2-3 balanced scenes capped at 12", () => {
