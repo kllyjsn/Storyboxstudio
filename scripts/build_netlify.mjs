@@ -2,7 +2,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 
 const source = new URL("../static/", import.meta.url);
 const output = new URL("../netlify-dist/", import.meta.url);
-const publicFiles = ["app.js", "index.html", "privacy.html", "styles.css", "terms.html"];
+const publicFiles = ["app.js", "cinema-engine.js", "index.html", "privacy.html", "styles.css", "terms.html"];
 const conceptArt = /<!-- INTERNAL-CONCEPT-ART:START -->[\s\S]*?<!-- INTERNAL-CONCEPT-ART:END -->/g;
 
 const files = await Promise.all(publicFiles.map(async (file) => {

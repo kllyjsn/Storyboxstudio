@@ -152,6 +152,39 @@ export default async (req) => {
     );
   }
 
+  let nextFrame = null;
+  if (typeof body.next_frame_data_url === "string" && body.next_frame_data_url.trim()) {
+    if (spreadIndex + 1 >= spreads.length) {
+      return withRefreshedSession(
+        jsonResponse({ error: "Cannot bridge past the final scene of the story." }, 400),
+        auth
+      );
+    }
+    try {
+      nextFrame = parseFrameDataUrl(body.next_frame_data_url);
+    } catch (err) {
+      return withRefreshedSession(jsonResponse({ error: err.message }, 400), auth);
+    }
+    const nextIllustrationToken = body.next_illustration_token;
+    if (
+      !nextIllustrationToken ||
+      !verifyIllustrationToken({
+        token: nextIllustrationToken,
+        storyDigest: digest,
+        spreadIndex: spreadIndex + 1,
+        imageBytes: nextFrame.bytes,
+      })
+    ) {
+      return withRefreshedSession(
+        jsonResponse(
+          { error: "Re-illustrate the next scene so Storybox can verify its approved watercolor artwork before bridging." },
+          403
+        ),
+        auth
+      );
+    }
+  }
+
   const reservation = await reserveMoviePilotClip(auth.user);
   if (!reservation.allowed) {
     return withRefreshedSession(
@@ -172,9 +205,15 @@ export default async (req) => {
       chapters: normalized.chapters,
       spreadIndex,
       visualBible,
+      directorNotes: typeof body.director_notes === "string" ? body.director_notes : "",
+      bridgeToNextScene: Boolean(nextFrame),
     });
     await moderateIllustrationPromptInput(prompt);
-    const job = await submitOpenRouterMovieClip({ prompt, frameDataUrl: frame.dataUrl });
+    const job = await submitOpenRouterMovieClip({
+      prompt,
+      frameDataUrl: frame.dataUrl,
+      nextFrameDataUrl: nextFrame ? nextFrame.dataUrl : "",
+    });
     const jobToken = issueMovieJobToken({
       userId: auth.user.id,
       jobId: job.jobId,
@@ -187,6 +226,7 @@ export default async (req) => {
           job_id: job.jobId,
           job_token: jobToken,
           model: MOVIE_MODEL,
+          bridged: Boolean(nextFrame),
           unlimited: reservation.unlimited,
           remaining_clips: reservation.remainingClips,
         },

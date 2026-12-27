@@ -20,6 +20,7 @@
       <button class="nav-link" data-view-link="library">My stories</button>
       <button class="nav-link" data-view-link="shop">Shop</button>
       <button class="nav-link" data-view-link="safety">Parent safety</button>
+      <button class="nav-link hidden" id="nav-factory-btn" data-view-link="factory">YouTube Factory</button>
     </nav>
     <div class="account-controls" id="account-controls" hidden>
       <a class="secondary-button compact button-link" id="sign-in-link" href="/auth/login">Parent sign in</a>
@@ -198,7 +199,7 @@
             <div class="narration-box">
               <div>
                 <h3>Choose a narrator</h3>
-                <p>After approval, listen here or download a WAV file for a Creative Tonie.</p>
+                <p>After approval, listen right here or download the WAV for offline listening.</p>
               </div>
               <select id="voice-select" aria-label="Narrator voice"></select>
               <button type="button" class="secondary-button" id="narrate-button" disabled>Create audio</button>
@@ -225,7 +226,7 @@
               <div class="movie-box-header">
                 <div>
                   <h3>Hybrid watercolor movie <span class="movie-badge" id="movie-pilot-badge">Free invite-only pilot</span></h3>
-                  <p id="movie-pilot-lede">Animate your approved watercolor hero scenes as looping 10-second Mischief 2 motion clips, paired with gentle watercolor pans and timed scene changes during narration.</p>
+                  <p id="movie-pilot-lede">Turn your story into a non-looping watercolor film: multi-shot camera coverage per scene, 5-second Mischief 2 scene-to-scene animated bridges, watercolor-wash transitions, atmospheric particles, title &amp; end credits, and a gentle Cinema Audio score under narration.</p>
                 </div>
               </div>
               <div class="movie-length-controls hidden" id="movie-length-controls" role="group" aria-label="Unlimited movie length options">
@@ -241,15 +242,15 @@
                 <button type="button" class="secondary-button compact hidden" id="download-movie-button">Download movie</button>
                 <button type="button" class="secondary-button compact hidden" id="share-movie-button">Share movie</button>
               </div>
+              <div class="movie-revision-box hidden" id="movie-revision-box">
+                <label class="movie-revision-label" for="movie-revision-notes">Want to improve the movie before approving?</label>
+                <textarea id="movie-revision-notes" class="movie-revision-notes" rows="2" maxlength="280" placeholder="e.g. Slower camera drift, warmer lantern glow, gentler river ripples…"></textarea>
+                <div class="movie-revision-actions">
+                  <select id="movie-revision-target" class="movie-revision-select" aria-label="Scenes to revise"></select>
+                  <button type="button" class="secondary-button compact" id="revise-movie-button">Regenerate with notes</button>
+                </div>
+              </div>
               <div class="status" id="movie-status" role="status" aria-live="polite"></div>
-            </div>
-            <div class="export-steps">
-              <strong>Put it on a Creative Tonie</strong>
-              <ol>
-                <li>Download the audio.</li>
-                <li>Open the official tonies app.</li>
-                <li>Choose your Creative Tonie and add the file.</li>
-              </ol>
             </div>
           </div>
         </aside>
@@ -430,6 +431,19 @@
         </div>
       </div>
     </section>
+
+    <section class="view" data-view="factory" id="view-factory">
+      <div class="library-header">
+        <div>
+          <p class="eyebrow">Admin Only · kllyjsn@gmail.com</p>
+          <h1>Storybox YouTube Episode Factory</h1>
+          <p id="factory-series-lede">Original 10-minute 1080p watercolor episodes for the Storybox Studio YouTube channel. Never uses private family stories.</p>
+        </div>
+        <div class="factory-meta-badges" id="factory-meta-badges"></div>
+      </div>
+      <div class="factory-status-line" id="factory-status" role="status" aria-live="polite"></div>
+      <div class="factory-episodes-grid" id="factory-episodes-grid"></div>
+    </section>
   </main>
 
   <footer>
@@ -454,7 +468,8 @@
       </div>
       <div class="storybook-stage" id="storybook-stage">
         <img id="storybook-image" class="storybook-image" alt="">
-        <video id="storybook-video" class="storybook-video hidden" muted playsinline loop preload="auto"></video>
+        <video id="storybook-video" class="storybook-video hidden" muted playsinline preload="auto"></video>
+        <canvas id="storybook-fx-canvas" class="storybook-fx-canvas hidden" aria-hidden="true"></canvas>
         <div id="storybook-fallback" class="storybook-fallback hidden">
           <p>This chapter does not have an illustration yet.</p>
         </div>
@@ -465,6 +480,7 @@
           <button type="button" class="primary-button compact" id="storybook-play">Play</button>
           <button type="button" class="secondary-button compact" id="storybook-next">Next</button>
           <button type="button" class="text-button" id="toggle-captions">Hide text</button>
+          <button type="button" class="text-button hidden" id="storybook-toggle-score">Music: On</button>
           <button type="button" class="text-button hidden" id="storybook-download-movie">Download</button>
           <button type="button" class="text-button hidden" id="storybook-share-movie">Share</button>
         </div>
@@ -490,6 +506,7 @@
     </div>
   </div>
 
+  <script src="/cinema-engine.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

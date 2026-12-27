@@ -10,3 +10,4 @@ data/*
 !data/.gitkeep
 !data/synthetic_fixtures/
 /proof-output/
+factory/output/

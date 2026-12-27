@@ -11,6 +11,7 @@ import {
 } from "../netlify/lib/storybox.mjs";
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
 import {
+  MOVIE_CLIP_DURATION_SECONDS,
   MOVIE_MODEL,
   buildMovieClipPrompt,
   getMoviePilotAccess,
@@ -592,4 +593,152 @@ test("sanitizeCloudStory preserves valid movieTargetMinutes (3, 5, 8, 10) and dr
   }
   const invalid = sanitizeCloudStory({ ...base, movieTargetMinutes: 99 }, { approved: true });
   assert.equal(invalid.movieTargetMinutes, undefined);
+});
+
+test("Sakuga hybrid defaults to 5-second Mischief 2 clips and applies bounded parent directorNotes", () => {
+  assert.equal(MOVIE_CLIP_DURATION_SECONDS, 5);
+  const prompt = buildMovieClipPrompt({
+    title: "Pippa and the Lantern",
+    chapters: [
+      {
+        title: "Twilight Creek",
+        text: "Pippa watched her red paper boat drift under the willow tree while fireflies glowed.",
+      },
+    ],
+    spreadIndex: 0,
+    visualBible: "Pippa in mustard sweater and blue boots.",
+    directorNotes: "Warmer lantern glow and gentler river ripples " + "x".repeat(400),
+  });
+  assert.match(prompt, /5-second storybook motion/);
+  assert.match(prompt, /Parent direction for this revision: Warmer lantern glow and gentler river ripples/);
+  assert.match(prompt, /Strictly wholesome and child-safe/);
+  assert.ok(prompt.length < 1500);
+
+  assert.throws(
+    () =>
+      buildMovieClipPrompt({
+        title: "Pippa and the Lantern",
+        chapters: [{ title: "Twilight Creek", text: "Pippa walked by the creek." }],
+        spreadIndex: 0,
+        directorNotes: "Show our house at 123 Maple Street or email parent@example.com",
+      }),
+    /remove addresses, emails, phone numbers, or links/i
+  );
+
+  assert.throws(
+    () =>
+      buildMovieClipPrompt({
+        title: "Pippa and the Lantern",
+        chapters: [{ title: "Twilight Creek", text: "Pippa walked by the creek." }],
+        spreadIndex: 0,
+        directorNotes: "paint 123 maple street in the background",
+      }),
+    /remove addresses, emails, phone numbers, or links/i
+  );
+
+  const safeRoadPrompt = buildMovieClipPrompt({
+    title: "Pippa and the Lantern",
+    chapters: [{ title: "Twilight Creek", text: "Pippa walked by the creek." }],
+    spreadIndex: 0,
+    directorNotes: "Show 12 foxes crossing the road slowly",
+  });
+  assert.match(safeRoadPrompt, /Show 12 foxes crossing the road slowly/);
+});
+
+test("StoryboxCinema infers story moods and builds deterministic particle fields", () => {
+  const code = fs.readFileSync(new URL("../static/cinema-engine.js", import.meta.url), "utf8");
+  const sandbox = { module: { exports: {} }, globalThis: {} };
+  vm.runInNewContext(code, sandbox);
+  const cinema = sandbox.module.exports;
+
+  assert.equal(cinema.inferStoryMood({ title: "Goodnight Moon Lantern" }).id, "lullaby");
+  assert.equal(cinema.inferStoryMood({ title: "The Snowy Mountain Sled" }).id, "winter");
+  assert.equal(cinema.inferStoryMood({ title: "Sail the Red Paper Boat" }).id, "adventure");
+  assert.equal(cinema.inferStoryMood({ title: "Pippa in the Sunny Garden" }).id, "meadow");
+
+  const particles = cinema.createParticleField("lullaby", 20);
+  assert.equal(particles.length, 20);
+  assert.ok(particles.every((p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1));
+
+  // Verify multi-shot living watercolor frame settles cleanly to full frame before a scene bridge
+  const drawCalls = [];
+  const fakeCtx = {
+    globalAlpha: 1,
+    save() {},
+    restore() {},
+    translate() {},
+    fillRect() {},
+    createRadialGradient() {
+      return { addColorStop() {} };
+    },
+    drawImage(_src, dx, dy, dw, dh) {
+      drawCalls.push({ dx, dy, dw, dh });
+    },
+  };
+  cinema.drawLivingWatercolorFrame(fakeCtx, 1280, 720, { mock: true }, 1, 0, 1, {
+    durationSec: 24,
+    settleToFullFrame: true,
+  });
+  assert.equal(drawCalls.length, 1);
+  assert.ok(Math.abs(drawCalls[0].dx) < 0.01 && Math.abs(drawCalls[0].dy) < 0.01);
+  assert.ok(Math.abs(drawCalls[0].dw - 1280) < 0.01 && Math.abs(drawCalls[0].dh - 720) < 0.01);
+
+  let prevAlpha = -1;
+  let nextAlpha = -1;
+  cinema.drawSceneTransition(
+    fakeCtx,
+    1280,
+    720,
+    (a) => {
+      prevAlpha = a;
+    },
+    (a) => {
+      nextAlpha = a;
+    },
+    0.5,
+    1
+  );
+  assert.ok(prevAlpha > 0 && prevAlpha < 1);
+  assert.ok(nextAlpha > 0 && nextAlpha < 1);
+});
+
+test("buildMovieClipPrompt generates non-looping scene-to-scene transition prompts when bridging", () => {
+  const bridgePrompt = buildMovieClipPrompt({
+    title: "Pippa and the Lantern",
+    chapters: [
+      { title: "Twilight Creek", text: "Pippa launched her paper boat onto the quiet creek." },
+      { title: "Willow Bridge", text: "Bramble waited under the mossy stone bridge with a lantern." },
+    ],
+    spreadIndex: 0,
+    visualBible: "Pippa in mustard sweater; Bramble with mossy scarf.",
+    bridgeToNextScene: true,
+  });
+  assert.match(bridgePrompt, /Transition smoothly over 5 seconds from Scene 1 \(Twilight Creek\) into Scene 2 \(Willow Bridge\)/);
+  assert.match(bridgePrompt, /without looping or sudden cuts/i);
+  assert.match(bridgePrompt, /Flowing naturally into the next scene: Bramble waited/);
+});
+
+test("YouTube Factory admin access is strictly restricted to kllyjsn@gmail.com", async () => {
+  const {
+    isYouTubeFactoryAdmin,
+    getFactorySeriesCatalog,
+    buildStudioPresetForEpisode,
+  } = await import("../netlify/lib/youtube-factory.mjs");
+
+  assert.equal(isYouTubeFactoryAdmin({ email: "kllyjsn@gmail.com" }), true);
+  assert.equal(isYouTubeFactoryAdmin({ email: " KLLYJSN@GMAIL.COM " }), true);
+  assert.equal(isYouTubeFactoryAdmin({ email: "other@example.com" }), false);
+  assert.equal(isYouTubeFactoryAdmin(null), false);
+
+  const catalog = getFactorySeriesCatalog();
+  assert.equal(catalog.episodes.length, 5);
+  assert.equal(catalog.targetMinutes, 10);
+
+  const preset = buildStudioPresetForEpisode("ep01-red-paper-boat");
+  assert.equal(preset.minutes, 10);
+  assert.equal(preset.age, "6-7");
+  assert.equal(preset.nickname, "Pippa");
+  assert.ok(preset.interests.length <= 240);
+  assert.match(preset.interests, /Twilight Lantern Pond & Bedtime Home/);
+  assert.equal(buildStudioPresetForEpisode("unknown-ep"), null);
 });

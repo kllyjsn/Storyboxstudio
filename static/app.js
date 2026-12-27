@@ -10,6 +10,10 @@ const state = {
   configError: false,
   account: null,
   moviePilot: null,
+  youtubeFactoryAdmin: false,
+  youtubeFactoryCatalog: null,
+  pendingFactoryVisualBible: "",
+  pendingFactoryPresetSignature: "",
   preferences: null,
   cloudOwner: null,
   cloudStories: new Map(),
@@ -340,23 +344,33 @@ const saveLocalMovieClip = (storyId, spreadIndex, blob, provenance = null) =>
     )
   );
 
-const getLocalMovieClip = async (storyId, spreadIndex, expectedContentDigest = null) => {
+const getLocalMovieClipRecord = async (storyId, spreadIndex, expectedContentDigest = null) => {
   const record = await useMovieStore("readonly", (store) =>
     store.get(movieClipKey(storyId, spreadIndex))
   );
   if (!record) return null;
-  if (record instanceof Blob) return expectedContentDigest ? null : record;
+  if (record instanceof Blob) return expectedContentDigest ? null : { blob: record, bridged: false };
   if (!(record.blob instanceof Blob)) return null;
   if (expectedContentDigest && record.contentDigest !== expectedContentDigest) return null;
-  return record.blob;
+  return record;
 };
 
-async function getStoryMovieClips(storyId, count, expectedContentDigest = null) {
+const getLocalMovieClip = async (storyId, spreadIndex, expectedContentDigest = null) => {
+  const record = await getLocalMovieClipRecord(storyId, spreadIndex, expectedContentDigest);
+  return record?.blob || null;
+};
+
+async function getStoryMovieClipRecords(storyId, count, expectedContentDigest = null) {
   return Promise.all(
     Array.from({ length: count }, (_, index) =>
-      getLocalMovieClip(storyId, index, expectedContentDigest).catch(() => null)
+      getLocalMovieClipRecord(storyId, index, expectedContentDigest).catch(() => null)
     )
   );
+}
+
+async function getStoryMovieClips(storyId, count, expectedContentDigest = null) {
+  const records = await getStoryMovieClipRecords(storyId, count, expectedContentDigest);
+  return records.map((rec) => rec?.blob || null);
 }
 
 async function deleteLocalStoryMovieClips(storyId) {
@@ -418,8 +432,8 @@ function getStoryMovieTargetMinutes(story) {
 
 function heroShotsForMovieLength(spreads, minutes) {
   if (!Array.isArray(spreads) || !spreads.length) return [];
-  const targets = { 3: 4, 5: 6, 8: 9, 10: spreads.length };
-  const desired = Math.max(1, Math.min(spreads.length, targets[minutes] || spreads.length));
+  const targets = { 3: 3, 5: 4, 8: 6, 10: 8 };
+  const desired = Math.max(1, Math.min(spreads.length, targets[minutes] || 4));
   if (desired >= spreads.length) return spreads.map((_, index) => index);
   const picked = [];
   const used = new Set();
@@ -634,9 +648,13 @@ function escapeHtml(value) {
 }
 
 function showView(name) {
+  if (name === "factory" && !state.youtubeFactoryAdmin) {
+    name = "create";
+  }
   $$(".view").forEach((view) => view.classList.toggle("active", view.dataset.view === name));
   $$("[data-view-link]").forEach((link) => link.classList.toggle("active", link.dataset.viewLink === name));
   if (name === "library") renderLibrary();
+  if (name === "factory") loadYouTubeFactoryCatalog();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -1098,7 +1116,8 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const { spreads } = getStoryDisplaySpreads(story);
   const heroShots = getStoryMovieShots(story, spreads);
   const heroSet = new Set(heroShots);
-  const savedClips = await getStoryMovieClips(story.id, spreads.length, storyContentDigest(story));
+  const savedClipRecords = await getStoryMovieClipRecords(story.id, spreads.length, storyContentDigest(story));
+  const savedClips = savedClipRecords.map((rec) => rec?.blob || null);
   if (state.currentStory?.id !== story.id) return;
   resumePendingMovieJobs(story).catch(() => {});
 
@@ -1192,10 +1211,18 @@ async function renderMoviePilotStudio(story = state.currentStory) {
       pill.textContent = "Clip failed";
     } else if (hasClip) {
       pill.className = "movie-shot-pill ready";
-      pill.textContent = "Animated clip ready";
+      pill.textContent =
+        savedClipRecords[index]?.bridged === true
+          ? "Scene bridge ready"
+          : index < spreads.length - 1
+            ? "Animated clip ready"
+            : "Closing clip ready";
     } else if (isHero) {
       pill.className = "movie-shot-pill";
-      pill.textContent = "Mischief 2 · 10s";
+      pill.textContent =
+        index < spreads.length - 1
+          ? `Scene bridge · ${pilot?.clipDurationSeconds || 5}s`
+          : `Closing clip · ${pilot?.clipDurationSeconds || 5}s`;
     } else {
       pill.className = "movie-shot-pill pan";
       pill.textContent = "Watercolor pan";
@@ -1208,7 +1235,12 @@ async function renderMoviePilotStudio(story = state.currentStory) {
       retryBtn.className = "text-button";
       retryBtn.textContent = "Retry clip";
       retryBtn.addEventListener("click", () => {
-        runMovieClipBatch(state.currentStory, [index]).catch(() => {});
+        const selectedTarget = $("#movie-revision-target")?.value || "all";
+        const targetMatchesScene = selectedTarget === "all" || Number(selectedTarget) === index;
+        const editedNotes = targetMatchesScene ? ($("#movie-revision-notes")?.value || "").trim() : "";
+        runMovieClipBatch(state.currentStory, [index], {
+          directorNotes: editedNotes || liveState?.directorNotes || "",
+        }).catch(() => {});
       });
       meta.append(retryBtn);
     }
@@ -1251,6 +1283,46 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   }
   const lengthLabel = allowedLengths.length > 0 || story.movieTargetMinutes ? `${activeMinutes}-min ` : "";
   watchBtn.textContent = story.movieApproved === true ? `Watch ${lengthLabel}movie` : `Preview ${lengthLabel}movie`;
+
+  const revisionBox = $("#movie-revision-box");
+  const revisionNotes = $("#movie-revision-notes");
+  const revisionTarget = $("#movie-revision-target");
+  const reviseBtn = $("#revise-movie-button");
+  const canRevise = Boolean(
+    story.approved === true &&
+      story.illustrationsApproved === true &&
+      allHeroReady &&
+      state.account &&
+      pilot?.eligible &&
+      !busy
+  );
+  if (revisionBox) {
+    if (revisionBox.dataset.storyId !== story.id) {
+      revisionBox.dataset.storyId = story.id;
+      if (revisionNotes) revisionNotes.value = "";
+      if (revisionTarget) revisionTarget.value = "all";
+    }
+    revisionBox.classList.toggle("hidden", !canRevise);
+    if (canRevise && revisionTarget) {
+      const prevVal = revisionTarget.value;
+      revisionTarget.innerHTML = "";
+      const allOpt = document.createElement("option");
+      allOpt.value = "all";
+      allOpt.textContent = `All ${heroShots.length} hero scenes`;
+      revisionTarget.append(allOpt);
+      heroShots.forEach((idx) => {
+        const sp = spreads[idx];
+        const opt = document.createElement("option");
+        opt.value = String(idx);
+        opt.textContent = `Scene ${idx + 1}: ${sp?.chapterTitle || `Chapter ${(sp?.chapterIndex || 0) + 1}`}`;
+        revisionTarget.append(opt);
+      });
+      if ([...revisionTarget.options].some((o) => o.value === prevVal)) {
+        revisionTarget.value = prevVal;
+      }
+    }
+    if (reviseBtn) reviseBtn.disabled = !canRevise;
+  }
 
   if (!busy && !$("#movie-status").textContent) {
     if (needsSignIn) {
@@ -1557,6 +1629,10 @@ async function loadAccount() {
     const result = await response.json();
     state.account = result.authenticated ? result.user : null;
     state.moviePilot = result.authenticated ? result.moviePilot || null : null;
+    state.youtubeFactoryAdmin = Boolean(result.authenticated && result.youtubeFactoryAdmin);
+    if (!state.youtubeFactoryAdmin) {
+      state.youtubeFactoryCatalog = null;
+    }
     if (state.account) {
       const cloudOwner = await accountFingerprint(state.account.id);
       state.cloudOwner = cloudOwner;
@@ -1574,6 +1650,8 @@ async function loadAccount() {
     } else {
       state.cloudOwner = null;
       state.moviePilot = null;
+      state.youtubeFactoryAdmin = false;
+      state.youtubeFactoryCatalog = null;
       try {
         const storedDraft = JSON.parse(localStorage.getItem("storybox-draft") || "null");
         if (storedDraft?._draftOwner && storedDraft._draftOwner !== "device") {
@@ -1588,6 +1666,7 @@ async function loadAccount() {
     accountError = true;
   }
   renderAccount();
+  updateYouTubeFactoryNav();
   if (accountError) {
     $("#library-description").textContent =
       "Parent account and cloud library could not be refreshed. Showing the last stories saved on this device.";
@@ -1790,6 +1869,11 @@ $("#story-form").addEventListener("submit", async (event) => {
     const storyPreferences = preferencePayload(form);
     const story = {
       ...result,
+      visual_bible:
+        state.pendingFactoryPresetSignature &&
+        state.pendingFactoryPresetSignature === currentFactoryPresetSignature()
+          ? state.pendingFactoryVisualBible
+          : result.visual_bible || "",
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       nickname: payload.nickname || "",
@@ -1798,6 +1882,8 @@ $("#story-form").addEventListener("submit", async (event) => {
       hasIllustrations: false,
       _familyPreferences: state.account ? storyPreferences : undefined,
     };
+    state.pendingFactoryVisualBible = "";
+    state.pendingFactoryPresetSignature = "";
     const wasRepeat = state.repeatSubmission;
     state.repeatSubmission = false;
     trackPilotEvent("story_created");
@@ -2185,11 +2271,11 @@ $("#watch-storybook-button").addEventListener("click", (event) => {
 
 const activeMoviePolls = new Set();
 
-async function pollMovieJobToCompletion(story, spreadIndex, jobToken) {
+async function pollMovieJobToCompletion(story, spreadIndex, jobToken, directorNotes = "", bridged = false) {
   const key = `${story.id}:${spreadIndex}`;
   if (activeMoviePolls.has(key)) return null;
   activeMoviePolls.add(key);
-  state.movieShotStates.set(key, { status: "pending" });
+  state.movieShotStates.set(key, { status: "pending", directorNotes });
   renderMoviePilotStudio(state.currentStory).catch(() => {});
 
   try {
@@ -2204,7 +2290,9 @@ async function pollMovieJobToCompletion(story, spreadIndex, jobToken) {
           contentDigest: storyContentDigest(story),
           model: pollRes.headers.get("X-Storybox-Movie-Model") || "tbc/mischief-2",
           resolution: "768p",
-          durationSeconds: 10,
+          durationSeconds: state.moviePilot?.clipDurationSeconds || 5,
+          bridged: Boolean(bridged),
+          directorNotes: directorNotes || null,
           costUsd: pollRes.headers.get("X-Storybox-Movie-Cost-Usd") || null,
           spreadIndex,
           createdAt: new Date().toISOString(),
@@ -2251,7 +2339,7 @@ async function resumePendingMovieJobs(story) {
     const key = `${story.id}:${entry.spreadIndex}`;
     if (activeMoviePolls.has(key)) continue;
     setStatus($("#movie-status"), "Resuming an in-progress Mischief 2 clip from before reload…", true);
-    pollMovieJobToCompletion(story, entry.spreadIndex, entry.jobToken)
+    pollMovieJobToCompletion(story, entry.spreadIndex, entry.jobToken, entry.directorNotes || "", Boolean(entry.bridged))
       .then(() => {
         if (state.currentStory?.id === story.id) {
           state.currentStory = saveStory({ ...state.currentStory, hasMovie: true, movieApproved: false });
@@ -2260,7 +2348,11 @@ async function resumePendingMovieJobs(story) {
         }
       })
       .catch((err) => {
-        state.movieShotStates.set(key, { status: "failed", error: err?.message || "Clip failed." });
+        state.movieShotStates.set(key, {
+          status: "failed",
+          error: err?.message || "Clip failed.",
+          directorNotes: entry.directorNotes || "",
+        });
         if (state.currentStory?.id === story.id) {
           setStatus($("#movie-status"), err?.message || "Could not resume movie clip.");
           renderMoviePilotStudio(state.currentStory).catch(() => {});
@@ -2269,7 +2361,7 @@ async function resumePendingMovieJobs(story) {
   }
 }
 
-async function animateSingleMovieClip(story, spreadIndex, layout) {
+async function animateSingleMovieClip(story, spreadIndex, layout, directorNotes = "") {
   const key = `${story.id}:${spreadIndex}`;
   state.movieShotStates.set(key, { status: "pending" });
   renderMoviePilotStudio(state.currentStory).catch(() => {});
@@ -2280,6 +2372,18 @@ async function animateSingleMovieClip(story, spreadIndex, layout) {
     throw new Error(`Re-illustrate scene ${spreadIndex + 1} so Storybox can verify its watercolor artwork first.`);
   }
   const frameDataUrl = await blobToDataUrl(keyframeBlob);
+  const { spreads } = getStoryDisplaySpreads(story);
+  let nextFrameDataUrl = "";
+  let nextIllustrationToken = "";
+  if (spreadIndex + 1 < spreads.length) {
+    const nextRecord = await getLocalIllustrationRecord(story.id, spreadIndex + 1, layout);
+    const nextBlob =
+      nextRecord?.movieKeyframeBlob instanceof Blob ? nextRecord.movieKeyframeBlob : nextRecord?.blob;
+    if (nextBlob && nextRecord?.illustrationToken) {
+      nextFrameDataUrl = await blobToDataUrl(nextBlob);
+      nextIllustrationToken = nextRecord.illustrationToken;
+    }
+  }
   const submitRes = await fetch("/api/movie-clip", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -2291,6 +2395,13 @@ async function animateSingleMovieClip(story, spreadIndex, layout) {
       approval_token: story.approvalToken,
       illustration_token: record.illustrationToken,
       frame_data_url: frameDataUrl,
+      ...(nextFrameDataUrl && nextIllustrationToken
+        ? {
+            next_frame_data_url: nextFrameDataUrl,
+            next_illustration_token: nextIllustrationToken,
+          }
+        : {}),
+      ...(directorNotes ? { director_notes: directorNotes } : {}),
     }),
   });
   const submitData = await readJsonOrError(submitRes, "Could not start movie clip generation.");
@@ -2303,19 +2414,23 @@ async function animateSingleMovieClip(story, spreadIndex, layout) {
   }
 
   const jobToken = submitData.job_token;
+  const isBridged = Boolean(submitData.bridged);
   writePendingMovieJob(story.id, spreadIndex, {
     storyId: story.id,
     spreadIndex,
     jobToken,
+    bridged: isBridged,
+    directorNotes: directorNotes || "",
     contentDigest: storyContentDigest(story),
     savedAt: Date.now(),
   });
-  return pollMovieJobToCompletion(story, spreadIndex, jobToken);
+  return pollMovieJobToCompletion(story, spreadIndex, jobToken, directorNotes, isBridged);
 }
 
-async function runMovieClipBatch(story, targetIndices = null) {
+async function runMovieClipBatch(story, targetIndices = null, { directorNotes = "" } = {}) {
   if (!story?.approved || story.illustrationsApproved !== true) return;
   if (!state.account || !state.moviePilot?.eligible) return;
+  const trimmedNotes = String(directorNotes || "").trim().slice(0, 280);
   const { layout, spreads } = getStoryDisplaySpreads(story);
   const heroShots = getStoryMovieShots(story, spreads);
   const savedClips = await getStoryMovieClips(story.id, spreads.length, storyContentDigest(story));
@@ -2338,29 +2453,35 @@ async function runMovieClipBatch(story, targetIndices = null) {
 
   const startedStory = saveStory({ ...story, movieHeroShots: heroShots, movieApproved: false });
   if (state.currentStory?.id === story.id) state.currentStory = startedStory;
+  invalidateExportedMovieCache(story.id);
   state.creatingMovieStory = startedStory;
   setStatus(
     $("#movie-status"),
-    `Animating ${toRun.length} hero scene${toRun.length === 1 ? "" : "s"} with Mischief 2 (~45s per clip)…`,
+    trimmedNotes
+      ? `Re-animating ${toRun.length} hero scene${toRun.length === 1 ? "" : "s"} with your notes…`
+      : `Animating ${toRun.length} Sakuga hero scene${toRun.length === 1 ? "" : "s"} with Mischief 2…`,
     true
   );
   await renderMoviePilotStudio(story);
 
   let completed = 0;
   let failed = 0;
+  let lastErrorMessage = "";
   let cursor = 0;
   const concurrency = Math.min(2, toRun.length);
   async function worker() {
     while (cursor < toRun.length) {
       const spreadIndex = toRun[cursor++];
       try {
-        await animateSingleMovieClip(story, spreadIndex, layout);
+        await animateSingleMovieClip(story, spreadIndex, layout, trimmedNotes);
         completed += 1;
       } catch (err) {
         failed += 1;
+        lastErrorMessage = err?.message || "Clip failed.";
         state.movieShotStates.set(`${story.id}:${spreadIndex}`, {
           status: "failed",
-          error: err?.message || "Clip failed.",
+          error: lastErrorMessage,
+          directorNotes: trimmedNotes,
         });
       }
       if (state.currentStory?.id === story.id) {
@@ -2393,7 +2514,9 @@ async function runMovieClipBatch(story, targetIndices = null) {
     setStatus(
       $("#movie-status"),
       failed > 0
-        ? `${completed} clip${completed === 1 ? "" : "s"} ready, ${failed} failed. Use “Retry clip” on only the failed scene.`
+        ? lastErrorMessage && completed === 0
+          ? lastErrorMessage
+          : `${completed} clip${completed === 1 ? "" : "s"} ready, ${failed} failed${lastErrorMessage ? ` (${lastErrorMessage})` : ""}. Edit notes if needed or use “Retry clip”.`
         : "Hero clips are ready! Preview your hybrid movie and approve it before adding it to My stories."
     );
     await renderMoviePilotStudio(state.currentStory);
@@ -2402,6 +2525,22 @@ async function runMovieClipBatch(story, targetIndices = null) {
 
 $("#create-movie-button").addEventListener("click", () => {
   if (state.currentStory) runMovieClipBatch(state.currentStory).catch(() => {});
+});
+
+$("#revise-movie-button")?.addEventListener("click", () => {
+  const story = state.currentStory;
+  if (!story) return;
+  const notes = ($("#movie-revision-notes")?.value || "").trim();
+  if (!notes) {
+    setStatus($("#movie-status"), "Add a short note describing what you want to change first.");
+    $("#movie-revision-notes")?.focus();
+    return;
+  }
+  const targetVal = $("#movie-revision-target")?.value || "all";
+  const { spreads } = getStoryDisplaySpreads(story);
+  const heroShots = getStoryMovieShots(story, spreads);
+  const targets = targetVal === "all" ? heroShots : [Number(targetVal)].filter((n) => Number.isInteger(n));
+  runMovieClipBatch(story, targets, { directorNotes: notes }).catch(() => {});
 });
 
 $("#approve-movie-button").addEventListener("click", async () => {
@@ -2447,7 +2586,7 @@ function invalidateExportedMovieCache(storyId) {
 function getExportedMovieCacheKey(story, heroShots, clips, audioBlob) {
   const digest = storyContentDigest(story);
   const clipSig = heroShots.map((idx) => `${idx}:${clips[idx]?.size || 0}`).join(",");
-  return `${story.id}:${digest}:${story.updatedAt || ""}:${clipSig}:${audioBlob?.size || 0}:${getStoryMovieTargetMinutes(story)}`;
+  return `${story.id}:${digest}:${story.updatedAt || ""}:${clipSig}:${audioBlob?.size || 0}:${getStoryMovieTargetMinutes(story)}:${cinemaScorePreferred ? "score1" : "score0"}`;
 }
 
 function movieFilenameBase(story) {
@@ -2490,11 +2629,12 @@ async function exportApprovedMovieFile(story, statusEl) {
   const heroShots = getStoryMovieShots(story, spreads);
   const heroSet = new Set(heroShots);
   const digest = storyContentDigest(story);
-  const [clips, illustrations, audioBlob] = await Promise.all([
-    getStoryMovieClips(story.id, spreads.length, digest),
+  const [clipRecords, illustrations, audioBlob] = await Promise.all([
+    getStoryMovieClipRecords(story.id, spreads.length, digest),
     getStoryIllustrations(story.id, spreads.length, layout),
     story.hasAudio ? getStoryAudio(story.id).catch(() => null) : Promise.resolve(null),
   ]);
+  const clips = clipRecords.map((rec) => rec?.blob || null);
   if (story.hasAudio && !audioBlob) {
     throw new Error("Narration audio could not be loaded for this story. Please try again or re-create audio first.");
   }
@@ -2524,22 +2664,59 @@ async function exportApprovedMovieFile(story, statusEl) {
 
   let audioCtx = null;
   let audioSource = null;
+  let scoreSource = null;
   let recorder = null;
   let clipVideos = [];
   let imageBitmaps = [];
   const mediaStream = canvas.captureStream(24);
-  let totalDurationSec = Math.max(spreads.length * 10, getStoryMovieTargetMinutes(story) * 60);
+  const cinema = globalThis.StoryboxCinema;
+  const mood = cinema ? cinema.inferStoryMood(story) : null;
+  const particles = cinema ? cinema.createParticleField(mood, 30) : [];
+  const INTRO_SEC = cinema ? 3 : 0;
+  const OUTRO_SEC = cinema ? 4 : 0;
+  const CROSSFADE_SEC = 0.7;
+  let storyDurationSec = Math.max(spreads.length * 10, getStoryMovieTargetMinutes(story) * 60);
 
   try {
-    if (audioBlob && typeof AudioContext !== "undefined") {
+    let decodedNarration = null;
+    if (typeof AudioContext !== "undefined") {
       audioCtx = new AudioContext();
-      const decoded = await audioCtx.decodeAudioData(await audioBlob.arrayBuffer());
-      totalDurationSec = Math.max(1, decoded.duration);
+      if (audioBlob) {
+        decodedNarration = await audioCtx.decodeAudioData(await audioBlob.arrayBuffer());
+        storyDurationSec = Math.max(1, decodedNarration.duration);
+      }
+    }
+    const totalDurationSec = INTRO_SEC + storyDurationSec + OUTRO_SEC;
+    const starts = spreadStartTimes(spreads, storyDurationSec, story.chapterAudioStarts);
+
+    if (audioCtx) {
       const dest = audioCtx.createMediaStreamDestination();
-      audioSource = audioCtx.createBufferSource();
-      audioSource.buffer = decoded;
-      audioSource.connect(dest);
-      dest.stream.getAudioTracks().forEach((track) => mediaStream.addTrack(track));
+      if (decodedNarration) {
+        audioSource = audioCtx.createBufferSource();
+        audioSource.buffer = decodedNarration;
+        audioSource.connect(dest);
+      }
+      if (cinema && cinemaScorePreferred) {
+        try {
+          const scoreStarts = starts.map((s) => INTRO_SEC + s);
+          const scoreBuffer = await cinema.renderOfflineCinemaScoreBuffer(totalDurationSec, mood, scoreStarts);
+          if (scoreBuffer) {
+            scoreSource = audioCtx.createBufferSource();
+            scoreSource.buffer = scoreBuffer;
+            const scoreGain = audioCtx.createGain();
+            scoreGain.gain.value = decodedNarration ? 0.34 : 0.75;
+            scoreSource.connect(scoreGain);
+            scoreGain.connect(dest);
+          }
+        } catch {
+          if (statusEl) {
+            setStatus(statusEl, "Exporting movie without background score (offline music mix unsupported in this browser)…", true);
+          }
+        }
+      }
+      if (audioSource || scoreSource) {
+        dest.stream.getAudioTracks().forEach((track) => mediaStream.addTrack(track));
+      }
     }
 
     imageBitmaps = await Promise.all(
@@ -2559,7 +2736,7 @@ async function exportApprovedMovieFile(story, statusEl) {
         if (!blob) return null;
         const vid = document.createElement("video");
         vid.muted = true;
-        vid.loop = true;
+        vid.loop = false;
         vid.playsInline = true;
         vid.src = makeUrl(blob);
         await new Promise((resolve) => {
@@ -2571,7 +2748,6 @@ async function exportApprovedMovieFile(story, statusEl) {
       })
     );
 
-    const starts = spreadStartTimes(spreads, totalDurationSec, story.chapterAudioStarts);
     const chunks = [];
     recorder = new MediaRecorder(mediaStream, { mimeType });
     const recordingDone = new Promise((resolve, reject) => {
@@ -2583,15 +2759,75 @@ async function exportApprovedMovieFile(story, statusEl) {
     });
 
     recorder.start(500);
-    if (audioSource) audioSource.start(0);
+    const audioStartAt = audioCtx ? audioCtx.currentTime + 0.05 : 0;
+    if (scoreSource) scoreSource.start(audioStartAt);
+    if (audioSource) audioSource.start(audioStartAt + INTRO_SEC);
     const startedAt = performance.now();
-    let activeVideoIdx = -1;
+    let activeSceneIdx = -1;
+    let startedBridgeIdx = -1;
+    const BRIDGE_DISSOLVE_SEC = 0.45;
+    const WASH_TRANSITION_SEC = 0.95;
+    const BRIDGE_HANDOFF_SEC = 0.35;
+    const getClipDuration = (vid) =>
+      vid && Number.isFinite(vid.duration) && vid.duration > 0.5
+        ? vid.duration
+        : state.moviePilot?.clipDurationSeconds || 5;
+    const drawSceneVisual = (idx, sceneElapsed, sceneLength, alpha = 1) => {
+      const vid = clipVideos[idx];
+      const bmp = imageBitmaps[idx];
+      const clipDur = getClipDuration(vid);
+      const hasBridgeVideo = Boolean(vid && vid.readyState >= 2);
+      const bridgeStart = hasBridgeVideo ? Math.max(0, sceneLength - clipDur) : sceneLength;
+      const inBridge = hasBridgeVideo && sceneElapsed >= bridgeStart;
+
+      if (inBridge) {
+        const bridgeElapsed = sceneElapsed - bridgeStart;
+        if (bridgeStart > 0.25 && bridgeElapsed < BRIDGE_DISSOLVE_SEC && bmp) {
+          const mix = Math.min(1, Math.max(0, bridgeElapsed / BRIDGE_DISSOLVE_SEC));
+          if (cinema) {
+            cinema.drawLivingWatercolorFrame(ctx, canvas.width, canvas.height, bmp, 1, idx, alpha * (1 - mix), {
+              durationSec: bridgeStart,
+              settleToFullFrame: true,
+            });
+          } else {
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, Math.min(1, alpha * (1 - mix)));
+            ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+            ctx.restore();
+          }
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha * mix));
+          ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+          ctx.restore();
+        } else {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+          ctx.restore();
+        }
+      } else if (bmp) {
+        const watercolorLen = hasBridgeVideo ? Math.max(1, bridgeStart) : Math.max(1, sceneLength);
+        const progress = Math.min(1, Math.max(0, sceneElapsed / watercolorLen));
+        if (cinema) {
+          cinema.drawLivingWatercolorFrame(ctx, canvas.width, canvas.height, bmp, progress, idx, alpha, {
+            durationSec: watercolorLen,
+            settleToFullFrame: hasBridgeVideo,
+          });
+        } else {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+          ctx.restore();
+        }
+      }
+    };
+
     if (statusEl) {
       const estSec = Math.round(totalDurationSec);
       const mins = Math.floor(estSec / 60);
       const secs = estSec % 60;
       const durLabel = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
-      setStatus(statusEl, `Exporting ${durLabel} movie in real time — keep this tab open…`, true);
+      setStatus(statusEl, `Exporting ${durLabel} Cinema movie in real time — keep this tab open…`, true);
     }
 
     await new Promise((resolve, reject) => {
@@ -2605,38 +2841,87 @@ async function exportApprovedMovieFile(story, statusEl) {
           resolve();
           return;
         }
+        ctx.fillStyle = "#181d26";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        if (elapsed < INTRO_SEC && cinema) {
+          const fade = elapsed > INTRO_SEC - 0.6 ? (INTRO_SEC - elapsed) / 0.6 : 1;
+          drawSceneVisual(0, 0, starts[1] || storyDurationSec, 1);
+          cinema.drawTitleCard(ctx, canvas.width, canvas.height, story, fade, imageBitmaps[0]);
+          cinema.drawAtmosphericParticles(ctx, canvas.width, canvas.height, particles, elapsed, mood);
+          window.requestAnimationFrame(renderFrame);
+          return;
+        }
+
+        if (elapsed >= INTRO_SEC + storyDurationSec && cinema) {
+          const outroElapsed = elapsed - (INTRO_SEC + storyDurationSec);
+          const fadeIn = Math.min(1, outroElapsed / 0.8);
+          const lastIdx = spreads.length - 1;
+          const lastStart = starts[lastIdx] || 0;
+          const lastLen = Math.max(1, storyDurationSec - lastStart);
+          drawSceneVisual(lastIdx, lastLen, lastLen, 1);
+          cinema.drawEndCreditsCard(ctx, canvas.width, canvas.height, story, fadeIn, imageBitmaps[lastIdx]);
+          cinema.drawAtmosphericParticles(ctx, canvas.width, canvas.height, particles, elapsed, mood);
+          window.requestAnimationFrame(renderFrame);
+          return;
+        }
+
+        const storyTime = Math.max(0, elapsed - INTRO_SEC);
         let sceneIdx = 0;
         for (let i = 0; i < starts.length; i += 1) {
-          if (elapsed >= starts[i]) sceneIdx = i;
+          if (storyTime >= starts[i]) sceneIdx = i;
         }
-        if (sceneIdx !== activeVideoIdx) {
-          if (activeVideoIdx >= 0 && clipVideos[activeVideoIdx]) clipVideos[activeVideoIdx].pause();
-          activeVideoIdx = sceneIdx;
-          if (clipVideos[sceneIdx]) {
-            clipVideos[sceneIdx].currentTime = 0;
-            clipVideos[sceneIdx].play().catch(() => {});
-          }
+        const sceneStart = starts[sceneIdx] || 0;
+        const sceneEnd = starts[sceneIdx + 1] || storyDurationSec;
+        const sceneElapsed = storyTime - sceneStart;
+        const sceneLen = Math.max(1, sceneEnd - sceneStart);
+
+        if (sceneIdx !== activeSceneIdx) {
+          if (activeSceneIdx >= 0 && clipVideos[activeSceneIdx]) clipVideos[activeSceneIdx].pause();
+          activeSceneIdx = sceneIdx;
           if (statusEl) {
             const pct = Math.min(99, Math.round((elapsed / totalDurationSec) * 100));
             setStatus(statusEl, `Exporting movie (${pct}% · scene ${sceneIdx + 1} of ${spreads.length})…`, true);
           }
         }
-        ctx.fillStyle = "#1d1a16";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        const vid = clipVideos[sceneIdx];
-        const bmp = imageBitmaps[sceneIdx];
-        if (vid && vid.readyState >= 2) {
-          ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
-        } else if (bmp) {
-          const sceneStart = starts[sceneIdx] || 0;
-          const sceneEnd = starts[sceneIdx + 1] || totalDurationSec;
-          const progress = Math.min(1, Math.max(0, (elapsed - sceneStart) / Math.max(1, sceneEnd - sceneStart)));
-          const scale = 1 + progress * 0.06;
-          const drawW = canvas.width * scale;
-          const drawH = canvas.height * scale;
-          const offsetX = (canvas.width - drawW) / 2;
-          const offsetY = (canvas.height - drawH) / 2;
-          ctx.drawImage(bmp, offsetX, offsetY, drawW, drawH);
+        const activeVid = clipVideos[sceneIdx];
+        if (activeVid) {
+          const clipDur = getClipDuration(activeVid);
+          const bridgeStart = Math.max(0, sceneLen - clipDur);
+          if (sceneElapsed >= bridgeStart && startedBridgeIdx !== sceneIdx) {
+            startedBridgeIdx = sceneIdx;
+            const fitRate = sceneLen < clipDur ? Math.min(1.6, clipDur / Math.max(1, sceneLen)) : 1;
+            activeVid.playbackRate = Number.isFinite(fitRate) && fitRate > 1 ? fitRate : 1;
+            activeVid.currentTime = 0;
+            activeVid.play().catch(() => {});
+          }
+        }
+
+        const prevHadBridge = sceneIdx > 0 && Boolean(clipVideos[sceneIdx - 1] && clipRecords[sceneIdx - 1]?.bridged === true);
+        const transitionSec = prevHadBridge ? BRIDGE_HANDOFF_SEC : cinema ? WASH_TRANSITION_SEC : CROSSFADE_SEC;
+        if (sceneIdx > 0 && sceneElapsed < transitionSec) {
+          const prevStart = starts[sceneIdx - 1] || 0;
+          const prevLen = Math.max(1, sceneStart - prevStart);
+          const mix = Math.min(1, Math.max(0, sceneElapsed / transitionSec));
+          if (!prevHadBridge && cinema?.drawSceneTransition) {
+            cinema.drawSceneTransition(
+              ctx,
+              canvas.width,
+              canvas.height,
+              (a) => drawSceneVisual(sceneIdx - 1, prevLen, prevLen, a),
+              (a) => drawSceneVisual(sceneIdx, sceneElapsed, sceneLen, a),
+              mix,
+              sceneIdx
+            );
+          } else {
+            drawSceneVisual(sceneIdx - 1, prevLen, prevLen, 1);
+            drawSceneVisual(sceneIdx, sceneElapsed, sceneLen, mix);
+          }
+        } else {
+          drawSceneVisual(sceneIdx, sceneElapsed, sceneLen, 1);
+        }
+        if (cinema) {
+          cinema.drawAtmosphericParticles(ctx, canvas.width, canvas.height, particles, elapsed, mood);
         }
         window.requestAnimationFrame(renderFrame);
       };
@@ -2663,6 +2948,13 @@ async function exportApprovedMovieFile(story, statusEl) {
       }
     }
     mediaStream.getTracks().forEach((track) => track.stop());
+    if (scoreSource) {
+      try {
+        scoreSource.stop();
+      } catch {
+        // Already stopped
+      }
+    }
     if (audioSource) {
       try {
         audioSource.stop();
@@ -2787,11 +3079,63 @@ function spreadStartTimes(spreads, duration, chapterStarts = null) {
   });
 }
 
+let modalBridgeTimer = null;
+
 function stopStorybookAutoAdvance() {
   if (modalTimer) {
     clearInterval(modalTimer);
     modalTimer = null;
   }
+  if (modalBridgeTimer) {
+    clearTimeout(modalBridgeTimer);
+    modalBridgeTimer = null;
+  }
+}
+
+let modalCinemaScore = null;
+let cinemaScorePreferred = true;
+let modalFxRaf = 0;
+
+function stopModalCinemaFx() {
+  if (modalFxRaf) {
+    window.cancelAnimationFrame(modalFxRaf);
+    modalFxRaf = 0;
+  }
+  const fxCanvas = $("#storybook-fx-canvas");
+  if (fxCanvas) {
+    const ctx = fxCanvas.getContext("2d");
+    if (ctx) ctx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+    fxCanvas.classList.add("hidden");
+  }
+}
+
+function startModalCinemaFx() {
+  const cinema = globalThis.StoryboxCinema;
+  const fxCanvas = $("#storybook-fx-canvas");
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
+  if (!cinema || !fxCanvas || !modalState?.preferMovie || !modalState.playing) return;
+  if (modalFxRaf) return;
+  fxCanvas.classList.remove("hidden");
+  const ctx = fxCanvas.getContext("2d");
+  const startedAt = performance.now();
+  const loop = () => {
+    if (!modalState?.playing || !modalState.preferMovie) {
+      modalFxRaf = 0;
+      return;
+    }
+    const rect = fxCanvas.getBoundingClientRect();
+    const targetW = Math.max(320, Math.round(rect.width || 640));
+    const targetH = Math.max(180, Math.round(rect.height || 360));
+    if (fxCanvas.width !== targetW || fxCanvas.height !== targetH) {
+      fxCanvas.width = targetW;
+      fxCanvas.height = targetH;
+    }
+    ctx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+    const t = (performance.now() - startedAt) / 1000;
+    cinema.drawAtmosphericParticles(ctx, fxCanvas.width, fxCanvas.height, modalState.particles, t, modalState.mood);
+    modalFxRaf = window.requestAnimationFrame(loop);
+  };
+  modalFxRaf = window.requestAnimationFrame(loop);
 }
 
 function setStorybookPlaying(playing) {
@@ -2804,16 +3148,97 @@ function setStorybookPlaying(playing) {
     if (playing) video.play().catch(() => {});
     else video.pause();
   }
+  if (modalState.preferMovie) {
+    if (playing) {
+      modalCinemaScore?.start();
+      startModalCinemaFx();
+    } else {
+      modalCinemaScore?.pause();
+      if (modalFxRaf) {
+        window.cancelAnimationFrame(modalFxRaf);
+        modalFxRaf = 0;
+      }
+    }
+  }
+}
+
+function scheduleNoAudioBridge() {
+  if (modalBridgeTimer) {
+    clearTimeout(modalBridgeTimer);
+    modalBridgeTimer = null;
+  }
+  if (!modalState || !modalState.playing || !modalState.preferMovie || modalState.hasAudio) return;
+  const idx = modalState.index;
+  if (!modalState.movieUrls?.[idx]) return;
+  if (modalState.bridgeStartedForIndex === idx) return;
+  const stepMs = Number(modalState.autoAdvanceStepMs) || 10000;
+  const bridgeMs = (state.moviePilot?.clipDurationSeconds || 5) * 1000;
+  const delayMs = Math.max(0, stepMs - bridgeMs);
+  modalBridgeTimer = window.setTimeout(() => {
+    if (modalState && modalState.playing && modalState.index === idx && modalState.bridgeStartedForIndex !== idx) {
+      activateModalBridgeVideo(idx);
+    }
+  }, delayMs);
+}
+
+function activateModalBridgeVideo(clamped) {
+  if (!modalState || modalState.index !== clamped) return;
+  const movieUrl = modalState.preferMovie ? modalState.movieUrls?.[clamped] : null;
+  const video = $("#storybook-video");
+  const img = $("#storybook-image");
+  const fallback = $("#storybook-fallback");
+  if (!movieUrl || !video) return;
+  modalState.bridgeStartedForIndex = clamped;
+  video.loop = false;
+  video.onerror = () => {
+    if (modalState && modalState.index === clamped) {
+      video.pause();
+      video.classList.add("hidden");
+      if (modalState.urls?.[clamped]) img.classList.remove("hidden");
+    }
+  };
+  if (video.src !== movieUrl) {
+    video.src = movieUrl;
+    video.load();
+  } else if (video.error) {
+    return;
+  }
+  try {
+    video.currentTime = 0;
+  } catch {}
+  fallback.classList.add("hidden");
+  img.classList.add("hidden");
+  video.classList.remove("hidden");
+  if (modalState.playing) {
+    video.play().catch(() => {
+      if (modalState && modalState.index === clamped && video.error) {
+        video.classList.add("hidden");
+        if (modalState.urls?.[clamped]) img.classList.remove("hidden");
+      }
+    });
+  }
 }
 
 function renderStorybookChapter(index, { seekAudio = false } = {}) {
   if (!modalState) return;
   const { spreads, urls, movieUrls, preferMovie } = modalState;
+  const prevIndex = modalState.index;
   const clamped = Math.max(0, Math.min(spreads.length - 1, index));
   modalState.index = clamped;
+  if (clamped !== prevIndex || seekAudio) {
+    modalState.bridgeStartedForIndex = -1;
+  }
+  if (preferMovie && modalState.playing && clamped !== prevIndex) {
+    modalCinemaScore?.playTransitionChime();
+  }
   const spread = spreads[clamped];
   const movieUrl = preferMovie ? movieUrls?.[clamped] : null;
-  $("#storybook-chapter-label").textContent = `Scene ${clamped + 1} of ${spreads.length} · Chapter ${spread.chapterIndex + 1}${movieUrl ? " · Animated motion" : ""}`;
+  const bridgeBadge = movieUrl
+    ? clamped < spreads.length - 1
+      ? " · Animated scene bridge"
+      : " · Animated closing clip"
+    : "";
+  $("#storybook-chapter-label").textContent = `Scene ${clamped + 1} of ${spreads.length} · Chapter ${spread.chapterIndex + 1}${bridgeBadge}`;
   $("#storybook-caption-title").textContent = spread.chapterTitle || `Chapter ${spread.chapterIndex + 1}`;
   $("#storybook-caption-text").textContent = spread.text || "";
   $("#storybook-prev").disabled = clamped === 0;
@@ -2827,47 +3252,17 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
   const video = $("#storybook-video");
   const fallback = $("#storybook-fallback");
   const url = urls[clamped];
-  const showWatercolorFallback = () => {
-    if (video) {
-      video.pause();
-      video.classList.add("hidden");
-    }
-    if (url) {
-      fallback.classList.add("hidden");
-      img.classList.remove("hidden");
-      if (img.src !== url) {
-        img.src = url;
-        img.alt = `Scene ${clamped + 1}: ${spread.chapterTitle} watercolor illustration`;
-      }
-      img.className = `storybook-image motion-${clamped % 4}${modalState.playing ? "" : " paused"}`;
-    }
-  };
-  if (movieUrl && video) {
-    fallback.classList.add("hidden");
-    img.classList.add("hidden");
-    video.classList.remove("hidden");
-    video.onerror = () => {
-      if (modalState && modalState.index === clamped) showWatercolorFallback();
-    };
-    if (video.src !== movieUrl) {
-      video.src = movieUrl;
-      video.currentTime = 0;
-      video.load();
-    } else if (video.error) {
-      showWatercolorFallback();
-      return;
-    }
-    if (modalState.playing) {
-      video.play().catch(() => {
-        if (modalState && modalState.index === clamped && video.error) showWatercolorFallback();
-      });
-    } else {
-      video.pause();
-    }
+  if (movieUrl && video && !url) {
+    activateModalBridgeVideo(clamped);
   } else if (url) {
     if (video) {
       video.pause();
+      video.loop = false;
       video.classList.add("hidden");
+      if (movieUrl && video.src !== movieUrl) {
+        video.src = movieUrl;
+        video.load();
+      }
     }
     fallback.classList.add("hidden");
     img.classList.remove("hidden");
@@ -2898,6 +3293,8 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
       const target = clamped === 0 ? 0 : Math.min(Math.max(0, audio.duration - 0.05), (starts[clamped] || 0) + 0.05);
       audio.currentTime = target;
     }
+  } else if (!modalState.hasAudio && modalState.playing && modalState.preferMovie) {
+    scheduleNoAudioBridge();
   }
 
   if (clamped === spreads.length - 1 && !modalState.completedTracked) {
@@ -2942,17 +3339,29 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
     audio.load();
   }
 
+  const cinema = globalThis.StoryboxCinema;
+  const mood = cinema ? cinema.inferStoryMood(story) : null;
   modalState = {
     story,
     spreads,
     urls,
     movieUrls,
     preferMovie: Boolean(preferMovie && movieUrls.some(Boolean)),
+    mood,
+    particles: cinema ? cinema.createParticleField(mood, 24) : [],
     index: startIndex,
     playing: false,
     hasAudio: Boolean(audioBlob),
     completedTracked: false,
   };
+  modalCinemaScore?.stop();
+  modalCinemaScore = modalState.preferMovie && cinema ? cinema.createLiveCinemaScore(mood) : null;
+  if (modalCinemaScore) modalCinemaScore.setEnabled(cinemaScorePreferred);
+  const scoreBtn = $("#storybook-toggle-score");
+  if (scoreBtn) {
+    scoreBtn.classList.toggle("hidden", !modalCinemaScore);
+    scoreBtn.textContent = cinemaScorePreferred ? "Music: On" : "Music: Off";
+  }
 
   $("#storybook-title").textContent = story.title;
   $("#storybook-dots").innerHTML = spreads.map((spread, i) => `
@@ -3012,6 +3421,9 @@ function setBackgroundInert(isInert) {
 
 function closeStorybookModal() {
   stopStorybookAutoAdvance();
+  stopModalCinemaFx();
+  modalCinemaScore?.stop();
+  modalCinemaScore = null;
   const audio = $("#storybook-audio");
   if (audio) {
     audio.pause();
@@ -3085,6 +3497,14 @@ $("#toggle-captions").addEventListener("click", () => {
   const hidden = $("#storybook-caption").classList.toggle("hidden");
   $("#toggle-captions").textContent = hidden ? "Show text" : "Hide text";
 });
+$("#storybook-toggle-score")?.addEventListener("click", () => {
+  if (!modalCinemaScore) return;
+  const next = !modalCinemaScore.isEnabled();
+  cinemaScorePreferred = next;
+  modalCinemaScore.setEnabled(next);
+  $("#storybook-toggle-score").textContent = next ? "Music: On" : "Music: Off";
+  if (modalState?.story?.id) invalidateExportedMovieCache(modalState.story.id);
+});
 
 $("#storybook-play").addEventListener("click", async () => {
   if (!modalState) return;
@@ -3114,6 +3534,8 @@ $("#storybook-play").addEventListener("click", async () => {
       modalState.preferMovie && targetMinutes > 0
         ? Math.max(10000, Math.round((targetMinutes * 60 * 1000) / Math.max(1, modalState.spreads.length)))
         : 10000;
+    modalState.autoAdvanceStepMs = stepMs;
+    scheduleNoAudioBridge();
     modalTimer = window.setInterval(() => {
       if (!modalState || !modalState.playing) return;
       if (modalState.index < modalState.spreads.length - 1) {
@@ -3136,6 +3558,19 @@ $("#storybook-audio").addEventListener("timeupdate", () => {
     if (audio.currentTime + 0.04 >= starts[i]) active = i;
   }
   if (active !== modalState.index) renderStorybookChapter(active);
+  if (modalState.preferMovie && modalState.movieUrls?.[active] && modalState.bridgeStartedForIndex !== active) {
+    const spreadStart = starts[active] || 0;
+    const spreadEnd = starts[active + 1] ?? audio.duration;
+    const video = $("#storybook-video");
+    const clipDur =
+      video && Number.isFinite(video.duration) && video.duration > 0.5
+        ? video.duration
+        : state.moviePilot?.clipDurationSeconds || 5;
+    const bridgeTriggerAt = Math.max(spreadStart, spreadEnd - clipDur - 0.15);
+    if (audio.currentTime >= bridgeTriggerAt) {
+      activateModalBridgeVideo(active);
+    }
+  }
 });
 
 $("#storybook-audio").addEventListener("ended", () => {
@@ -3282,6 +3717,135 @@ async function renderLibrary() {
       if (container) container.textContent = "Saved audio could not be opened on this device.";
     }
   }));
+}
+
+function updateYouTubeFactoryNav() {
+  const navBtn = $("#nav-factory-btn");
+  if (!navBtn) return;
+  navBtn.classList.toggle("hidden", !state.youtubeFactoryAdmin);
+  if (!state.youtubeFactoryAdmin && $('.view[data-view="factory"]')?.classList.contains("active")) {
+    showView("create");
+  }
+}
+
+async function loadYouTubeFactoryCatalog() {
+  const statusEl = $("#factory-status");
+  const gridEl = $("#factory-episodes-grid");
+  if (!state.youtubeFactoryAdmin || !statusEl || !gridEl) return;
+  if (state.youtubeFactoryCatalog) {
+    renderYouTubeFactory(state.youtubeFactoryCatalog);
+    return;
+  }
+  statusEl.textContent = "Loading Pippa & Bramble Season 1 factory catalog…";
+  try {
+    const response = await fetch("/api/youtube-factory");
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error || "Unable to load YouTube Factory.");
+    }
+    state.youtubeFactoryCatalog = data;
+    statusEl.textContent = `Ready · ${data.episodes.length} original ${data.targetMinutes}-min episodes · ${data.estimatedCostRangeUsd} per 1080p episode (actual measured cost logged in manifest.json).`;
+    renderYouTubeFactory(data);
+  } catch (err) {
+    statusEl.textContent = err.message || "Unable to load YouTube Factory.";
+  }
+}
+
+function renderYouTubeFactory(catalog) {
+  const badgesEl = $("#factory-meta-badges");
+  const gridEl = $("#factory-episodes-grid");
+  if (!badgesEl || !gridEl) return;
+  badgesEl.innerHTML = [
+    `<span class="movie-shot-pill ready">${escapeHtml(catalog.seriesTitle)} · Season 1</span>`,
+    `<span class="movie-shot-pill">${escapeHtml(String(catalog.targetBeats))} beats · ${escapeHtml(String(catalog.targetBridges))} bridges</span>`,
+    `<span class="movie-shot-pill">${escapeHtml(catalog.estimatedCostRangeUsd)}</span>`,
+  ].join("");
+
+  gridEl.innerHTML = (catalog.episodes || [])
+    .map(
+      (ep) => `
+      <article class="factory-episode-card">
+        <p class="eyebrow">Episode ${escapeHtml(String(ep.episode_number))} · ${escapeHtml(ep.mood)} → ${escapeHtml(ep.ending_mood)}</p>
+        <h2>${escapeHtml(ep.title)}</h2>
+        <p>${escapeHtml(ep.premise)}</p>
+        <ol class="factory-acts-list">
+          ${(ep.acts || []).map((act) => `<li>${escapeHtml(act)}</li>`).join("")}
+        </ol>
+        <code class="factory-cli-code">${escapeHtml(ep.cliCommand)}</code>
+        <div class="factory-episode-actions">
+          <button type="button" class="primary-button compact" data-factory-launch="${escapeHtml(ep.id)}">Load 10-min Episode into Studio</button>
+          <button type="button" class="secondary-button compact" data-factory-copy="${escapeHtml(ep.cliCommand)}">Copy 1080p CLI</button>
+        </div>
+      </article>
+    `
+    )
+    .join("");
+
+  gridEl.querySelectorAll("[data-factory-launch]").forEach((btn) => {
+    btn.addEventListener("click", () => launchFactoryEpisodeInStudio(btn.dataset.factoryLaunch));
+  });
+  gridEl.querySelectorAll("[data-factory-copy]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const cmd = btn.dataset.factoryCopy || "";
+      try {
+        await navigator.clipboard.writeText(cmd);
+        $("#factory-status").textContent = "Copied 1080p FFmpeg Factory CLI command to clipboard.";
+      } catch {
+        $("#factory-status").textContent = `Copy command: ${cmd}`;
+      }
+    });
+  });
+}
+
+async function launchFactoryEpisodeInStudio(episodeId) {
+  const statusEl = $("#factory-status");
+  if (!state.youtubeFactoryAdmin || !episodeId) return;
+  statusEl.textContent = "Loading episode preset into Storybox Studio…";
+  try {
+    const response = await fetch("/api/youtube-factory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ episodeId }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.preset) {
+      throw new Error(data.error || "Could not load episode preset.");
+    }
+    const p = data.preset;
+    $("#nickname").value = p.nickname || "Pippa";
+    $("#age").value = p.age || "6-7";
+    $("#interests").value = p.interests || "";
+    $("#characters").value = p.characters || "";
+    $("#lesson").value = p.lesson || "";
+    const moodInput = document.querySelector(`input[name="mood"][value="${CSS.escape(p.mood)}"]`);
+    if (moodInput) moodInput.checked = true;
+    const minInput = document.querySelector(`input[name="minutes"][value="${CSS.escape(String(p.minutes))}"]`);
+    if (minInput) minInput.checked = true;
+    state.pendingFactoryVisualBible = p.visualBible || "";
+    state.pendingFactoryPresetSignature = currentFactoryPresetSignature();
+    if ($("#visual-bible")) $("#visual-bible").value = p.visualBible || "";
+    showView("create");
+    setStatus(
+      $("#form-status"),
+      `Loaded YouTube Factory Episode ${p.episodeNumber} (${p.title}) as a 10-minute Studio preset. Confirm parent checkbox and click Create story.`
+    );
+  } catch (err) {
+    statusEl.textContent = err.message || "Could not load episode preset.";
+  }
+}
+
+function currentFactoryPresetSignature() {
+  const checkedMood = document.querySelector('input[name="mood"]:checked')?.value || "";
+  const checkedMinutes = document.querySelector('input[name="minutes"]:checked')?.value || "";
+  return JSON.stringify([
+    $("#nickname")?.value || "",
+    $("#age")?.value || "",
+    $("#interests")?.value || "",
+    $("#characters")?.value || "",
+    $("#lesson")?.value || "",
+    checkedMood,
+    checkedMinutes,
+  ]);
 }
 
 async function initialize() {
