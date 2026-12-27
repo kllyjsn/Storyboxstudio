@@ -6513,6 +6513,7 @@ function ensurePlaylistAudio() {
       const select = $("#playlist-sleep-timer");
       if (select) select.value = "off";
       playlistState.sleepMode = "off";
+      setMediaSessionPlaybackState("playlist", "none", audio);
       updatePlaylistTransportUi();
       return;
     }
@@ -6520,6 +6521,7 @@ function ensurePlaylistAudio() {
       playPlaylistIndex(playlistState.currentIndex + 1);
     } else {
       playlistState.playing = false;
+      setMediaSessionPlaybackState("playlist", "none", audio);
       updatePlaylistTransportUi();
     }
   });
