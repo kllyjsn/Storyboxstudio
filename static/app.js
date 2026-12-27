@@ -4924,6 +4924,13 @@ async function loadCharacters() {
   renderCharacterStage();
   await renderCreateCastPicker();
   await renderCharactersGallery();
+  if (storyCircleState.open) {
+    const validIds = new Set(getAllCastableCharacters().map((c) => c.id));
+    storyCircleState.selectedCharacterIds = new Set(
+      [...storyCircleState.selectedCharacterIds].filter((id) => validIds.has(id))
+    );
+    await renderStoryCircleStep();
+  }
 }
 
 function renderCharacterStage() {
