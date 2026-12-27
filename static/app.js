@@ -1924,10 +1924,35 @@ $("#story-form").addEventListener("submit", async (event) => {
                 { value: castVisualBible, weight: 3 },
                 { value: activeSequel?.priorVisualBible, weight: 1 },
                 { value: result.visual_bible, weight: 1 },
-              ].filter((source) => source.value);
-              const totalWeight = sources.reduce((sum, source) => sum + source.weight, 0);
+              ]
+                .filter((source) => source.value)
+                .map((source) => ({ ...source, value: String(source.value) }));
+              const joined = sources.map((source) => source.value).join(" ");
+              if (joined.length <= 600) return joined;
+              let remaining = 600 - Math.max(0, sources.length - 1);
+              const budgets = new Array(sources.length).fill(0);
+              const unallocated = new Set(sources.map((_, idx) => idx));
+              while (unallocated.size) {
+                const weightSum = [...unallocated].reduce((sum, idx) => sum + sources[idx].weight, 0);
+                let settled = false;
+                for (const idx of [...unallocated]) {
+                  const share = Math.floor((remaining * sources[idx].weight) / weightSum);
+                  if (sources[idx].value.length <= share) {
+                    budgets[idx] = sources[idx].value.length;
+                    remaining -= budgets[idx];
+                    unallocated.delete(idx);
+                    settled = true;
+                  }
+                }
+                if (!settled) {
+                  for (const idx of unallocated) {
+                    budgets[idx] = Math.max(1, Math.floor((remaining * sources[idx].weight) / weightSum));
+                  }
+                  break;
+                }
+              }
               return sources
-                .map((source) => clipVisualBibleSource(source.value, Math.floor((598 * source.weight) / totalWeight)))
+                .map((source, idx) => clipVisualBibleSource(source.value, budgets[idx]))
                 .join(" ")
                 .slice(0, 600);
             })(),
