@@ -128,12 +128,17 @@ export function composeCharactersVisualBible(characters = [], maxLength = 600) {
   });
   const unclipped = `${prefix}${fullItems.join(" | ")}${suffix}`;
   if (unclipped.length <= maxLength) return unclipped;
-  const budget = Math.max(80, maxLength - prefix.length - suffix.length);
+  const compactPrefix = "Cast: ";
+  const compactSuffix = ". Keep faces, outfits & palettes consistent.";
+  const compactItems = valid.map((c) => [c.name, c.appearance, c.outfit, c.palette].filter(Boolean).join(", "));
+  const compactUnclipped = `${compactPrefix}${compactItems.join(" | ")}${compactSuffix}`;
+  if (compactUnclipped.length <= maxLength) return compactUnclipped;
+  const budget = Math.max(80, maxLength - compactPrefix.length - compactSuffix.length);
   const perCharBudget = Math.max(40, Math.floor((budget - (valid.length - 1) * 3) / valid.length));
-  const items = fullItems.map((full) =>
+  const items = compactItems.map((full) =>
     full.length <= perCharBudget ? full : `${full.slice(0, Math.max(12, perCharBudget - 1)).trimEnd()}…`
   );
-  return `${prefix}${items.join(" | ")}${suffix}`.slice(0, maxLength);
+  return `${compactPrefix}${items.join(" | ")}${compactSuffix}`.slice(0, maxLength);
 }
 
 export function composeCharactersPromptSummary(characters = [], customCharacters = "", maxLength = 180) {

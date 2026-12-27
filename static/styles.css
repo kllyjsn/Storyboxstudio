@@ -1404,7 +1404,10 @@ footer a { color: #fff; text-decoration: none; }
   color: var(--accent-dark, #9f4628);
   font-size: 0.84rem;
   font-weight: 600;
-  white-space: nowrap;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 .character-stage-floor {

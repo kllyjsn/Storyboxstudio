@@ -874,4 +874,40 @@ test("Characters library sanitizes inputs, builds original portrait prompts, and
     "a tiny silver clockwork mouse who collects fallen autumn leaves by the quiet creek"
   );
   assert.match(shortCastLongExtra, /quiet creek/);
+  const fourStarters = [
+    {
+      name: "Pippa",
+      role: "Child hero",
+      appearance: "6yo girl, curly chestnut hair, rosy cheeks",
+      outfit: "ochre beanie, sage cardigan, overalls, brass compass",
+      palette: "honey gold & moss",
+    },
+    {
+      name: "Bramble",
+      role: "Animal companion",
+      appearance: "scruffy brown terrier puppy, floppy ears",
+      outfit: "terracotta-red neckerchief",
+      palette: "warm brown & terracotta",
+    },
+    {
+      name: "Barnaby",
+      role: "Wise guide",
+      appearance: "round speckled tawny owl",
+      outfit: "brass spectacles, blue scarf, glowing lantern",
+      palette: "twilight blue & amber",
+    },
+    {
+      name: "Milo",
+      role: "Playful sidekick",
+      appearance: "little russet fox kit, cream-tipped tail",
+      outfit: "green-striped scarf, rolled treasure map",
+      palette: "autumn russet & pine",
+    },
+  ];
+  const fourStarterGuide = composeCharactersVisualBible(fourStarters);
+  assert.ok(fourStarterGuide.length <= 600);
+  assert.match(fourStarterGuide, /terracotta-red neckerchief/i);
+  assert.match(fourStarterGuide, /honey gold & moss/i);
+  assert.match(fourStarterGuide, /twilight blue & amber/i);
+  assert.match(fourStarterGuide, /autumn russet & pine/i);
 });

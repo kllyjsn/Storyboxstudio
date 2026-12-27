@@ -19,6 +19,7 @@ const state = {
   pendingCharacterPortraitBlob: null,
   pendingCharacterPortraitUrl: null,
   pendingCharacterStaticPortraitUrl: "",
+  pendingCharacterSourceSnapshot: null,
   pendingCharacterPortraitMeta: null,
   characterFormGeneration: 0,
   characterPortraitRemoved: false,
@@ -4124,10 +4125,10 @@ const STARTER_CHARACTERS = [
     id: "starter-pippa",
     name: "Pippa",
     role: "Child hero",
-    appearance: "Six-year-old girl with curly chestnut hair, rosy cheeks, and bright curious eyes",
-    outfit: "Ochre knit beanie, sage green cardigan, denim overalls, brown boots, and a brass pocket compass",
-    palette: "Warm honey gold, moss green, cream paper, and terracotta",
-    personality: "Curious, brave, kind, always ready for gentle discoveries",
+    appearance: "6yo girl, curly chestnut hair, rosy cheeks",
+    outfit: "ochre beanie, sage cardigan, overalls, brass compass",
+    palette: "honey gold & moss",
+    personality: "Curious, brave, kind",
     portraitUrl: "/art/characters/pippa.webp",
     hasPortrait: true,
     isStarter: true,
@@ -4136,10 +4137,10 @@ const STARTER_CHARACTERS = [
     id: "starter-bramble",
     name: "Bramble",
     role: "Animal companion",
-    appearance: "Scruffy warm-brown terrier puppy with floppy ears and bright friendly eyes",
-    outfit: "Stitched terracotta-red neckerchief",
-    palette: "Warm honey gold, moss green, cream paper, and terracotta",
-    personality: "Loyal, playful, wiggly, always sniffing out clues",
+    appearance: "scruffy brown terrier puppy, floppy ears",
+    outfit: "terracotta-red neckerchief",
+    palette: "warm brown & terracotta",
+    personality: "Loyal, playful, wiggly",
     portraitUrl: "/art/characters/bramble.webp",
     hasPortrait: true,
     isStarter: true,
@@ -4148,10 +4149,10 @@ const STARTER_CHARACTERS = [
     id: "starter-barnaby",
     name: "Barnaby",
     role: "Wise guide",
-    appearance: "Round speckled tawny owl with cozy feathers and gentle eyes",
-    outfit: "Tiny round brass spectacles, soft twilight-blue knit scarf, and a glowing brass lantern",
-    palette: "Moonlight indigo, lantern amber, soft lavender, and starlight cream",
-    personality: "Calm, wise, warm-hearted storyteller",
+    appearance: "round speckled tawny owl",
+    outfit: "brass spectacles, blue scarf, glowing lantern",
+    palette: "twilight blue & amber",
+    personality: "Calm, wise storyteller",
     portraitUrl: "/art/characters/barnaby.webp",
     hasPortrait: true,
     isStarter: true,
@@ -4160,10 +4161,10 @@ const STARTER_CHARACTERS = [
     id: "starter-milo",
     name: "Milo",
     role: "Playful sidekick",
-    appearance: "Little russet-red fox kit with big ears and a fluffy cream-tipped tail",
-    outfit: "Striped forest-green and cream knit scarf and a rolled-up paper treasure map",
-    palette: "Warm honey gold, moss green, cream paper, and terracotta",
-    personality: "Clever, cheerful, full of playful ideas",
+    appearance: "little russet fox kit, cream-tipped tail",
+    outfit: "green-striped scarf, rolled treasure map",
+    palette: "autumn russet & pine",
+    personality: "Clever, cheerful",
     portraitUrl: "/art/characters/milo.webp",
     hasPortrait: true,
     isStarter: true,
@@ -4172,10 +4173,10 @@ const STARTER_CHARACTERS = [
     id: "starter-clover",
     name: "Clover",
     role: "Child hero",
-    appearance: "Joyful five-year-old child with dark braided hair, warm brown skin, and a sunny smile",
-    outfit: "Sky-blue hooded raincoat, honey-yellow rain boots, and a starry navy umbrella",
-    palette: "Seafoam green, sunlit coral, sandy cream, and ocean slate",
-    personality: "Imaginative, joyful, loves puddle-jumping adventures",
+    appearance: "5yo child, dark braids, warm brown skin",
+    outfit: "sky-blue raincoat, yellow boots, starry umbrella",
+    palette: "sky blue & honey yellow",
+    personality: "Imaginative, joyful",
     portraitUrl: "/art/characters/clover.webp",
     hasPortrait: true,
     isStarter: true,
@@ -4184,10 +4185,10 @@ const STARTER_CHARACTERS = [
     id: "starter-lumi",
     name: "Lumi",
     role: "Magical friend",
-    appearance: "Tiny gentle firefly sprite with translucent honey-gold watercolor wings and warm golden stardust",
-    outfit: "Miniature acorn cap and soft green leaf cloak",
-    palette: "Moonlight indigo, lantern amber, soft lavender, and starlight cream",
-    personality: "Whisper-soft, encouraging, lights the way when it gets dark",
+    appearance: "tiny firefly sprite, golden watercolor wings",
+    outfit: "acorn cap, soft green leaf cloak",
+    palette: "golden stardust & lavender",
+    personality: "Gentle, encouraging",
     portraitUrl: "/art/characters/lumi.webp",
     hasPortrait: true,
     isStarter: true,
@@ -4236,12 +4237,17 @@ function composeSelectedCharactersVisualBible(selected) {
   });
   const unclipped = `${prefix}${fullItems.join(" | ")}${suffix}`;
   if (unclipped.length <= 600) return unclipped;
-  const budget = Math.max(80, 600 - prefix.length - suffix.length);
+  const compactPrefix = "Cast: ";
+  const compactSuffix = ". Keep faces, outfits & palettes consistent.";
+  const compactItems = valid.map((c) => [c.name, c.appearance, c.outfit, c.palette].filter(Boolean).join(", "));
+  const compactUnclipped = `${compactPrefix}${compactItems.join(" | ")}${compactSuffix}`;
+  if (compactUnclipped.length <= 600) return compactUnclipped;
+  const budget = Math.max(80, 600 - compactPrefix.length - compactSuffix.length);
   const perCharBudget = Math.max(40, Math.floor((budget - (valid.length - 1) * 3) / valid.length));
-  const items = fullItems.map((full) =>
+  const items = compactItems.map((full) =>
     full.length <= perCharBudget ? full : `${full.slice(0, Math.max(12, perCharBudget - 1)).trimEnd()}…`
   );
-  return `${prefix}${items.join(" | ")}${suffix}`.slice(0, 600);
+  return `${compactPrefix}${items.join(" | ")}${compactSuffix}`.slice(0, 600);
 }
 
 function revokeUrlSet(urlSet) {
@@ -4290,6 +4296,7 @@ function resetCharacterForm() {
   $("#cancel-character-edit-btn")?.classList.add("hidden");
   state.pendingCharacterPortraitBlob = null;
   state.pendingCharacterStaticPortraitUrl = "";
+  state.pendingCharacterSourceSnapshot = null;
   state.pendingCharacterPortraitMeta = null;
   state.characterPortraitRemoved = false;
   setCharacterPortraitPreview(null);
@@ -4317,6 +4324,13 @@ async function loadCharacterIntoForm(character, { asNewCopy = false } = {}) {
   $("#cancel-character-edit-btn")?.classList.remove("hidden");
   state.pendingCharacterPortraitBlob = null;
   state.pendingCharacterStaticPortraitUrl = character.portraitUrl || "";
+  state.pendingCharacterSourceSnapshot = asNewCopy
+    ? {
+        appearance: character.appearance || "",
+        outfit: character.outfit || "",
+        palette: character.palette || "",
+      }
+    : null;
   state.pendingCharacterPortraitMeta = null;
   state.characterPortraitRemoved = false;
   const blob = asNewCopy ? null : await getLocalCharacterPortrait(character.id).catch(() => null);
@@ -4437,7 +4451,7 @@ function renderCharacterStage() {
       showView("create");
       setStatus(
         $("#form-status"),
-        `Cast ${character.name} in your next story! Their watercolor look and palette will carry into illustrations and movies.`
+        `Cast ${character.name} in your next story! Their written look, outfit, and watercolor palette will guide story illustrations and movies.`
       );
     });
 
@@ -4467,6 +4481,8 @@ async function renderCreateCastPicker() {
   const portraits = await Promise.all(
     castable.map((c) => (c.isStarter ? Promise.resolve(null) : getLocalCharacterPortrait(c.id).catch(() => null)))
   );
+  const customNames = new Set(state.characters.map((c) => (c.name || "").trim().toLowerCase()));
+  const starterNames = new Set(STARTER_CHARACTERS.map((c) => (c.name || "").trim().toLowerCase()));
   container.innerHTML = "";
   castable.forEach((character, idx) => {
     const selected = state.selectedCharacterIds.has(character.id);
@@ -4497,7 +4513,13 @@ async function renderCreateCastPicker() {
       chip.append(badge);
     }
     const label = document.createElement("span");
-    label.textContent = `${character.name}${selected ? " ✓" : ""}`;
+    const lowerName = (character.name || "").trim().toLowerCase();
+    const hasNameCollision = customNames.has(lowerName) && starterNames.has(lowerName);
+    const suffix = hasNameCollision ? (character.isStarter ? " (Stage)" : " (Custom)") : "";
+    label.textContent = `${character.name}${suffix}${selected ? " ✓" : ""}`;
+    chip.title = character.isStarter
+      ? `${character.name} — Storybox stage character`
+      : `${character.name} — Your custom saved character`;
     chip.append(label);
     chip.addEventListener("click", () => {
       if (state.selectedCharacterIds.has(character.id)) {
@@ -4771,11 +4793,24 @@ $("#character-form")?.addEventListener("submit", async (event) => {
       hasExistingPortrait &&
       (visualChanged || existing?.portraitStale)
   );
+  const sourceSnapshot = state.pendingCharacterSourceSnapshot;
+  const starterCopyLookChanged = Boolean(
+    !existing &&
+      sourceSnapshot &&
+      (sourceSnapshot.appearance !== appearance.slice(0, 240) ||
+        sourceSnapshot.outfit !== outfit ||
+        sourceSnapshot.palette !== palette)
+  );
   const inheritedPortraitUrl = state.characterPortraitRemoved
     ? ""
     : state.pendingCharacterPortraitBlob
       ? ""
       : state.pendingCharacterStaticPortraitUrl || existing?.portraitUrl || "";
+  const effectivePortraitStale = Boolean(
+    !state.pendingCharacterPortraitBlob &&
+      !state.characterPortraitRemoved &&
+      (portraitStale || (Boolean(inheritedPortraitUrl) && starterCopyLookChanged))
+  );
   const character = {
     id,
     name: name.slice(0, 40),
@@ -4787,7 +4822,7 @@ $("#character-form")?.addEventListener("submit", async (event) => {
     hasPortrait:
       Boolean(state.pendingCharacterPortraitBlob) || hasExistingPortrait || Boolean(inheritedPortraitUrl),
     portraitUrl: inheritedPortraitUrl,
-    portraitStale,
+    portraitStale: effectivePortraitStale,
     portraitModel: state.pendingCharacterPortraitMeta?.portraitModel || (hasExistingPortrait ? existing?.portraitModel || "" : ""),
     portraitGeneratedAt:
       state.pendingCharacterPortraitMeta?.portraitGeneratedAt ||
