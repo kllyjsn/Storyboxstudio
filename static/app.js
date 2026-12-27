@@ -1919,7 +1919,7 @@ $("#story-form").addEventListener("submit", async (event) => {
         state.pendingFactoryPresetSignature &&
         state.pendingFactoryPresetSignature === currentFactoryPresetSignature()
           ? state.pendingFactoryVisualBible
-          : [castVisualBible, result.visual_bible || activeSequel?.priorVisualBible].filter(Boolean).join(" ").slice(0, 600),
+          : [castVisualBible, activeSequel?.priorVisualBible, result.visual_bible].filter(Boolean).join(" ").slice(0, 600),
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       nickname: payload.nickname || "",
@@ -5046,9 +5046,9 @@ function summarizeApprovedChapters(story) {
     .map((ch) => {
       const text = String(ch?.text || "").replace(/\s+/g, " ").trim();
       const first = (text.match(/[^.!?]+[.!?]+/)?.[0] || text).trim();
-      return first.slice(0, perChapter);
+      return first.length > perChapter ? `${first.slice(0, Math.max(1, perChapter - 1)).trimEnd()}…` : first;
     })
-    .join(" ")
+    .join(" | ")
     .slice(0, openingBudget);
   return `${openings} ${ending}`.trim().slice(0, 400);
 }
