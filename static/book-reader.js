@@ -259,14 +259,18 @@
 
       const textRuns = Array.isArray(page.textRuns) ? page.textRuns : [];
       const positionedText = textRuns
-        .flatMap((run) =>
-          pdfTextLines(run?.text).map((line) => ({
-            line,
-            x: (Number(run?.x) || 0) * (ptW / pxW),
-            y: ptH - (Number(run?.y) || 0) * (ptH / pxH),
-            size: Math.max(6, (Number(run?.fontSize) || 16) * (ptH / pxH)),
-          }))
-        )
+        .map((run) => {
+          const line = pdfTextLines(run?.text).join(" ");
+          return line
+            ? {
+                line,
+                x: (Number(run?.x) || 0) * (ptW / pxW),
+                y: ptH - (Number(run?.y) || 0) * (ptH / pxH),
+                size: Math.max(6, (Number(run?.fontSize) || 16) * (ptH / pxH)),
+              }
+            : null;
+        })
+        .filter(Boolean)
         .map(
           ({ line, x, y, size }) =>
             `BT\n/F1 ${size.toFixed(2)} Tf\n3 Tr\n1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm\n(${pdfEscape(line)}) Tj\nET\n`

@@ -1247,13 +1247,17 @@ test("buildPdfFromJpegPages generates a valid binary PDF 1.4 and printStorybookP
   const reader = globalThis.StoryboxBookReader;
   const fakeJpeg1 = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
   const fakeJpeg2 = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x11, 0xff, 0xd9]);
+  const longPdfLine = "A".repeat(120);
   const pdfBytes = reader.buildPdfFromJpegPages([
     {
       bytes: fakeJpeg1,
       width: 1275,
       height: 1650,
       accessibleText: "Storybook cover title",
-      textRuns: [{ text: "Storybook cover title", x: 100, y: 260, fontSize: 58 }],
+      textRuns: [
+        { text: "Storybook cover title", x: 100, y: 260, fontSize: 58 },
+        { text: longPdfLine, x: 100, y: 340, fontSize: 28 },
+      ],
     },
     { bytes: fakeJpeg2, width: 1275, height: 1650, accessibleText: "Chapter 1\nThe moon shone." },
   ]);
@@ -1267,6 +1271,7 @@ test("buildPdfFromJpegPages generates a valid binary PDF 1.4 and printStorybookP
   assert.ok(text.includes("3 Tr"));
   assert.ok(text.includes("(Storybook cover title) Tj"));
   assert.ok(text.includes("1 0 0 1 48.00 667.20 Tm"));
+  assert.equal((text.match(/1 0 0 1/g) || []).length, 2);
   assert.ok(text.includes("(The moon shone.) Tj"));
   assert.ok(text.endsWith("%%EOF\n"));
 
