@@ -312,6 +312,24 @@ async function readJsonOrError(response, fallbackMessage) {
   }
 }
 
+function storyContentDigest(story) {
+  if (!story) return "";
+  const canonical = JSON.stringify({
+    title: String(story.title || "").trim(),
+    visual_bible: String(story.visual_bible || "").trim(),
+    chapters: (story.chapters || []).map((ch) => ({
+      title: String(ch?.title || "").trim(),
+      text: String(ch?.text || "").trim(),
+    })),
+  });
+  let hash = 2166136261;
+  for (let i = 0; i < canonical.length; i += 1) {
+    hash ^= canonical.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `fnv1a:${(hash >>> 0).toString(16)}`;
+}
+
 const movieClipKey = (storyId, spreadIndex) => `${storyId}:clip:${spreadIndex}`;
 
 const saveLocalMovieClip = (storyId, spreadIndex, blob, provenance = null) =>
@@ -322,21 +340,21 @@ const saveLocalMovieClip = (storyId, spreadIndex, blob, provenance = null) =>
     )
   );
 
-const getLocalMovieClip = async (storyId, spreadIndex, expectedApprovalToken = null) => {
+const getLocalMovieClip = async (storyId, spreadIndex, expectedContentDigest = null) => {
   const record = await useMovieStore("readonly", (store) =>
     store.get(movieClipKey(storyId, spreadIndex))
   );
   if (!record) return null;
-  if (record instanceof Blob) return expectedApprovalToken ? null : record;
+  if (record instanceof Blob) return expectedContentDigest ? null : record;
   if (!(record.blob instanceof Blob)) return null;
-  if (expectedApprovalToken && record.approvalToken !== expectedApprovalToken) return null;
+  if (expectedContentDigest && record.contentDigest !== expectedContentDigest) return null;
   return record.blob;
 };
 
-async function getStoryMovieClips(storyId, count, expectedApprovalToken = null) {
+async function getStoryMovieClips(storyId, count, expectedContentDigest = null) {
   return Promise.all(
     Array.from({ length: count }, (_, index) =>
-      getLocalMovieClip(storyId, index, expectedApprovalToken).catch(() => null)
+      getLocalMovieClip(storyId, index, expectedContentDigest).catch(() => null)
     )
   );
 }
@@ -1029,7 +1047,7 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const { spreads } = getStoryDisplaySpreads(story);
   const heroShots = getStoryMovieShots(story, spreads);
   const heroSet = new Set(heroShots);
-  const savedClips = await getStoryMovieClips(story.id, spreads.length, story.approvalToken);
+  const savedClips = await getStoryMovieClips(story.id, spreads.length, storyContentDigest(story));
   if (state.currentStory?.id !== story.id) return;
   resumePendingMovieJobs(story).catch(() => {});
 
@@ -1176,7 +1194,6 @@ function showAudio(blob, story, message = "Ready to listen. Play it here or down
 }
 
 function invalidateApproval(message) {
-  const invalidatedId = state.currentStory?.id;
   state.currentStory = {
     ...state.currentStory,
     approved: false,
@@ -1187,9 +1204,6 @@ function invalidateApproval(message) {
     hasMovie: false,
     movieApproved: false,
   };
-  if (invalidatedId) {
-    deleteLocalStoryMovieClips(invalidatedId).catch(() => {});
-  }
   clearAudio();
   clearPreviewIllustrations();
   renderApproval(message);
@@ -1937,10 +1951,14 @@ $("#illustrate-button").addEventListener("click", async () => {
 
   try {
     const spreads = buildStorySpreads(story.chapters);
-    const existing = await getStoryIllustrations(story.id, spreads.length);
-    let painted = existing.filter(Boolean).length;
-    const pending = existing
-      .map((blob, index) => (blob ? null : index))
+    const existingRecords = await Promise.all(
+      spreads.map((_, index) => getLocalIllustrationRecord(story.id, index, "spreads").catch(() => null))
+    );
+    const needsRefresh = (record) =>
+      !record?.blob || (state.config.moviePilotEnabled && !record.illustrationToken);
+    let painted = existingRecords.filter((record) => !needsRefresh(record)).length;
+    const pending = existingRecords
+      .map((record, index) => (needsRefresh(record) ? index : null))
       .filter((index) => index !== null);
     let cursor = 0;
 
@@ -2066,8 +2084,12 @@ async function pollMovieJobToCompletion(story, spreadIndex, jobToken) {
       if (pollRes.ok && contentType.startsWith("video/")) {
         const clipBlob = await pollRes.blob();
         await saveLocalMovieClip(story.id, spreadIndex, clipBlob, {
-          approvalToken: story.approvalToken,
+          contentDigest: storyContentDigest(story),
           model: pollRes.headers.get("X-Storybox-Movie-Model") || "tbc/mischief-2",
+          resolution: "768p",
+          durationSeconds: 10,
+          costUsd: pollRes.headers.get("X-Storybox-Movie-Cost-Usd") || null,
+          spreadIndex,
           createdAt: new Date().toISOString(),
         });
         writePendingMovieJob(story.id, spreadIndex, null);
@@ -2099,10 +2121,11 @@ async function pollMovieJobToCompletion(story, spreadIndex, jobToken) {
 async function resumePendingMovieJobs(story) {
   if (!story?.id || !story.approved || !state.account) return;
   const jobs = readPendingMovieJobs();
+  const digest = storyContentDigest(story);
   const entries = Object.values(jobs).filter(
     (item) =>
       item?.storyId === story.id &&
-      item?.approvalToken === story.approvalToken &&
+      item?.contentDigest === digest &&
       typeof item?.jobToken === "string" &&
       Date.now() - Number(item.savedAt || 0) < 30 * 60 * 1000
   );
@@ -2167,7 +2190,7 @@ async function animateSingleMovieClip(story, spreadIndex, layout) {
     storyId: story.id,
     spreadIndex,
     jobToken,
-    approvalToken: story.approvalToken,
+    contentDigest: storyContentDigest(story),
     savedAt: Date.now(),
   });
   return pollMovieJobToCompletion(story, spreadIndex, jobToken);
@@ -2178,7 +2201,7 @@ async function runMovieClipBatch(story, targetIndices = null) {
   if (!state.account || !state.moviePilot?.eligible) return;
   const { layout, spreads } = getStoryDisplaySpreads(story);
   const heroShots = getStoryMovieShots(story, spreads);
-  const savedClips = await getStoryMovieClips(story.id, spreads.length, story.approvalToken);
+  const savedClips = await getStoryMovieClips(story.id, spreads.length, storyContentDigest(story));
   const queue = targetIndices
     ? targetIndices.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < spreads.length)
     : heroShots.filter((idx) => !savedClips[idx]);
@@ -2223,7 +2246,7 @@ async function runMovieClipBatch(story, targetIndices = null) {
   await Promise.all(Array.from({ length: concurrency }, () => worker()));
   state.creatingMovieStory = null;
 
-  const refreshedClips = await getStoryMovieClips(story.id, spreads.length, story.approvalToken);
+  const refreshedClips = await getStoryMovieClips(story.id, spreads.length, storyContentDigest(story));
   const anyReady = heroShots.some((idx) => Boolean(refreshedClips[idx]));
   if (anyReady && state.currentStory?.id === story.id) {
     state.currentStory = saveStory({
@@ -2256,7 +2279,7 @@ $("#approve-movie-button").addEventListener("click", async () => {
   if (!story?.approved || story.illustrationsApproved !== true) return;
   const { spreads } = getStoryDisplaySpreads(story);
   const heroShots = getStoryMovieShots(story, spreads);
-  const clips = await getStoryMovieClips(story.id, spreads.length, story.approvalToken);
+  const clips = await getStoryMovieClips(story.id, spreads.length, storyContentDigest(story));
   if (!heroShots.length || heroShots.some((idx) => !clips[idx])) {
     setStatus($("#movie-status"), "Finish every selected hero clip before approving the movie.");
     return;
@@ -2420,7 +2443,7 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
   });
   const heroSet = new Set(getStoryMovieShots(story, spreads));
   const clipBlobs = preferMovie
-    ? await getStoryMovieClips(story.id, spreads.length, story.approvalToken)
+    ? await getStoryMovieClips(story.id, spreads.length, storyContentDigest(story))
     : [];
   const movieUrls = clipBlobs.map((blob, index) => {
     if (!blob || !heroSet.has(index)) return null;

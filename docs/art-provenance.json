@@ -67,6 +67,21 @@
       "native_generation_px": "1152x864",
       "crop_px": "398x298",
       "model": "google/gemini-nano-banana-3"
+    },
+    {
+      "file": "static/art/storybox-preview-60s.mp4",
+      "poster": "static/art/storybox-preview-poster.jpg",
+      "captions": "static/art/storybox-preview-60s.vtt",
+      "scene_id": "TRAILER-60S",
+      "label": "Pippa & Bramble 60-second watercolor movie preview",
+      "duration_sec": 60,
+      "resolution": "1280x720 (encoded from 768p clips)",
+      "keyframe_model": "google/gemini-nano-banana-3",
+      "video_model": "tbc/mischief-2",
+      "narration_model": "google/gemini-3.8-flash-lite-tts",
+      "narration_voice": "Charon",
+      "provider_route": "OpenRouter",
+      "video_cost_usd": 1.2
     }
   ]
 }
