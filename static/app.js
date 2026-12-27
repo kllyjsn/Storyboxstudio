@@ -3508,23 +3508,7 @@ function updateReadAlongFromAudio() {
 
 function startNoAudioReadAlong(index) {
   stopReadAlongNoAudioTimer();
-  if (!modalState || modalState.hasAudio || !modalState.playing || !readAlongPreferred) return;
-  const reader = globalThis.StoryboxBookReader;
-  const sentences = modalState.currentSentences || [];
-  if (!reader || !sentences.length) return;
-  const stepSec = (modalState.autoAdvanceStepMs || 10000) / 1000;
-  const timings = reader.computeSentenceTimings(sentences, 0, stepSec);
-  const startedAt = performance.now();
-  applyReadAlongHighlightIndex(0);
-  readAlongNoAudioTimer = window.setInterval(() => {
-    if (!modalState || !modalState.playing || modalState.index !== index || !readAlongPreferred) {
-      stopReadAlongNoAudioTimer();
-      return;
-    }
-    const elapsed = (performance.now() - startedAt) / 1000;
-    const activeIdx = reader.activeSentenceIndexAtTime(timings, elapsed);
-    applyReadAlongHighlightIndex(activeIdx);
-  }, 180);
+  applyReadAlongHighlightIndex(-1);
 }
 
 function renderStorybookCaptionText(spread, index) {
