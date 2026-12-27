@@ -1920,9 +1920,16 @@ $("#story-form").addEventListener("submit", async (event) => {
         state.pendingFactoryPresetSignature === currentFactoryPresetSignature()
           ? state.pendingFactoryVisualBible
           : (() => {
-              const parts = [castVisualBible, activeSequel?.priorVisualBible, result.visual_bible].filter(Boolean);
-              const partBudget = Math.floor(598 / Math.max(1, parts.length));
-              return parts.map((part) => String(part).slice(0, partBudget)).join(" ").slice(0, 600);
+              const sources = [
+                { value: castVisualBible, weight: 3 },
+                { value: activeSequel?.priorVisualBible, weight: 1 },
+                { value: result.visual_bible, weight: 1 },
+              ].filter((source) => source.value);
+              const totalWeight = sources.reduce((sum, source) => sum + source.weight, 0);
+              return sources
+                .map((source) => clipVisualBibleSource(source.value, Math.floor((598 * source.weight) / totalWeight)))
+                .join(" ")
+                .slice(0, 600);
             })(),
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
@@ -4314,6 +4321,18 @@ function composeSelectedCharactersVisualBible(selected) {
     full.length <= perCharBudget ? full : `${full.slice(0, Math.max(12, perCharBudget - 1)).trimEnd()}…`
   );
   return `${compactPrefix}${items.join(" | ")}${compactSuffix}`.slice(0, 600);
+}
+
+function clipVisualBibleSource(value, budget) {
+  const text = String(value || "");
+  if (text.length <= budget) return text;
+  const items = text.split(" | ");
+  if (items.length < 2) return `${text.slice(0, Math.max(1, budget - 1)).trimEnd()}…`;
+  const perItem = Math.max(20, Math.floor((budget - (items.length - 1) * 3) / items.length));
+  return items
+    .map((item) => (item.length <= perItem ? item : `${item.slice(0, Math.max(8, perItem - 1)).trimEnd()}…`))
+    .join(" | ")
+    .slice(0, budget);
 }
 
 function revokeUrlSet(urlSet) {
