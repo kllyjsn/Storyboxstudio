@@ -3832,9 +3832,28 @@ $("#pdf-ready-modal")?.addEventListener("click", (event) => {
   if (event.target === event.currentTarget) closePdfReadyModal();
 });
 document.addEventListener("keydown", (event) => {
-  if (event.key === "Escape" && pdfReadyState) {
+  if (!pdfReadyState) return;
+  if (event.key === "Escape") {
     event.stopImmediatePropagation();
     closePdfReadyModal();
+    return;
+  }
+  if (event.key === "Tab") {
+    const focusable = [
+      ...$$("#pdf-ready-modal button, #pdf-ready-modal a[href]"),
+    ].filter((el) => !el.disabled && !el.classList.contains("hidden") && el.offsetParent !== null);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      first.focus();
+    }
   }
 });
 $("#pdf-ready-print")?.addEventListener("click", () => {
