@@ -1900,6 +1900,10 @@ $("#generate-another").addEventListener("click", () => {
   }
   const firstStoryGuide = $("#first-story-guide");
   if (firstStoryGuide) firstStoryGuide.hidden = true;
+  state.generationRecovery = null;
+  try {
+    sessionStorage.removeItem("storybox-generation-recovery");
+  } catch {}
   state.repeatSubmission = true;
   $("#story-form").requestSubmit();
 });
