@@ -546,3 +546,50 @@ test("movie-clip handler rejects unauthenticated callers with 401", async () => 
     else process.env.OPENROUTER_API_KEY = prevKey;
   }
 });
+
+test("getMoviePilotAccess exposes 3, 5, 8, and 10 minute movie lengths only to verified kllyjsn@gmail.com", async () => {
+  const prevKey = process.env.OPENROUTER_API_KEY;
+  const prevInvited = process.env.MOVIE_PILOT_INVITED_EMAILS;
+  process.env.OPENROUTER_API_KEY = "test-key";
+  process.env.MOVIE_PILOT_INVITED_EMAILS = "invited@example.com";
+  try {
+    const unlimitedAccess = await getMoviePilotAccess({
+      id: "user_kllyjsn_lengths",
+      email: "kllyjsn@gmail.com",
+      emailVerified: true,
+    });
+    assert.equal(unlimitedAccess.unlimited, true);
+    assert.deepEqual(unlimitedAccess.allowedMovieLengths, [3, 5, 8, 10]);
+
+    const invitedAccess = await getMoviePilotAccess({
+      id: "user_invited_lengths",
+      email: "invited@example.com",
+      emailVerified: true,
+    });
+    assert.equal(invitedAccess.unlimited, false);
+    assert.deepEqual(invitedAccess.allowedMovieLengths, []);
+
+    const guestAccess = await getMoviePilotAccess(null);
+    assert.deepEqual(guestAccess.allowedMovieLengths, []);
+  } finally {
+    if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = prevKey;
+    if (prevInvited === undefined) delete process.env.MOVIE_PILOT_INVITED_EMAILS;
+    else process.env.MOVIE_PILOT_INVITED_EMAILS = prevInvited;
+  }
+});
+
+test("sanitizeCloudStory preserves valid movieTargetMinutes (3, 5, 8, 10) and drops invalid lengths", () => {
+  const base = {
+    id: "story-lengths-1",
+    title: "The Moon Garden",
+    summary: "A gentle garden adventure.",
+    chapters: [{ title: "Chapter 1", text: "Milo planted starlight seeds." }],
+  };
+  for (const minutes of [3, 5, 8, 10]) {
+    const saved = sanitizeCloudStory({ ...base, movieTargetMinutes: minutes }, { approved: true });
+    assert.equal(saved.movieTargetMinutes, minutes);
+  }
+  const invalid = sanitizeCloudStory({ ...base, movieTargetMinutes: 99 }, { approved: true });
+  assert.equal(invalid.movieTargetMinutes, undefined);
+});

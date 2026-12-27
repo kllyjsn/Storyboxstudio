@@ -48,6 +48,8 @@ export function sanitizeCloudStory(value, trusted = {}) {
     )
       ? value.chapterAudioStarts.map((sec) => Math.round(sec * 1000) / 1000)
       : undefined;
+  const rawMovieMinutes = Number(value.movieTargetMinutes);
+  const movieTargetMinutes = ALLOWED_MINUTES.has(rawMovieMinutes) ? rawMovieMinutes : undefined;
   return {
     id: value.id,
     title,
@@ -61,6 +63,7 @@ export function sanitizeCloudStory(value, trusted = {}) {
     approvalToken: null,
     hasAudio: trusted.hasAudio === true,
     ...(chapterAudioStarts ? { chapterAudioStarts } : {}),
+    ...(movieTargetMinutes ? { movieTargetMinutes } : {}),
     createdAt: cleanString(value.createdAt, 40) || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
