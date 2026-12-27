@@ -2493,8 +2493,11 @@ async function exportApprovedMovieFile(story, statusEl) {
   const [clips, illustrations, audioBlob] = await Promise.all([
     getStoryMovieClips(story.id, spreads.length, digest),
     getStoryIllustrations(story.id, spreads.length, layout),
-    getStoryAudio(story.id).catch(() => null),
+    story.hasAudio ? getStoryAudio(story.id).catch(() => null) : Promise.resolve(null),
   ]);
+  if (story.hasAudio && !audioBlob) {
+    throw new Error("Narration audio could not be loaded for this story. Please try again or re-create audio first.");
+  }
   if (!heroShots.length || heroShots.some((idx) => !clips[idx])) {
     throw new Error("Re-animate missing hero scenes before exporting this movie.");
   }
@@ -2521,6 +2524,9 @@ async function exportApprovedMovieFile(story, statusEl) {
 
   let audioCtx = null;
   let audioSource = null;
+  let recorder = null;
+  let clipVideos = [];
+  let imageBitmaps = [];
   const mediaStream = canvas.captureStream(24);
   let totalDurationSec = Math.max(spreads.length * 10, getStoryMovieTargetMinutes(story) * 60);
 
@@ -2536,7 +2542,7 @@ async function exportApprovedMovieFile(story, statusEl) {
       dest.stream.getAudioTracks().forEach((track) => mediaStream.addTrack(track));
     }
 
-    const imageBitmaps = await Promise.all(
+    imageBitmaps = await Promise.all(
       spreads.map(async (_, idx) => {
         const blob = illustrations[idx];
         if (!blob) return null;
@@ -2547,7 +2553,7 @@ async function exportApprovedMovieFile(story, statusEl) {
         }
       })
     );
-    const clipVideos = await Promise.all(
+    clipVideos = await Promise.all(
       spreads.map(async (_, idx) => {
         const blob = heroSet.has(idx) ? clips[idx] : null;
         if (!blob) return null;
@@ -2567,7 +2573,7 @@ async function exportApprovedMovieFile(story, statusEl) {
 
     const starts = spreadStartTimes(spreads, totalDurationSec, story.chapterAudioStarts);
     const chunks = [];
-    const recorder = new MediaRecorder(mediaStream, { mimeType });
+    recorder = new MediaRecorder(mediaStream, { mimeType });
     const recordingDone = new Promise((resolve, reject) => {
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) chunks.push(event.data);
@@ -2637,8 +2643,6 @@ async function exportApprovedMovieFile(story, statusEl) {
       window.requestAnimationFrame(renderFrame);
     });
 
-    clipVideos.forEach((vid) => vid?.pause());
-    imageBitmaps.forEach((bmp) => bmp?.close?.());
     if (recorder.state !== "inactive") recorder.stop();
     await recordingDone;
 
@@ -2649,6 +2653,16 @@ async function exportApprovedMovieFile(story, statusEl) {
     exportedMovieCache.set(cacheKey, file);
     return { file, fromCache: false };
   } finally {
+    clipVideos.forEach((vid) => vid?.pause());
+    imageBitmaps.forEach((bmp) => bmp?.close?.());
+    if (recorder && recorder.state !== "inactive") {
+      try {
+        recorder.stop();
+      } catch {
+        // Already stopped
+      }
+    }
+    mediaStream.getTracks().forEach((track) => track.stop());
     if (audioSource) {
       try {
         audioSource.stop();
