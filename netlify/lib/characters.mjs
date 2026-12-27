@@ -25,6 +25,26 @@ export function validCharacterId(value) {
   return typeof value === "string" && /^[a-zA-Z0-9-]{1,80}$/.test(value);
 }
 
+const CHARACTER_PII_PATTERN =
+  /([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|https?:\/\/\S+|\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b)/i;
+const CHARACTER_ADDRESS_PATTERN =
+  /\b\d{2,5}\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+(?:\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+){0,2}\s+(?:street|st\.?|avenue|ave\.?|road|rd\.?|lane|ln\.?|drive|dr\.?|boulevard|blvd\.?|court|ct\.?|way)\b/i;
+const CHARACTER_SCHOOL_PATTERN =
+  /\b[A-Za-z][A-Za-z'.-]{1,24}(?:\s+[A-Za-z][A-Za-z'.-]{1,24}){0,2}\s+(?:elementary school|middle school|high school|preschool|pre-school|daycare|montessori|academy)\b/i;
+
+function assertNoChildIdentifiers(fields) {
+  const combined = fields.filter(Boolean).join(" ");
+  if (
+    CHARACTER_PII_PATTERN.test(combined) ||
+    CHARACTER_ADDRESS_PATTERN.test(combined) ||
+    CHARACTER_SCHOOL_PATTERN.test(combined)
+  ) {
+    throw new Error(
+      "Use only a first name or nickname and visual details — remove emails, phone numbers, links, home addresses, or school names."
+    );
+  }
+}
+
 export function sanitizeCharacter(value) {
   if (!value || typeof value !== "object" || !validCharacterId(value.id)) {
     throw new Error("A valid character ID is required.");
@@ -38,6 +58,7 @@ export function sanitizeCharacter(value) {
   const outfit = cleanString(value.outfit, 160);
   const palette = cleanString(value.palette, 120);
   const personality = cleanString(value.personality, 160);
+  assertNoChildIdentifiers([name, appearance, outfit, palette, personality]);
   return {
     id: value.id,
     name,
@@ -89,32 +110,37 @@ export function composeCharactersVisualBible(characters = [], maxLength = 600) {
   if (!valid.length) return "";
   const prefix = "Recurring cast — ";
   const suffix = ". Keep faces, outfits, proportions, and warm watercolor palette consistent in every scene.";
-  const budget = Math.max(80, maxLength - prefix.length - suffix.length);
-  const perCharBudget = Math.max(40, Math.floor((budget - (valid.length - 1) * 3) / valid.length));
-  const items = valid.map((c) => {
+  const fullItems = valid.map((c) => {
     const parts = [`${c.name} (${c.role || "character"}): ${c.appearance}`];
     if (c.outfit) parts.push(`wearing ${c.outfit}`);
     if (c.palette) parts.push(`palette: ${c.palette}`);
-    const full = parts.join("; ");
-    return full.length <= perCharBudget ? full : `${full.slice(0, Math.max(12, perCharBudget - 1)).trimEnd()}…`;
+    return parts.join("; ");
   });
+  const unclipped = `${prefix}${fullItems.join(" | ")}${suffix}`;
+  if (unclipped.length <= maxLength) return unclipped;
+  const budget = Math.max(80, maxLength - prefix.length - suffix.length);
+  const perCharBudget = Math.max(40, Math.floor((budget - (valid.length - 1) * 3) / valid.length));
+  const items = fullItems.map((full) =>
+    full.length <= perCharBudget ? full : `${full.slice(0, Math.max(12, perCharBudget - 1)).trimEnd()}…`
+  );
   return `${prefix}${items.join(" | ")}${suffix}`.slice(0, maxLength);
 }
 
 export function composeCharactersPromptSummary(characters = [], customCharacters = "", maxLength = 180) {
   const valid = (Array.isArray(characters) ? characters : []).filter((c) => c && c.name);
   const extra = cleanString(customCharacters, maxLength);
-  const totalSlots = valid.length + (extra ? 1 : 0);
-  if (!totalSlots) return "";
-  const perSlot = Math.max(18, Math.floor((maxLength - (totalSlots - 1) * 2) / totalSlots));
-  const parts = valid.map((c) => {
-    const full = c.personality ? `${c.name} (${c.personality})` : `${c.name} (${c.role || "friend"})`;
-    return full.length <= perSlot ? full : `${full.slice(0, Math.max(8, perSlot - 1)).trimEnd()}…`;
-  });
-  if (extra) {
-    parts.push(extra.length <= perSlot ? extra : `${extra.slice(0, Math.max(8, perSlot - 1)).trimEnd()}…`);
-  }
-  return parts.join("; ").slice(0, maxLength);
+  const rawParts = valid.map((c) =>
+    c.personality ? `${c.name} (${c.personality})` : `${c.name} (${c.role || "friend"})`
+  );
+  if (extra) rawParts.push(extra);
+  if (!rawParts.length) return "";
+  const unclipped = rawParts.join("; ");
+  if (unclipped.length <= maxLength) return unclipped;
+  const perSlot = Math.max(18, Math.floor((maxLength - (rawParts.length - 1) * 2) / rawParts.length));
+  return rawParts
+    .map((full) => (full.length <= perSlot ? full : `${full.slice(0, Math.max(8, perSlot - 1)).trimEnd()}…`))
+    .join("; ")
+    .slice(0, maxLength);
 }
 
 function characterKey(userId, characterId) {

@@ -834,4 +834,28 @@ test("Characters library sanitizes inputs, builds original portrait prompts, and
   });
   const unauthRes = await portraitHandler(unauthReq, {});
   assert.equal(unauthRes.status, 401);
+
+  assert.throws(
+    () =>
+      sanitizeCharacter({
+        id: "char-pii-1",
+        name: "Pippa",
+        appearance: "Goes to Oakridge Elementary School",
+      }),
+    /school names/i
+  );
+  assert.throws(
+    () =>
+      sanitizeCharacter({
+        id: "char-pii-2",
+        name: "Pippa",
+        appearance: "Lives at 421 Maple Street",
+      }),
+    /addresses/i
+  );
+  const shortCastLongExtra = composeCharactersPromptSummary(
+    [pippa],
+    "a tiny silver clockwork mouse who collects fallen autumn leaves by the quiet creek"
+  );
+  assert.match(shortCastLongExtra, /quiet creek/);
 });

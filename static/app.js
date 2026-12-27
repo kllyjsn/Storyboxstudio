@@ -1780,7 +1780,7 @@ $("#delete-cloud-library").addEventListener("click", async () => {
       "Wait for the current story to finish before deleting the cloud library.";
     return;
   }
-  if (!state.account || !window.confirm("Delete every cloud story, audio file, and saved family setup? Story copies saved on this device will remain.")) return;
+  if (!state.account || !window.confirm("Delete every cloud story, audio file, synced character, and saved family setup? Copies saved only on this device will remain.")) return;
   const status = $("#cloud-library-status");
   status.textContent = "Deleting cloud library…";
   const response = await fetch("/api/library", { method: "DELETE" });
@@ -1896,7 +1896,7 @@ $("#story-form").addEventListener("submit", async (event) => {
         state.pendingFactoryPresetSignature &&
         state.pendingFactoryPresetSignature === currentFactoryPresetSignature()
           ? state.pendingFactoryVisualBible
-          : castVisualBible || result.visual_bible || "",
+          : [castVisualBible, result.visual_bible].filter(Boolean).join(" ").slice(0, 600),
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       nickname: payload.nickname || "",
@@ -3933,17 +3933,18 @@ function getSelectedCastCharacters() {
 function composeSelectedCharactersPrompt(selected, extraText = "") {
   const valid = selected.filter((c) => c && c.name);
   const extra = String(extraText || "").trim();
-  const totalSlots = valid.length + (extra ? 1 : 0);
-  if (!totalSlots) return "";
-  const perSlot = Math.max(18, Math.floor((180 - (totalSlots - 1) * 2) / totalSlots));
-  const parts = valid.map((c) => {
-    const full = c.personality ? `${c.name} (${c.personality})` : `${c.name} (${c.role || "friend"})`;
-    return full.length <= perSlot ? full : `${full.slice(0, Math.max(8, perSlot - 1)).trimEnd()}…`;
-  });
-  if (extra) {
-    parts.push(extra.length <= perSlot ? extra : `${extra.slice(0, Math.max(8, perSlot - 1)).trimEnd()}…`);
-  }
-  return parts.join("; ").slice(0, 180);
+  const rawParts = valid.map((c) =>
+    c.personality ? `${c.name} (${c.personality})` : `${c.name} (${c.role || "friend"})`
+  );
+  if (extra) rawParts.push(extra);
+  if (!rawParts.length) return "";
+  const unclipped = rawParts.join("; ");
+  if (unclipped.length <= 180) return unclipped;
+  const perSlot = Math.max(18, Math.floor((180 - (rawParts.length - 1) * 2) / rawParts.length));
+  return rawParts
+    .map((full) => (full.length <= perSlot ? full : `${full.slice(0, Math.max(8, perSlot - 1)).trimEnd()}…`))
+    .join("; ")
+    .slice(0, 180);
 }
 
 function composeSelectedCharactersVisualBible(selected) {
@@ -3951,15 +3952,19 @@ function composeSelectedCharactersVisualBible(selected) {
   if (!valid.length) return "";
   const prefix = "Recurring cast — ";
   const suffix = ". Keep faces, outfits, proportions, and warm watercolor palette consistent in every scene.";
-  const budget = Math.max(80, 600 - prefix.length - suffix.length);
-  const perCharBudget = Math.max(40, Math.floor((budget - (valid.length - 1) * 3) / valid.length));
-  const items = valid.map((c) => {
+  const fullItems = valid.map((c) => {
     const details = [`${c.name} (${c.role || "character"}): ${c.appearance}`];
     if (c.outfit) details.push(`wearing ${c.outfit}`);
     if (c.palette) details.push(`palette: ${c.palette}`);
-    const full = details.join("; ");
-    return full.length <= perCharBudget ? full : `${full.slice(0, Math.max(12, perCharBudget - 1)).trimEnd()}…`;
+    return details.join("; ");
   });
+  const unclipped = `${prefix}${fullItems.join(" | ")}${suffix}`;
+  if (unclipped.length <= 600) return unclipped;
+  const budget = Math.max(80, 600 - prefix.length - suffix.length);
+  const perCharBudget = Math.max(40, Math.floor((budget - (valid.length - 1) * 3) / valid.length));
+  const items = fullItems.map((full) =>
+    full.length <= perCharBudget ? full : `${full.slice(0, Math.max(12, perCharBudget - 1)).trimEnd()}…`
+  );
   return `${prefix}${items.join(" | ")}${suffix}`.slice(0, 600);
 }
 
@@ -4043,8 +4048,11 @@ async function loadCharacters() {
         const cloudIds = new Set();
         for (const cloudChar of data.characters || []) {
           cloudIds.add(cloudChar.id);
-          const marked = { ...cloudChar, synced: true };
-          byId.set(cloudChar.id, marked);
+          const prev = byId.get(cloudChar.id);
+          if (prev && !prev.synced && String(prev.updatedAt || "") > String(cloudChar.updatedAt || "")) {
+            continue;
+          }
+          byId.set(cloudChar.id, { ...cloudChar, synced: true });
         }
         // Remove any previously selected IDs that were deleted on another device
         state.selectedCharacterIds = new Set(
@@ -4211,13 +4219,26 @@ async function renderCharactersGallery() {
     deleteBtn.textContent = "Delete";
     deleteBtn.addEventListener("click", async () => {
       if (!window.confirm(`Delete ${character.name} from your characters?`)) return;
+      if (state.account && character.synced) {
+        try {
+          const response = await fetch(`/api/characters?id=${encodeURIComponent(character.id)}`, {
+            method: "DELETE",
+          });
+          if (!response.ok) {
+            throw new Error(await readErrorMessage(response, "Cloud deletion failed."));
+          }
+        } catch (err) {
+          setStatus(
+            $("#character-form-status"),
+            err?.message || `Could not delete ${character.name} from your parent account. Please try again.`
+          );
+          return;
+        }
+      }
       state.characters = state.characters.filter((item) => item.id !== character.id);
       state.selectedCharacterIds.delete(character.id);
       writeLocalUnsyncedCharacters(state.characters);
       await deleteLocalCharacterPortrait(character.id).catch(() => {});
-      if (state.account) {
-        await fetch(`/api/characters?id=${encodeURIComponent(character.id)}`, { method: "DELETE" }).catch(() => {});
-      }
       if ($("#character-id")?.value === character.id) resetCharacterForm();
       await renderCreateCastPicker();
       await renderCharactersGallery();
