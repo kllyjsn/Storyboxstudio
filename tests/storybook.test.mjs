@@ -1248,8 +1248,8 @@ test("buildPdfFromJpegPages generates a valid binary PDF 1.4 and printStorybookP
   const fakeJpeg1 = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
   const fakeJpeg2 = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x11, 0xff, 0xd9]);
   const pdfBytes = reader.buildPdfFromJpegPages([
-    { bytes: fakeJpeg1, width: 1275, height: 1650 },
-    { bytes: fakeJpeg2, width: 1275, height: 1650 },
+    { bytes: fakeJpeg1, width: 1275, height: 1650, accessibleText: "Storybook cover title" },
+    { bytes: fakeJpeg2, width: 1275, height: 1650, accessibleText: "Chapter 1\nThe moon shone." },
   ]);
   assert.ok(pdfBytes instanceof Uint8Array);
   const text = Buffer.from(pdfBytes).toString("latin1");
@@ -1257,6 +1257,10 @@ test("buildPdfFromJpegPages generates a valid binary PDF 1.4 and printStorybookP
   assert.ok(text.includes("/Count 2 /Kids [3 0 R 6 0 R]"));
   assert.ok(text.includes("/Filter /DCTDecode /Length 8"));
   assert.ok(text.includes("/MediaBox [0 0 612 792]"));
+  assert.ok(text.includes("/BaseFont /Helvetica"));
+  assert.ok(text.includes("3 Tr"));
+  assert.ok(text.includes("(Storybook cover title) Tj"));
+  assert.ok(text.includes("(The moon shone.) Tj"));
   assert.ok(text.endsWith("%%EOF\n"));
 
   const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");

@@ -216,8 +216,25 @@
     pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
     const offsets = [0];
     const pageList = Array.isArray(pages) ? pages : [];
-    const totalObjs = 2 + pageList.length * 3;
+    const totalObjs = 3 + pageList.length * 3;
+    const fontObj = totalObjs;
     const kidRefs = pageList.map((_, idx) => `${3 + idx * 3} 0 R`).join(" ");
+
+    const pdfTextLines = (value) => {
+      const ascii = String(value || "")
+        .replace(/[“”]/g, '"')
+        .replace(/[‘’]/g, "'")
+        .replace(/[—–]/g, "-")
+        .replace(/…/g, "...")
+        .normalize("NFKD")
+        .replace(/[^\x20-\x7e\n]/g, "");
+      return ascii
+        .split(/\n+/)
+        .flatMap((line) => line.match(/.{1,110}(?:\s|$)|.{1,110}/g) || [""])
+        .map((line) => line.trim())
+        .filter(Boolean);
+    };
+    const pdfEscape = (value) => String(value).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
 
     offsets[1] = offset;
     pushStr("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
@@ -237,10 +254,16 @@
 
       offsets[pageObj] = offset;
       pushStr(
-        `${pageObj} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] /Resources << /XObject << /Im0 ${imageObj} 0 R >> >> /Contents ${contentObj} 0 R >>\nendobj\n`
+        `${pageObj} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] /Resources << /XObject << /Im0 ${imageObj} 0 R >> /Font << /F1 ${fontObj} 0 R >> >> /Contents ${contentObj} 0 R >>\nendobj\n`
       );
 
-      const streamStr = `q\n${ptW} 0 0 ${ptH} 0 0 cm\n/Im0 Do\nQ\n`;
+      const accessibleLines = pdfTextLines(page.accessibleText);
+      const textStream = accessibleLines.length
+        ? `BT\n/F1 10 Tf\n3 Tr\n36 ${Math.max(36, ptH - 36)} Td\n12 TL\n${accessibleLines
+            .map((line, lineIdx) => `${lineIdx ? "T*\n" : ""}(${pdfEscape(line)}) Tj`)
+            .join("\n")}\nET\n`
+        : "";
+      const streamStr = `q\n${ptW} 0 0 ${ptH} 0 0 cm\n/Im0 Do\nQ\n${textStream}`;
       offsets[contentObj] = offset;
       pushStr(
         `${contentObj} 0 obj\n<< /Length ${streamStr.length} >>\nstream\n${streamStr}endstream\nendobj\n`
@@ -253,6 +276,9 @@
       pushBytes(jpegBytes);
       pushStr("\nendstream\nendobj\n");
     });
+
+    offsets[fontObj] = offset;
+    pushStr(`${fontObj} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n`);
 
     const xrefOffset = offset;
     pushStr(`xref\n0 ${totalObjs + 1}\n`);
@@ -513,7 +539,14 @@
       pageW / 2,
       pageH - 120
     );
-    jpegPages.push({ bytes: await canvasToJpegBytes(canvas), width: pageW, height: pageH });
+    jpegPages.push({
+      bytes: await canvasToJpegBytes(canvas),
+      width: pageW,
+      height: pageH,
+      accessibleText: [title, summary, `${minutes}-minute family picture book`, `${totalPages} pages total`]
+        .filter(Boolean)
+        .join("\n"),
+    });
 
     // 2. Interior spread pages
     for (let idx = 0; idx < finalInteriorPages.length; idx += 1) {
@@ -570,7 +603,12 @@
       ctx.textAlign = "right";
       ctx.fillText(`Page ${idx + 2} of ${totalPages}`, pageW - margin, pageH - 72);
 
-      jpegPages.push({ bytes: await canvasToJpegBytes(canvas), width: pageW, height: pageH });
+      jpegPages.push({
+        bytes: await canvasToJpegBytes(canvas),
+        width: pageW,
+        height: pageH,
+        accessibleText: [`Chapter ${page.chapterNum}`, page.heading, ...page.lines].filter(Boolean).join("\n"),
+      });
     }
 
     // 3. Back page ("The End")
@@ -585,7 +623,12 @@
     ctx.fillStyle = "#6e6154";
     ctx.font = "italic 30px Georgia, serif";
     ctx.fillText("Made privately for our family with Storybox Studio", pageW / 2, pageH / 2 + 52);
-    jpegPages.push({ bytes: await canvasToJpegBytes(canvas), width: pageW, height: pageH });
+    jpegPages.push({
+      bytes: await canvasToJpegBytes(canvas),
+      width: pageW,
+      height: pageH,
+      accessibleText: "The End\nMade privately for our family with Storybox Studio",
+    });
 
     const pdfBytes = buildPdfFromJpegPages(jpegPages);
     return new Blob([pdfBytes], { type: "application/pdf" });
