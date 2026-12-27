@@ -5,6 +5,7 @@ import {
 } from "../lib/auth.mjs";
 import { getMoviePilotAccess } from "../lib/movie-pilot.mjs";
 import { jsonResponse } from "../lib/storybox.mjs";
+import { isYouTubeFactoryAdmin } from "../lib/youtube-factory.mjs";
 
 export default async (req) => {
   if (req.method !== "GET") return jsonResponse({ error: "Method not allowed." }, 405);
@@ -21,6 +22,7 @@ export default async (req) => {
       firstName: auth.user.firstName || "",
     },
     moviePilot,
+    youtubeFactoryAdmin: isYouTubeFactoryAdmin(auth.user),
   }), auth);
 };
 

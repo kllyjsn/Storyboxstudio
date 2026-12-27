@@ -20,6 +20,7 @@
       <button class="nav-link" data-view-link="library">My stories</button>
       <button class="nav-link" data-view-link="shop">Shop</button>
       <button class="nav-link" data-view-link="safety">Parent safety</button>
+      <button class="nav-link hidden" id="nav-factory-btn" data-view-link="factory">YouTube Factory</button>
     </nav>
     <div class="account-controls" id="account-controls" hidden>
       <a class="secondary-button compact button-link" id="sign-in-link" href="/auth/login">Parent sign in</a>
@@ -425,6 +426,19 @@
           <a href="/terms">Read prototype terms</a>
         </div>
       </div>
+    </section>
+
+    <section class="view" data-view="factory" id="view-factory">
+      <div class="library-header">
+        <div>
+          <p class="eyebrow">Admin Only · kllyjsn@gmail.com</p>
+          <h1>Storybox YouTube Episode Factory</h1>
+          <p id="factory-series-lede">Original 10-minute 1080p watercolor episodes for the Storybox Studio YouTube channel. Never uses private family stories.</p>
+        </div>
+        <div class="factory-meta-badges" id="factory-meta-badges"></div>
+      </div>
+      <div class="factory-status-line" id="factory-status" role="status" aria-live="polite"></div>
+      <div class="factory-episodes-grid" id="factory-episodes-grid"></div>
     </section>
   </main>
 

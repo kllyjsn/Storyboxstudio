@@ -10,6 +10,10 @@ const state = {
   configError: false,
   account: null,
   moviePilot: null,
+  youtubeFactoryAdmin: false,
+  youtubeFactoryCatalog: null,
+  pendingFactoryVisualBible: "",
+  pendingFactoryPresetSignature: "",
   preferences: null,
   cloudOwner: null,
   cloudStories: new Map(),
@@ -644,9 +648,13 @@ function escapeHtml(value) {
 }
 
 function showView(name) {
+  if (name === "factory" && !state.youtubeFactoryAdmin) {
+    name = "create";
+  }
   $$(".view").forEach((view) => view.classList.toggle("active", view.dataset.view === name));
   $$("[data-view-link]").forEach((link) => link.classList.toggle("active", link.dataset.viewLink === name));
   if (name === "library") renderLibrary();
+  if (name === "factory") loadYouTubeFactoryCatalog();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -1621,6 +1629,10 @@ async function loadAccount() {
     const result = await response.json();
     state.account = result.authenticated ? result.user : null;
     state.moviePilot = result.authenticated ? result.moviePilot || null : null;
+    state.youtubeFactoryAdmin = Boolean(result.authenticated && result.youtubeFactoryAdmin);
+    if (!state.youtubeFactoryAdmin) {
+      state.youtubeFactoryCatalog = null;
+    }
     if (state.account) {
       const cloudOwner = await accountFingerprint(state.account.id);
       state.cloudOwner = cloudOwner;
@@ -1638,6 +1650,8 @@ async function loadAccount() {
     } else {
       state.cloudOwner = null;
       state.moviePilot = null;
+      state.youtubeFactoryAdmin = false;
+      state.youtubeFactoryCatalog = null;
       try {
         const storedDraft = JSON.parse(localStorage.getItem("storybox-draft") || "null");
         if (storedDraft?._draftOwner && storedDraft._draftOwner !== "device") {
@@ -1652,6 +1666,7 @@ async function loadAccount() {
     accountError = true;
   }
   renderAccount();
+  updateYouTubeFactoryNav();
   if (accountError) {
     $("#library-description").textContent =
       "Parent account and cloud library could not be refreshed. Showing the last stories saved on this device.";
@@ -1854,6 +1869,11 @@ $("#story-form").addEventListener("submit", async (event) => {
     const storyPreferences = preferencePayload(form);
     const story = {
       ...result,
+      visual_bible:
+        state.pendingFactoryPresetSignature &&
+        state.pendingFactoryPresetSignature === currentFactoryPresetSignature()
+          ? state.pendingFactoryVisualBible
+          : result.visual_bible || "",
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       nickname: payload.nickname || "",
@@ -1862,6 +1882,8 @@ $("#story-form").addEventListener("submit", async (event) => {
       hasIllustrations: false,
       _familyPreferences: state.account ? storyPreferences : undefined,
     };
+    state.pendingFactoryVisualBible = "";
+    state.pendingFactoryPresetSignature = "";
     const wasRepeat = state.repeatSubmission;
     state.repeatSubmission = false;
     trackPilotEvent("story_created");
@@ -3695,6 +3717,135 @@ async function renderLibrary() {
       if (container) container.textContent = "Saved audio could not be opened on this device.";
     }
   }));
+}
+
+function updateYouTubeFactoryNav() {
+  const navBtn = $("#nav-factory-btn");
+  if (!navBtn) return;
+  navBtn.classList.toggle("hidden", !state.youtubeFactoryAdmin);
+  if (!state.youtubeFactoryAdmin && $('.view[data-view="factory"]')?.classList.contains("active")) {
+    showView("create");
+  }
+}
+
+async function loadYouTubeFactoryCatalog() {
+  const statusEl = $("#factory-status");
+  const gridEl = $("#factory-episodes-grid");
+  if (!state.youtubeFactoryAdmin || !statusEl || !gridEl) return;
+  if (state.youtubeFactoryCatalog) {
+    renderYouTubeFactory(state.youtubeFactoryCatalog);
+    return;
+  }
+  statusEl.textContent = "Loading Pippa & Bramble Season 1 factory catalog…";
+  try {
+    const response = await fetch("/api/youtube-factory");
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(data.error || "Unable to load YouTube Factory.");
+    }
+    state.youtubeFactoryCatalog = data;
+    statusEl.textContent = `Ready · ${data.episodes.length} original ${data.targetMinutes}-min episodes · ${data.estimatedCostRangeUsd} per 1080p episode (actual measured cost logged in manifest.json).`;
+    renderYouTubeFactory(data);
+  } catch (err) {
+    statusEl.textContent = err.message || "Unable to load YouTube Factory.";
+  }
+}
+
+function renderYouTubeFactory(catalog) {
+  const badgesEl = $("#factory-meta-badges");
+  const gridEl = $("#factory-episodes-grid");
+  if (!badgesEl || !gridEl) return;
+  badgesEl.innerHTML = [
+    `<span class="movie-shot-pill ready">${escapeHtml(catalog.seriesTitle)} · Season 1</span>`,
+    `<span class="movie-shot-pill">${escapeHtml(String(catalog.targetBeats))} beats · ${escapeHtml(String(catalog.targetBridges))} bridges</span>`,
+    `<span class="movie-shot-pill">${escapeHtml(catalog.estimatedCostRangeUsd)}</span>`,
+  ].join("");
+
+  gridEl.innerHTML = (catalog.episodes || [])
+    .map(
+      (ep) => `
+      <article class="factory-episode-card">
+        <p class="eyebrow">Episode ${escapeHtml(String(ep.episode_number))} · ${escapeHtml(ep.mood)} → ${escapeHtml(ep.ending_mood)}</p>
+        <h2>${escapeHtml(ep.title)}</h2>
+        <p>${escapeHtml(ep.premise)}</p>
+        <ol class="factory-acts-list">
+          ${(ep.acts || []).map((act) => `<li>${escapeHtml(act)}</li>`).join("")}
+        </ol>
+        <code class="factory-cli-code">${escapeHtml(ep.cliCommand)}</code>
+        <div class="factory-episode-actions">
+          <button type="button" class="primary-button compact" data-factory-launch="${escapeHtml(ep.id)}">Load 10-min Episode into Studio</button>
+          <button type="button" class="secondary-button compact" data-factory-copy="${escapeHtml(ep.cliCommand)}">Copy 1080p CLI</button>
+        </div>
+      </article>
+    `
+    )
+    .join("");
+
+  gridEl.querySelectorAll("[data-factory-launch]").forEach((btn) => {
+    btn.addEventListener("click", () => launchFactoryEpisodeInStudio(btn.dataset.factoryLaunch));
+  });
+  gridEl.querySelectorAll("[data-factory-copy]").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const cmd = btn.dataset.factoryCopy || "";
+      try {
+        await navigator.clipboard.writeText(cmd);
+        $("#factory-status").textContent = "Copied 1080p FFmpeg Factory CLI command to clipboard.";
+      } catch {
+        $("#factory-status").textContent = `Copy command: ${cmd}`;
+      }
+    });
+  });
+}
+
+async function launchFactoryEpisodeInStudio(episodeId) {
+  const statusEl = $("#factory-status");
+  if (!state.youtubeFactoryAdmin || !episodeId) return;
+  statusEl.textContent = "Loading episode preset into Storybox Studio…";
+  try {
+    const response = await fetch("/api/youtube-factory", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ episodeId }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data.preset) {
+      throw new Error(data.error || "Could not load episode preset.");
+    }
+    const p = data.preset;
+    $("#nickname").value = p.nickname || "Pippa";
+    $("#age").value = p.age || "6-7";
+    $("#interests").value = p.interests || "";
+    $("#characters").value = p.characters || "";
+    $("#lesson").value = p.lesson || "";
+    const moodInput = document.querySelector(`input[name="mood"][value="${CSS.escape(p.mood)}"]`);
+    if (moodInput) moodInput.checked = true;
+    const minInput = document.querySelector(`input[name="minutes"][value="${CSS.escape(String(p.minutes))}"]`);
+    if (minInput) minInput.checked = true;
+    state.pendingFactoryVisualBible = p.visualBible || "";
+    state.pendingFactoryPresetSignature = currentFactoryPresetSignature();
+    if ($("#visual-bible")) $("#visual-bible").value = p.visualBible || "";
+    showView("create");
+    setStatus(
+      $("#form-status"),
+      `Loaded YouTube Factory Episode ${p.episodeNumber} (${p.title}) as a 10-minute Studio preset. Confirm parent checkbox and click Create story.`
+    );
+  } catch (err) {
+    statusEl.textContent = err.message || "Could not load episode preset.";
+  }
+}
+
+function currentFactoryPresetSignature() {
+  const checkedMood = document.querySelector('input[name="mood"]:checked')?.value || "";
+  const checkedMinutes = document.querySelector('input[name="minutes"]:checked')?.value || "";
+  return JSON.stringify([
+    $("#nickname")?.value || "",
+    $("#age")?.value || "",
+    $("#interests")?.value || "",
+    $("#characters")?.value || "",
+    $("#lesson")?.value || "",
+    checkedMood,
+    checkedMinutes,
+  ]);
 }
 
 async function initialize() {

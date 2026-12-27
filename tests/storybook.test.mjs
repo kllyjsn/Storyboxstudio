@@ -717,3 +717,28 @@ test("buildMovieClipPrompt generates non-looping scene-to-scene transition promp
   assert.match(bridgePrompt, /without looping or sudden cuts/i);
   assert.match(bridgePrompt, /Flowing naturally into the next scene: Bramble waited/);
 });
+
+test("YouTube Factory admin access is strictly restricted to kllyjsn@gmail.com", async () => {
+  const {
+    isYouTubeFactoryAdmin,
+    getFactorySeriesCatalog,
+    buildStudioPresetForEpisode,
+  } = await import("../netlify/lib/youtube-factory.mjs");
+
+  assert.equal(isYouTubeFactoryAdmin({ email: "kllyjsn@gmail.com" }), true);
+  assert.equal(isYouTubeFactoryAdmin({ email: " KLLYJSN@GMAIL.COM " }), true);
+  assert.equal(isYouTubeFactoryAdmin({ email: "other@example.com" }), false);
+  assert.equal(isYouTubeFactoryAdmin(null), false);
+
+  const catalog = getFactorySeriesCatalog();
+  assert.equal(catalog.episodes.length, 5);
+  assert.equal(catalog.targetMinutes, 10);
+
+  const preset = buildStudioPresetForEpisode("ep01-red-paper-boat");
+  assert.equal(preset.minutes, 10);
+  assert.equal(preset.age, "6-7");
+  assert.equal(preset.nickname, "Pippa");
+  assert.ok(preset.interests.length <= 240);
+  assert.match(preset.interests, /Twilight Lantern Pond & Bedtime Home/);
+  assert.equal(buildStudioPresetForEpisode("unknown-ep"), null);
+});
