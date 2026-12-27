@@ -372,7 +372,7 @@ h1, h2, h3 { line-height: 1.12; }
   box-shadow: var(--shadow);
 }
 
-.story-form { padding: 34px; }
+.story-form { padding: 34px; scroll-margin-top: 88px; }
 .preview-panel { align-self: start; min-height: 530px; padding: 34px; }
 
 .saved-preferences-panel {
