@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 import { getStore } from "@netlify/blobs";
+import { deleteAllCloudCharacters } from "./characters.mjs";
 
 const STORY_STORE = "storybox-family-stories";
 const AUDIO_STORE = "storybox-family-audio";
 const PREFERENCES_STORE = "storybox-family-preferences";
-const ALLOWED_AGES = new Set(["2-3", "4-5", "6-7", "8-10"]);
+const ALLOWED_AGES = new Set(["1-2", "2-3", "4-5", "6-7", "8-10"]);
 const ALLOWED_MOODS = new Set(["gentle adventure", "cozy and sleepy", "silly and playful"]);
 const ALLOWED_MINUTES = new Set([3, 5, 8, 10]);
 
@@ -50,6 +51,16 @@ export function sanitizeCloudStory(value, trusted = {}) {
       : undefined;
   const rawMovieMinutes = Number(value.movieTargetMinutes);
   const movieTargetMinutes = ALLOWED_MINUTES.has(rawMovieMinutes) ? rawMovieMinutes : undefined;
+  const characterIds = Array.isArray(value.characterIds)
+    ? value.characterIds
+        .map((id) => cleanString(id, 64))
+        .filter(Boolean)
+        .slice(0, 4)
+    : undefined;
+  const seriesId = cleanString(value.seriesId, 64) || undefined;
+  const seriesTitle = cleanString(value.seriesTitle, 100) || undefined;
+  const parsedPart = Number.parseInt(String(value.partNumber ?? ""), 10);
+  const partNumber = Number.isInteger(parsedPart) && parsedPart >= 1 && parsedPart <= 50 ? parsedPart : undefined;
   return {
     id: value.id,
     title,
@@ -64,6 +75,10 @@ export function sanitizeCloudStory(value, trusted = {}) {
     hasAudio: trusted.hasAudio === true,
     ...(chapterAudioStarts ? { chapterAudioStarts } : {}),
     ...(movieTargetMinutes ? { movieTargetMinutes } : {}),
+    ...(characterIds?.length ? { characterIds } : {}),
+    ...(seriesId ? { seriesId } : {}),
+    ...(seriesTitle ? { seriesTitle } : {}),
+    ...(partNumber ? { partNumber } : {}),
     createdAt: cleanString(value.createdAt, 40) || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
@@ -159,6 +174,7 @@ export async function deleteCloudLibrary(userId) {
     ...stories.blobs.map(({ key }) => storiesStore().delete(key)),
     ...audio.blobs.map(({ key }) => audioStore().delete(key)),
     preferencesStore().delete(userPrefix(userId)),
+    deleteAllCloudCharacters(userId),
   ]);
 }
 

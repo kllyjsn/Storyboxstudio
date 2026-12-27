@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import {
+  ALLOWED_AGES,
   buildIllustrationPrompt,
+  buildStoryPrompt,
   buildStorySpreads,
   issueApprovalToken,
   parseModelJsonObject,
@@ -29,7 +31,41 @@ import {
 import movieClipHandler from "../netlify/functions/movie-clip.mjs";
 import illustrateChapter from "../netlify/functions/illustrate-chapter.mjs";
 import narrateStory from "../netlify/functions/narrate.mjs";
-import pilotMetrics, { ALLOWED_PILOT_EVENTS } from "../netlify/functions/pilot-metrics.mjs";
+import pilotMetrics, {
+  ALLOWED_PILOT_EVENTS,
+  conversionRate,
+  hashVisitorId,
+  readDashboardData,
+  recordMetricEvent,
+} from "../netlify/functions/pilot-metrics.mjs";
+
+test("one-to-two-year-old stories use toddler-safe rhythm and simple language guidance", () => {
+  assert.equal(ALLOWED_AGES.has("1-2"), true);
+  const prompt = buildStoryPrompt({
+    nickname: "",
+    age: "1-2",
+    interests: "a yellow duck and bath bubbles",
+    characters: "a small duck",
+    lesson: "feeling safe at bedtime",
+    mood: "cozy and sleepy",
+    minutes: 3,
+    targetWords: 390,
+  });
+  assert.match(prompt, /simple concrete words and sentences under 10 words/);
+  assert.match(prompt, /Repeat one warm refrain/);
+  assert.match(prompt, /Avoid suspense, separation, villains/);
+});
+
+test("approval starts missing media automatically and generation uses branded book art", () => {
+  const appSource = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const htmlSource = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  assert.match(htmlSource, /Approve story &amp; create book/);
+  assert.match(htmlSource, /class="story-making-book"/);
+  assert.match(htmlSource, /src="\/art\/s6-bedtime-story\.webp"/);
+  assert.match(appSource, /function startApprovedStoryMedia\(story\)/);
+  assert.match(appSource, /if \(createAudio\) \$\("#narrate-button"\)\.click\(\)/);
+  assert.match(appSource, /if \(createIllustrations\) \$\("#illustrate-button"\)\.click\(\)/);
+});
 
 test("buildIllustrationPrompt uses only parent-approved story text and child-safe rules", () => {
   const prompt = buildIllustrationPrompt({
@@ -127,6 +163,14 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_created"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("storybook_illustrated"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("video_interest_yes"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("landing_visit"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("create_opened"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_submitted"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("seven_day_return"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("onboarding_recipe_used"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("generation_failed"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_feedback_positive"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_feedback_negative"));
 
   const crossOrigin = await pilotMetrics(
     new Request("https://storybox.example/api/pilot-metrics", {
@@ -168,6 +212,137 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   assert.equal(duplicateVote.status, 200);
   const dupBody = await duplicateVote.json();
   assert.equal(dupBody.alreadyCounted, true);
+
+  assert.equal(conversionRate(5, 0), 0);
+  assert.equal(conversionRate(1, 3), 33.3);
+  assert.equal(conversionRate(25, 100), 25);
+
+  const rawVisitor = "550e8400-e29b-41d4-a716-446655440000";
+  const hashedVisitor = hashVisitorId(rawVisitor);
+  assert.match(hashedVisitor, /^[a-f0-9]{64}$/);
+  assert.notEqual(hashedVisitor, rawVisitor);
+  assert.equal(hashedVisitor, hashVisitorId(rawVisitor));
+
+  const prevClientId = process.env.WORKOS_CLIENT_ID;
+  const prevApiKey = process.env.WORKOS_API_KEY;
+  const prevCookieSecret = process.env.WORKOS_COOKIE_PASSWORD;
+  try {
+    delete process.env.WORKOS_CLIENT_ID;
+    delete process.env.WORKOS_API_KEY;
+    delete process.env.WORKOS_COOKIE_PASSWORD;
+    const authDisabledRes = await pilotMetrics(
+      new Request("https://storybox.example/api/pilot-metrics", { method: "GET" })
+    );
+    assert.equal(authDisabledRes.status, 503);
+
+    process.env.WORKOS_CLIENT_ID = "client_test_123";
+    process.env.WORKOS_API_KEY = "sk_test_123";
+    process.env.WORKOS_COOKIE_PASSWORD = "a".repeat(32);
+    const unauthDashboardRes = await pilotMetrics(
+      new Request("https://storybox.example/api/pilot-metrics", { method: "GET" })
+    );
+    assert.equal(unauthDashboardRes.status, 401);
+  } finally {
+    if (prevClientId === undefined) delete process.env.WORKOS_CLIENT_ID;
+    else process.env.WORKOS_CLIENT_ID = prevClientId;
+    if (prevApiKey === undefined) delete process.env.WORKOS_API_KEY;
+    else process.env.WORKOS_API_KEY = prevApiKey;
+    if (prevCookieSecret === undefined) delete process.env.WORKOS_COOKIE_PASSWORD;
+    else process.env.WORKOS_COOKIE_PASSWORD = prevCookieSecret;
+  }
+
+  // Real-data funnel recording, CAS concurrency, rollback on write failure, and dashboard read
+  const blobs = new Map();
+  let version = 0;
+  let failKeyOnce = null;
+  const memStore = {
+    async get(key) {
+      return blobs.has(key) ? structuredClone(blobs.get(key).data) : null;
+    },
+    async getWithMetadata(key) {
+      if (!blobs.has(key)) return null;
+      const entry = blobs.get(key);
+      return { data: structuredClone(entry.data), etag: entry.etag, metadata: {} };
+    },
+    async set(key, value, opts = {}) {
+      if (opts.onlyIfNew && blobs.has(key)) return { modified: false };
+      if (opts.onlyIfMatch && blobs.get(key)?.etag !== opts.onlyIfMatch) return { modified: false };
+      const etag = `v${++version}`;
+      blobs.set(key, { data: value, etag });
+      return { modified: true, etag };
+    },
+    async setJSON(key, value, opts = {}) {
+      if (failKeyOnce === key) {
+        failKeyOnce = null;
+        throw new Error("Simulated write outage");
+      }
+      return this.set(key, structuredClone(value), opts);
+    },
+    async delete(key) {
+      blobs.delete(key);
+    },
+  };
+
+  const day = new Date("2026-12-27T12:00:00.000Z");
+  const visitorA = "550e8400-e29b-41d4-a716-446655440001";
+  const visitorB = "550e8400-e29b-41d4-a716-446655440002";
+  await Promise.all([
+    recordMetricEvent(memStore, "landing_visit", visitorA, day),
+    recordMetricEvent(memStore, "landing_visit", visitorB, day),
+  ]);
+  // Repeat visit from visitorA should increment totals but not unique visits
+  await recordMetricEvent(memStore, "landing_visit", visitorA, day);
+  await recordMetricEvent(memStore, "story_created", visitorA, day);
+
+  // If unique/totals write fails after marking visitorB, rollback lets retry succeed
+  failKeyOnce = "unique/totals";
+  await assert.rejects(() => recordMetricEvent(memStore, "story_approved", visitorB, day));
+  await recordMetricEvent(memStore, "story_approved", visitorB, day);
+
+  const dashboard = await readDashboardData(memStore, day);
+  assert.equal(dashboard.totals.landing_visit, 3);
+  assert.equal(dashboard.unique.landing_visit, 2);
+  assert.equal(dashboard.unique.story_created, 1);
+  assert.equal(dashboard.unique.story_approved, 1);
+  assert.equal(dashboard.conversions.visitToStory, 50);
+  assert.equal(dashboard.conversions.visitToApproval, 50);
+
+  await recordMetricEvent(memStore, "story_feedback_positive", visitorA, day);
+  assert.equal((await readDashboardData(memStore, day)).totals.story_feedback_positive, 1);
+
+  // Server-side visitor markers must be domain-separated per event and per day
+  const markerKeys = [...blobs.keys()].filter((k) => k.startsWith("unique/landing_visit/") || k.startsWith("unique/story_created/") || k.startsWith("daily-unique/"));
+  const markerHashes = markerKeys.map((k) => k.split("/").pop());
+  assert.equal(new Set(markerHashes).size, markerHashes.length);
+
+  // Storage read failure must reject instead of returning empty funnel data
+  const brokenStore = {
+    async get() {
+      throw new Error("Blob store unavailable");
+    },
+  };
+  await assert.rejects(() => readDashboardData(brokenStore, day));
+});
+
+test("first-story onboarding, recovery, feedback, and accessibility controls are present", () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
+
+  assert.match(html, /class="skip-link"/);
+  assert.match(html, /data-story-spark="moon"/);
+  assert.match(html, /id="generation-progress" role="progressbar"/);
+  assert.match(html, /id="generation-recovery"/);
+  assert.match(html, /data-story-feedback="positive"/);
+  assert.match(app, /function applyFirstStorySpark/);
+  assert.match(app, /trackPilotEvent\("generation_failed"\)/);
+  assert.match(app, /JSON\.stringify\(\{\s*event:\s*`story_feedback_\$\{feedback\}`\s*\}\)/);
+  assert.doesNotMatch(
+    app,
+    /startWritingStudio\(\);\s*if \(state\.currentStory\) invalidateApproval/
+  );
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(css, /button:focus-visible/);
 });
 
 test("buildStorySpreads splits chapters into 2-3 balanced scenes capped at 12", () => {
@@ -741,4 +916,328 @@ test("YouTube Factory admin access is strictly restricted to kllyjsn@gmail.com",
   assert.ok(preset.interests.length <= 240);
   assert.match(preset.interests, /Twilight Lantern Pond & Bedtime Home/);
   assert.equal(buildStudioPresetForEpisode("unknown-ep"), null);
+});
+
+test("Characters library sanitizes inputs, builds original portrait prompts, and composes bounded visual guides", async () => {
+  const {
+    sanitizeCharacter,
+    buildCharacterPortraitPrompt,
+    composeCharactersVisualBible,
+    composeCharactersPromptSummary,
+  } = await import("../netlify/lib/characters.mjs");
+
+  const pippa = sanitizeCharacter({
+    id: "char-pippa-1",
+    name: "  Pippa  ",
+    role: "Child hero",
+    appearance: "Six-year-old girl with curly chestnut hair and rosy cheeks",
+    outfit: "Ochre beanie and sage cardigan",
+    palette: "Honey gold and moss green",
+    personality: "Curious and kind",
+    hasPortrait: true,
+  });
+  assert.equal(pippa.name, "Pippa");
+  assert.equal(pippa.role, "Child hero");
+  assert.equal(pippa.hasPortrait, true);
+
+  assert.throws(() => sanitizeCharacter({ id: "bad id!", name: "Pippa", appearance: "Curly hair" }), /valid character ID/i);
+  assert.throws(() => sanitizeCharacter({ id: "char-2", name: "", appearance: "Curly hair" }), /name/i);
+  assert.throws(() => sanitizeCharacter({ id: "char-3", name: "Bramble", appearance: "" }), /looks like/i);
+
+  const portraitPrompt = buildCharacterPortraitPrompt(pippa);
+  assert.match(portraitPrompt, /Pippa \(child hero\)/);
+  assert.match(portraitPrompt, /Ochre beanie and sage cardigan/);
+  assert.match(portraitPrompt, /No text, letters/i);
+
+  const bramble = sanitizeCharacter({
+    id: "char-bramble-1",
+    name: "Bramble",
+    role: "Animal companion",
+    appearance: "Scruffy warm-brown terrier puppy",
+    outfit: "Red neckerchief",
+    personality: "Loyal and bouncy",
+  });
+  const guide = composeCharactersVisualBible([pippa, bramble]);
+  assert.ok(guide.length <= 600);
+  assert.match(guide, /Pippa/);
+  assert.match(guide, /Bramble/);
+  assert.match(guide, /Red neckerchief/);
+
+  const summary = composeCharactersPromptSummary([pippa, bramble], "a shy lantern owl");
+  assert.ok(summary.length <= 180);
+  assert.match(summary, /Pippa \(Curious and kind\)/);
+  assert.match(summary, /a shy lantern owl/);
+
+  const longCast = [1, 2, 3, 4].map((n) =>
+    sanitizeCharacter({
+      id: `char-long-${n}`,
+      name: `Hero${n}`,
+      role: "Child hero",
+      appearance: "A wonderfully detailed storybook character with rosy cheeks, warm expressive eyes, and soft curly hair",
+      outfit: "Hand-knitted golden sweater, bright scarf, sturdy boots, and a satchel",
+      palette: "Warm ochre, sage green, twilight blue, cream paper",
+      personality: "Thoughtful, curious, brave, gentle, and inventive",
+      hasPortrait: true,
+      portraitStale: n === 1,
+      portraitModel: "google/gemini-2.5-flash-image",
+      portraitGeneratedAt: "2026-12-27T11:30:00.000Z",
+    })
+  );
+  assert.equal(longCast[0].portraitStale, true);
+  assert.equal(longCast[0].portraitModel, "google/gemini-2.5-flash-image");
+
+  const multiBible = composeCharactersVisualBible(longCast);
+  assert.ok(multiBible.length <= 600);
+  for (const n of [1, 2, 3, 4]) {
+    assert.match(multiBible, new RegExp(`Hero${n}`));
+  }
+  const multiSummary = composeCharactersPromptSummary(longCast, "moonlit fireflies");
+  assert.ok(multiSummary.length <= 180);
+  for (const n of [1, 2, 3, 4]) {
+    assert.match(multiSummary, new RegExp(`Hero${n}`));
+  }
+  assert.match(multiSummary, /moonlit/);
+
+  const { default: portraitHandler } = await import("../netlify/functions/character-portrait.mjs");
+  const unauthReq = new Request("https://storybox-studio.netlify.app/api/character-portrait", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: "https://storybox-studio.netlify.app",
+    },
+    body: JSON.stringify({ character: pippa }),
+  });
+  const unauthRes = await portraitHandler(unauthReq, {});
+  assert.equal(unauthRes.status, 401);
+
+  assert.throws(
+    () =>
+      sanitizeCharacter({
+        id: "char-pii-1",
+        name: "Pippa",
+        appearance: "Goes to Oakridge Elementary School",
+      }),
+    /school names/i
+  );
+  assert.throws(
+    () =>
+      sanitizeCharacter({
+        id: "char-pii-2",
+        name: "Pippa",
+        appearance: "Lives at 421 Maple Street",
+      }),
+    /addresses/i
+  );
+  const preschoolHero = sanitizeCharacter({
+    id: "char-luna-1",
+    name: "Luna",
+    appearance: "Preschool-age girl who is too young for preschool with freckles and curly hair",
+    portraitUrl: "/art/characters/pippa.webp",
+  });
+  assert.equal(preschoolHero.name, "Luna");
+  assert.equal(preschoolHero.portraitUrl, "/art/characters/pippa.webp");
+  assert.equal(preschoolHero.hasPortrait, true);
+  const badUrlChar = sanitizeCharacter({
+    id: "char-bad-url",
+    name: "Milo",
+    appearance: "Red fox kit in a striped scarf",
+    portraitUrl: "https://evil.example.com/fox.png",
+  });
+  assert.equal(badUrlChar.portraitUrl, "");
+  const shortCastLongExtra = composeCharactersPromptSummary(
+    [pippa],
+    "a tiny silver clockwork mouse who collects fallen autumn leaves by the quiet creek"
+  );
+  assert.match(shortCastLongExtra, /quiet creek/);
+  const fourStarters = [
+    {
+      name: "Pippa",
+      role: "Child hero",
+      appearance: "6yo girl, curly chestnut hair, rosy cheeks",
+      outfit: "ochre beanie, sage cardigan, overalls, brass compass",
+      palette: "honey gold & moss",
+    },
+    {
+      name: "Bramble",
+      role: "Animal companion",
+      appearance: "scruffy brown terrier puppy, floppy ears",
+      outfit: "terracotta-red neckerchief",
+      palette: "warm brown & terracotta",
+    },
+    {
+      name: "Barnaby",
+      role: "Wise guide",
+      appearance: "round speckled tawny owl",
+      outfit: "brass spectacles, blue scarf, glowing lantern",
+      palette: "twilight blue & amber",
+    },
+    {
+      name: "Milo",
+      role: "Playful sidekick",
+      appearance: "little russet fox kit, cream-tipped tail",
+      outfit: "green-striped scarf, rolled treasure map",
+      palette: "autumn russet & pine",
+    },
+  ];
+  const fourStarterGuide = composeCharactersVisualBible(fourStarters);
+  assert.ok(fourStarterGuide.length <= 600);
+  assert.match(fourStarterGuide, /terracotta-red neckerchief/i);
+  assert.match(fourStarterGuide, /honey gold & moss/i);
+  assert.match(fourStarterGuide, /twilight blue & amber/i);
+  assert.match(fourStarterGuide, /autumn russet & pine/i);
+});
+test("Visual Character Lock, Story Series sequels, and cloud metadata sanitize safely", async () => {
+  const { sanitizeCharacterReferences, sanitizeSeriesContext, buildStoryPrompt } = await import(
+    "../netlify/lib/storybox.mjs"
+  );
+  const { sanitizeCloudStory } = await import("../netlify/lib/cloud-library.mjs");
+
+  const validRefs = sanitizeCharacterReferences([
+    { name: "Pippa", image_data_url: "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=" },
+    { name: "Evil", image_data_url: "https://evil.example.com/pic.png" },
+    { name: "BadSvg", image_data_url: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" },
+  ]);
+  assert.equal(validRefs.length, 1);
+  assert.equal(validRefs[0].name, "Pippa");
+
+  const seq = sanitizeSeriesContext({
+    series_title: "Pippa & Bramble",
+    part_number: 2,
+    prior_title: "The Red Paper Boat",
+    prior_summary: "Pippa and Bramble sailed a paper boat down Willow Creek.",
+    prior_visual_bible: "Pippa in yellow beanie; Bramble in red bandana.",
+  });
+  assert.equal(seq.partNumber, 2);
+  const sequelPrompt = buildStoryPrompt({
+    nickname: "Milo",
+    age: "4-5",
+    interests: "treehouse lantern",
+    characters: "Pippa and Bramble",
+    lesson: "teamwork",
+    mood: "gentle adventure",
+    minutes: 5,
+    targetWords: 650,
+    seriesContext: seq,
+  });
+  assert.match(sequelPrompt, /Part 2 of "Pippa & Bramble"/);
+  assert.match(sequelPrompt, /The Red Paper Boat/);
+
+  const cloudStory = sanitizeCloudStory({
+    id: "story-seq-2",
+    title: "The Lantern Treehouse",
+    summary: "Part 2 in the twilight woods.",
+    chapters: [{ title: "Chapter 1", text: "Pippa climbed up the wooden ladder." }],
+    characterIds: ["starter-pippa", "starter-bramble"],
+    seriesId: "story-seq-1",
+    seriesTitle: "Pippa & Bramble",
+    partNumber: 2,
+  });
+  assert.deepEqual(cloudStory.characterIds, ["starter-pippa", "starter-bramble"]);
+  assert.equal(cloudStory.seriesId, "story-seq-1");
+  assert.equal(cloudStory.partNumber, 2);
+});
+
+test("StoryboxBookReader splits read-along sentences cleanly, computes timings, and builds XSS-safe printable book HTML", async () => {
+  await import("../static/book-reader.js");
+  const reader = globalThis.StoryboxBookReader;
+
+  const sentences = reader.splitReadAlongSentences(
+    'Mr. Barnaby smiled. "Look at the red boat!" Pippa cheered. Did Bramble splash? Yes!'
+  );
+  assert.equal(sentences.length, 5);
+  assert.equal(sentences[0], "Mr. Barnaby smiled.");
+  assert.equal(sentences[1], '"Look at the red boat!"');
+  assert.equal(sentences[2], "Pippa cheered.");
+  assert.equal(sentences[3], "Did Bramble splash?");
+  assert.equal(sentences[4], "Yes!");
+
+  const timings = reader.computeSentenceTimings(sentences, 10, 22);
+  assert.equal(timings.length, 5);
+  assert.equal(timings[0].start, 10);
+  assert.equal(timings[4].end, 22);
+  assert.equal(reader.activeSentenceIndexAtTime(timings, 10.1), 0);
+  assert.equal(reader.activeSentenceIndexAtTime(timings, 21.95), 4);
+
+  const timingsWithLeadIn = reader.computeSentenceTimings(sentences, 10, 22, {
+    leadInText: "Chapter 1. Willow Creek.",
+  });
+  assert.ok(timingsWithLeadIn[0].start > 10.5);
+  assert.equal(reader.activeSentenceIndexAtTime(timingsWithLeadIn, 10.05), -1);
+
+  const html = reader.buildPrintableBookHtml(
+    {
+      title: 'Pippa & <script>alert(1)</script> Boat',
+      summary: "A gentle creek adventure.",
+      estimated_minutes: 5,
+      parent_note: "Read slowly at bedtime.",
+    },
+    [
+      { chapterIndex: 0, chapterTitle: "Willow Creek", text: "Pippa folded a red boat." },
+      { chapterIndex: 1, chapterTitle: "Lantern Bend", text: "Barnaby lit the warm lantern." },
+    ],
+    ["/art/characters/pippa.webp", "javascript:alert(1)"]
+  );
+  assert.ok(!html.includes("<style>"));
+  assert.ok(html.includes('<link rel="stylesheet" href="/print-book.css">'));
+  assert.ok(!html.includes("<script>alert(1)</script>"));
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+  assert.ok(html.includes("/art/characters/pippa.webp"));
+  assert.ok(!html.includes("javascript:alert(1)"));
+  assert.ok(html.includes("Page 2 of 4"));
+  assert.ok(html.includes("Page 3 of 4"));
+  assert.ok(html.includes("The End"));
+
+  const longChapter = Array.from({ length: 24 }, (_, i) => `Pippa walked further down the sunlit creek path past willow tree number ${i + 1}.`).join(" ");
+  const longHtml = reader.buildPrintableBookHtml(
+    { title: "Long Creek", estimated_minutes: 8 },
+    [{ chapterIndex: 0, chapterTitle: "The Long Walk", text: longChapter }],
+    ["/art/characters/pippa.webp"]
+  );
+  assert.ok(longHtml.includes("(continued)"));
+  assert.ok(longHtml.includes("Page 3 of 4"));
+});
+
+test("StoryboxStoryCircle defines 4 spoken-friendly steps, builds bounded parent-review drafts, and enforces parent consent gate", async () => {
+  await import("../static/story-circle.js");
+  const sc = globalThis.StoryboxStoryCircle;
+  assert.equal(sc.STORY_CIRCLE_STEPS.length, 4);
+  assert.equal(sc.STORY_CIRCLE_PLACES.length, 4);
+  assert.equal(sc.STORY_CIRCLE_QUESTS.length, 4);
+  assert.equal(sc.STORY_CIRCLE_MOODS.length, 3);
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_circle_opened"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_circle_completed"));
+
+  const draft = sc.buildStoryCircleDraft({
+    selectedCharacters: [
+      { id: "starter-pippa", name: "Pippa" },
+      { id: "starter-bramble", name: "Bramble" },
+      { id: "c3", name: "Barnaby" },
+      { id: "c4", name: "Milo" },
+      { id: "c5", name: "Clover" },
+    ],
+    placeId: "pond",
+    questId: "bedtime",
+    moodValue: "cozy and sleepy",
+    maxCharacters: 4,
+  });
+  assert.equal(draft.characterIds.length, 4);
+  assert.equal(draft.mood, "cozy and sleepy");
+  assert.ok(draft.interests.length > 20 && draft.interests.length <= 240);
+  assert.ok(draft.lesson.length > 5 && draft.lesson.length <= 180);
+  assert.equal(draft.summaryLines.length, 4);
+  assert.match(draft.summaryLines[0].value, /Pippa \(Custom\), Bramble \(Custom\)/);
+  assert.equal(draft.summaryLines[1].value, "Firefly Lantern Pond");
+
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  assert.match(html, /id="story-circle-panel"/);
+  assert.match(html, /id="story-circle-speak-btn"/);
+  assert.match(html, /id="story-circle-apply-btn"/);
+  assert.match(html, /<script src="\/story-circle\.js" defer><\/script>/);
+  const applyStart = app.indexOf("async function applyStoryCircleToForm()");
+  const applyEnd = app.indexOf('$("#open-story-circle-btn")', applyStart);
+  assert.ok(applyStart > 0 && applyEnd > applyStart);
+  const applyFn = app.slice(applyStart, applyEnd);
+  assert.doesNotMatch(applyFn, /parent-confirm.*checked\s*=\s*true/);
+  assert.match(applyFn, /parent-confirm.*checked\s*=\s*false/);
 });

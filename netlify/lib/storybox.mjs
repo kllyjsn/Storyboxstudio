@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 
-export const ALLOWED_AGES = new Set(["2-3", "4-5", "6-7", "8-10"]);
+export const ALLOWED_AGES = new Set(["1-2", "2-3", "4-5", "6-7", "8-10"]);
 export const ALLOWED_LENGTHS = { 3: 390, 5: 650, 8: 1040, 10: 1300 };
 export const ALLOWED_VOICES = {
   Charon: "Gentle British Storyteller",
@@ -145,13 +145,14 @@ export async function checkIllustrationRateLimit(req, context) {
   });
 }
 
-export async function parseJsonBody(req) {
+export async function parseJsonBody(req, maxBytes = MAX_BODY_BYTES) {
+  const limit = Number.isInteger(maxBytes) && maxBytes > 0 ? maxBytes : MAX_BODY_BYTES;
   const contentLength = Number.parseInt(req.headers.get("content-length") || "0", 10);
-  if (contentLength > MAX_BODY_BYTES) {
+  if (contentLength > limit) {
     return { error: jsonResponse({ error: "That request is too large." }, 413) };
   }
   const raw = await req.text();
-  if (Buffer.byteLength(raw, "utf8") > MAX_BODY_BYTES) {
+  if (Buffer.byteLength(raw, "utf8") > limit) {
     return { error: jsonResponse({ error: "That request is too large." }, 413) };
   }
   try {
@@ -299,7 +300,36 @@ export function demoStory(nickname, interests, lesson, minutes) {
   };
 }
 
-export function buildStoryPrompt({ nickname, age, interests, characters, lesson, mood, minutes, targetWords }) {
+export function sanitizeSeriesContext(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const priorTitle = cleanText(raw.prior_title, 100);
+  const priorSummary = cleanText(raw.prior_summary, 400);
+  const priorVisualBible = cleanText(raw.prior_visual_bible, 600);
+  const seriesTitle = cleanText(raw.series_title, 100) || priorTitle;
+  const parsedPart = Number.parseInt(String(raw.part_number ?? 2), 10);
+  const partNumber = Number.isInteger(parsedPart) ? Math.min(50, Math.max(2, parsedPart)) : 2;
+  if (!priorTitle && !priorSummary) return null;
+  return { seriesTitle, partNumber, priorTitle, priorSummary, priorVisualBible };
+}
+
+export function buildStoryPrompt({ nickname, age, interests, characters, lesson, mood, minutes, targetWords, seriesContext = null }) {
+  const toddlerRules = age === "1-2"
+    ? [
+        "- For ages 1-2: keep each chapter calm, unhurried, and soothing, with simple concrete words and sentences under 10 words.",
+        "- Repeat one warm refrain, name familiar objects and gentle sounds, and center one easy action per chapter.",
+        "- Avoid suspense, separation, villains, abstract lessons, or complex plot turns. Use comfort, rhythm, and happy recognition.",
+      ]
+    : [];
+  const seriesLines = seriesContext
+    ? [
+        "",
+        `Series sequel continuity (Part ${seriesContext.partNumber} of "${seriesContext.seriesTitle}"):`,
+        seriesContext.priorTitle ? `- Previous story: ${seriesContext.priorTitle}` : "",
+        seriesContext.priorSummary ? `- What happened previously: ${seriesContext.priorSummary}` : "",
+        seriesContext.priorVisualBible ? `- Established character & world visual guide to preserve: ${seriesContext.priorVisualBible}` : "",
+        `- Write this as Part ${seriesContext.partNumber}: warmly build on the characters and world from the previous story with a brand-new adventure (do not repeat the exact same plot).`,
+      ].filter(Boolean)
+    : [];
   return [
     "Write a completely original children's audio story for a parent to review.",
     "",
@@ -311,6 +341,7 @@ export function buildStoryPrompt({ nickname, age, interests, characters, lesson,
     `- Gentle lesson: ${lesson || "kindness, curiosity, or confidence"}`,
     `- Mood: ${mood}`,
     `- Target spoken length: about ${minutes} minutes, approximately ${targetWords} words`,
+    ...seriesLines,
     "",
     "Safety and quality rules:",
     "- Use age-appropriate language, emotional warmth, and a satisfying ending.",
@@ -319,6 +350,7 @@ export function buildStoryPrompt({ nickname, age, interests, characters, lesson,
     "- Create original characters and settings. Do not imitate franchises, celebrities, living authors, or recognizable copyrighted characters, even if the request hints at one.",
     "- Use the nickname only. Invent no surname, school, address, contact detail, or other identifying fact.",
     "- Write for listening: natural sentences, light dialogue, no stage directions, and no lists.",
+    ...toddlerRules,
     "- Split the story into 3 to 5 useful audio chapters. Do not use markdown.",
     "- The parent_note must briefly identify any moment a parent may want to review.",
     "- The visual_bible must be 2-3 sentences describing consistent visual details for the main character(s), clothing or colors, companions, and setting palette so chapter illustrations match across the whole book. Include no personal identifying details.",
@@ -354,6 +386,11 @@ export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords, pr
     priorChapterText ? `Previous chapter ending for continuity: ${priorChapterText}` : "",
     `Target length: approximately ${targetWords} words.`,
     "Use age-appropriate, warm language and natural narration. Keep conflict mild.",
+    ...(profile.age === "1-2"
+      ? [
+          "For ages 1-2, use simple concrete sentences under 10 words, a repeated soothing refrain, familiar objects and sounds, and no suspense or complex conflict.",
+        ]
+      : []),
     "Do not add markdown, stage directions, lists, franchises, celebrities, living-author imitation, personal details, dangerous behavior, or secrets from trusted adults.",
     "Return the planned chapter title, complete prose, and a brief review_note for any moment a parent may want to review. Use \"None\" when there is no such moment.",
   ].filter(Boolean).join("\n");
@@ -606,7 +643,106 @@ export function buildIllustrationPrompt({
   ].join("\n\n");
 }
 
-export async function openrouterIllustration(prompt) {
+export function sanitizeCharacterReferences(rawRefs) {
+  if (!Array.isArray(rawRefs)) return [];
+  const results = [];
+  let totalBytes = 0;
+  for (const item of rawRefs.slice(0, 4)) {
+    if (!item || typeof item !== "object") continue;
+    const name = cleanText(item.name, 60) || `Character ${results.length + 1}`;
+    const dataUrl = typeof item.image_data_url === "string" ? item.image_data_url.trim() : "";
+    if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) continue;
+    if (dataUrl.length > 450000) continue;
+    if (totalBytes + dataUrl.length > 1600000) break;
+    totalBytes += dataUrl.length;
+    results.push({ name, image_data_url: dataUrl });
+  }
+  return results;
+}
+
+function parseDataUrlImage(dataUrl) {
+  const match = /^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=\s]+)$/.exec(String(dataUrl || "").trim());
+  if (!match) return null;
+  const mediaType = ALLOWED_IMAGE_TYPES.has(match[1]) ? match[1] : "image/png";
+  const b64 = match[2].replace(/\s+/g, "");
+  if (!b64) return null;
+  return { bytes: Buffer.from(b64, "base64"), mediaType };
+}
+
+function extractChatCompletionImage(data) {
+  const message = data?.choices?.[0]?.message;
+  if (!message) return null;
+  if (Array.isArray(message.images)) {
+    for (const img of message.images) {
+      const url = img?.image_url?.url || img?.url || "";
+      const parsed = parseDataUrlImage(url);
+      if (parsed) return parsed;
+    }
+  }
+  if (Array.isArray(message.content)) {
+    for (const part of message.content) {
+      const url = part?.image_url?.url || part?.url || "";
+      const parsed = parseDataUrlImage(url);
+      if (parsed) return parsed;
+    }
+  }
+  return null;
+}
+
+export async function openrouterIllustration(prompt, { characterReferences = [] } = {}) {
+  const refs = sanitizeCharacterReferences(characterReferences);
+  const referenceHashes = refs.map((r) =>
+    crypto.createHash("sha256").update(r.image_data_url, "utf8").digest("hex").slice(0, 16)
+  );
+  if (refs.length > 0) {
+    const refNames = refs.map((r) => `- ${r.name}`).join("\n");
+    const contentParts = [
+      {
+        type: "text",
+        text: `Character reference portraits (keep each character's face, silhouette, outfit, colors, and warm watercolor style consistent with their portrait in this 16:9 storybook scene):\n${refNames}`,
+      },
+      ...refs.map((r) => ({
+        type: "image_url",
+        image_url: { url: r.image_data_url },
+      })),
+      {
+        type: "text",
+        text: prompt,
+      },
+    ];
+    try {
+      const mmResponse = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
+        method: "POST",
+        headers: openrouterHeaders(),
+        body: JSON.stringify({
+          model: IMAGE_MODEL,
+          modalities: ["image", "text"],
+          image_config: { aspect_ratio: "16:9" },
+          messages: [{ role: "user", content: contentParts }],
+        }),
+      });
+      if (mmResponse.status === 401 || mmResponse.status === 402) {
+        throw new Error("The illustration provider key is invalid or out of credits. Check OPENROUTER_API_KEY in Netlify.");
+      }
+      if (mmResponse.ok) {
+        const mmData = await mmResponse.json();
+        const extracted = extractChatCompletionImage(mmData);
+        if (extracted) {
+          return {
+            ...extracted,
+            characterLockApplied: refs.length,
+            endpoint: "chat/completions",
+            referenceHashes,
+          };
+        }
+      }
+      console.warn("OpenRouter multimodal character-lock illustration fell back to text-only:", mmResponse.status);
+    } catch (err) {
+      if (String(err?.message || "").includes("OPENROUTER_API_KEY")) throw err;
+      console.warn("OpenRouter multimodal character-lock illustration error, falling back:", err?.message);
+    }
+  }
+
   const response = await fetch(`${getOpenRouterBaseUrl()}/images`, {
     method: "POST",
     headers: openrouterHeaders(),
@@ -634,6 +770,9 @@ export async function openrouterIllustration(prompt) {
   return {
     bytes: Buffer.from(b64, "base64"),
     mediaType,
+    characterLockApplied: 0,
+    endpoint: "images",
+    referenceHashes: [],
   };
 }
 
@@ -679,7 +818,8 @@ async function requestStructuredIllustrationReview({ name, system, content, sche
   throw new Error("The illustration safety review came back incomplete. Please try again.");
 }
 
-export async function moderateIllustrationPromptInput(prompt) {
+export async function moderateIllustrationPromptInput(prompt, characterReferences = []) {
+  const refs = sanitizeCharacterReferences(characterReferences);
   const schema = {
     type: "object",
     properties: {
@@ -692,22 +832,36 @@ export async function moderateIllustrationPromptInput(prompt) {
     required: ["allowed", "explicit_reference", "confidence", "matched_reference", "reason"],
     additionalProperties: false,
   };
+  const content = refs.length
+    ? [
+        {
+          type: "text",
+          text: `${cleanText(prompt, 3000)}\n\nAttached character reference names: ${refs.map((r) => r.name).join(", ")}. Review both the text and every attached character portrait to ensure child safety and no explicit protected franchise/celebrity likeness.`,
+        },
+        ...refs.map((r) => ({
+          type: "image_url",
+          image_url: { url: r.image_data_url },
+        })),
+      ]
+    : cleanText(prompt, 3000);
   const review = await requestStructuredIllustrationReview({
     name: "illustration_prompt_review",
     system:
-      "Review approved children's story text before image generation. Reject only an explicit, high-confidence reference to a named living artist, celebrity, recognizable copyrighted or franchise character, or protected branded visual style. Do not reject ordinary names, generic animals, generic fantasy ideas, paper lanterns, moon gardens, watercolor, or storybook style merely because a similar name or motif may exist elsewhere.",
-    content: cleanText(prompt, 3000),
+      "Review approved children's story text and any attached character reference portraits before image generation. Reject unsafe content, real-person/child photographs, or an explicit, high-confidence reference to a named living artist, celebrity, recognizable copyrighted or franchise character, or protected branded visual style. Do not reject ordinary names, generic animals, generic fantasy ideas, paper lanterns, moon gardens, watercolor, or storybook style merely because a similar name or motif may exist elsewhere.",
+    content,
     schema,
   });
   const matchedReference = cleanText(review.matched_reference, 120);
+  const portraitRejected = refs.length > 0 && review.allowed === false && review.confidence === "high";
   const explicitlyBlocked =
-    review.allowed === false &&
-    review.explicit_reference === true &&
-    review.confidence === "high" &&
-    matchedReference.length > 0 &&
-    prompt.toLowerCase().includes(matchedReference.toLowerCase());
+    portraitRejected ||
+    (review.allowed === false &&
+      review.explicit_reference === true &&
+      review.confidence === "high" &&
+      matchedReference.length > 0 &&
+      prompt.toLowerCase().includes(matchedReference.toLowerCase()));
   if (explicitlyBlocked) {
-    throw new Error("This story cannot be illustrated because it explicitly references a protected character or artist style. Edit the character and watercolor guide or chapter text, then approve it again.");
+    throw new Error("This story or attached character portrait cannot be illustrated because it appears unsafe or references a protected character, real person, or artist style. Edit the story or character portrait, then try again.");
   }
   return { ...review, allowed: true };
 }

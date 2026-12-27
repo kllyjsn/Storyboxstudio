@@ -1,6 +1,6 @@
 # Pippa & Bramble — internal home-print proof v1
 
-The Flask staff proof is an offline, fixed six-scene mock, not a public book or print-fulfillment feature. Netlify publishes only the files staged in `netlify-dist/`; it omits the held Sprint 1 concept images, trailer and poster, as well as all staff proof code and art. The legacy Flask concept preview is unchanged.
+The Flask staff proof is an offline, fixed six-scene mock, not a public book or print-fulfillment feature. Netlify publishes only the files staged in `netlify-dist/`; it omits the held concept images, trailer, poster, and starter portraits, as well as all staff proof code and art. Starter characters remain available by name and written appearance, with monograms in place of held portraits. The Flask concept preview still serves its original assets.
 
 ## Build and check the layout locally
 

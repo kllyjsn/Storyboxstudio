@@ -13,6 +13,7 @@ import {
   openrouterStoryChapter,
   openrouterStoryOutline,
   parseJsonBody,
+  sanitizeSeriesContext,
   issueApprovalToken,
   storyDigest,
   verifyApprovalToken,
@@ -47,18 +48,20 @@ export default async (req, context) => {
   const nickname = cleanText(body.nickname, 32);
   const age = cleanText(body.age, 8);
   const interests = cleanText(body.interests, 240);
-  const characters = cleanText(body.characters, 180);
+  const characters = cleanText(body.characters, 480);
   const lesson = cleanText(body.lesson, 180);
   const mood = cleanText(body.mood, 40) || "gentle adventure";
   const parsedMinutes = Number.parseInt(String(body.minutes ?? 5), 10);
-  const minutes = Number.isNaN(parsedMinutes) ? 5 : parsedMinutes;
+  const requestedMinutes = Number.isNaN(parsedMinutes) ? 5 : parsedMinutes;
+  const seriesContext = sanitizeSeriesContext(body.series_context);
 
   if (!ALLOWED_AGES.has(age)) {
     return jsonResponse({ error: "Choose an age range." }, 400);
   }
-  if (!(minutes in ALLOWED_LENGTHS)) {
+  if (!(requestedMinutes in ALLOWED_LENGTHS)) {
     return jsonResponse({ error: "Choose a supported story length." }, 400);
   }
+  const minutes = age === "1-2" ? Math.min(requestedMinutes, 3) : requestedMinutes;
   if (!interests) {
     return jsonResponse({ error: "Add at least one interest or story idea." }, 400);
   }
@@ -76,6 +79,7 @@ export default async (req, context) => {
     mood,
     minutes,
     targetWords: ALLOWED_LENGTHS[minutes],
+    seriesContext,
   });
 
   try {
@@ -89,6 +93,7 @@ export default async (req, context) => {
         mood,
         minutes,
         targetWords: ALLOWED_LENGTHS[minutes],
+        seriesContext,
       }));
       const safeOutline = {
         ...outline,
