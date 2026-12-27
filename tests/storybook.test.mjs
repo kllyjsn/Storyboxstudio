@@ -1176,7 +1176,10 @@ test("StoryboxStoryCircle defines 4 spoken-friendly steps, builds bounded parent
   assert.match(html, /id="story-circle-speak-btn"/);
   assert.match(html, /id="story-circle-apply-btn"/);
   assert.match(html, /<script src="\/story-circle\.js" defer><\/script>/);
-  const applyFn = app.slice(app.indexOf("async function applyStoryCircleToForm()"), app.indexOf('$("#open-story-circle-btn")'));
+  const applyStart = app.indexOf("async function applyStoryCircleToForm()");
+  const applyEnd = app.indexOf('$("#open-story-circle-btn")', applyStart);
+  assert.ok(applyStart > 0 && applyEnd > applyStart);
+  const applyFn = app.slice(applyStart, applyEnd);
   assert.doesNotMatch(applyFn, /parent-confirm.*checked\s*=\s*true/);
   assert.match(applyFn, /parent-confirm.*checked\s*=\s*false/);
 });
