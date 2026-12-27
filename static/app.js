@@ -33,6 +33,7 @@ const state = {
   approvingStory: null,
   narratingStory: null,
   illustratingStory: null,
+  autoMedia: null,
   creatingMovieStory: null,
   movieShotStates: new Map(),
   audioUrl: null,
@@ -1032,7 +1033,28 @@ function renderApproval(message, loading = false) {
   if (approved && illustrationsUnavailable && !story?.hasIllustrations) {
     setStatus($("#illustration-status"), "Story illustrations are not enabled on this preview yet.");
   }
-  if (message !== undefined) setStatus($("#approval-status"), message, loading);
+  if (message !== undefined) {
+    setStatus($("#approval-status"), message, loading);
+  } else if (
+    state.autoMedia &&
+    state.autoMedia.storyId === story?.id &&
+    state.narratingStory?.id !== story.id &&
+    state.illustratingStory?.id !== story.id
+  ) {
+    const { audio, illustrations } = state.autoMedia;
+    state.autoMedia = null;
+    const missing = [
+      audio && !story.hasAudio ? "narration" : "",
+      illustrations && !story.hasIllustrations ? "illustrations" : "",
+    ].filter(Boolean);
+    setStatus(
+      $("#approval-status"),
+      missing.length
+        ? `Approved. Retry ${missing.join(" or ")} below if needed.`
+        : "Approved and ready below.",
+      false
+    );
+  }
   renderMoviePilotStudio(story).catch(() => {});
 }
 
@@ -1045,6 +1067,7 @@ function startApprovedStoryMedia(story) {
     createIllustrations ? "watercolor storybook" : "",
   ].filter(Boolean);
   if (!media.length) return;
+  state.autoMedia = { storyId: story.id, audio: createAudio, illustrations: createIllustrations };
   setStatus(
     $("#approval-status"),
     `Approved. Creating ${media.join(" and ")} automatically…`,
