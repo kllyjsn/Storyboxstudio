@@ -197,7 +197,6 @@
   <section class="book-page back-page">
     <div class="back-ornament" aria-hidden="true">✦</div>
     <h2>The End</h2>
-    ${safeParentNote ? `<div class="back-note"><strong>Parent note:</strong> ${safeParentNote}</div>` : ""}
     <p class="back-credit">Made privately for our family with Storybox Studio</p>
   </section>
 </body>

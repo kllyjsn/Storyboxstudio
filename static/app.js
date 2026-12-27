@@ -3361,7 +3361,9 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
     const missingArtNote =
       includeArt && missingArtCount > 0
         ? ` Note: ${missingArtCount} of ${spreads.length} approved watercolor illustrations are saved on another device and were omitted.`
-        : "";
+        : !includeArt
+          ? " Text-only edition (watercolor illustrations are saved per device — approve artwork on this device to include it in the PDF)."
+          : "";
     const iframe = document.createElement("iframe");
     iframe.setAttribute("aria-hidden", "true");
     iframe.style.position = "fixed";
@@ -3483,7 +3485,9 @@ function getSpreadNarrationLeadIn(spread, index) {
   const prev = index > 0 ? modalState.spreads?.[index - 1] : null;
   const isFirstOfChapter = !prev || prev.chapterIndex !== spread.chapterIndex;
   if (!isFirstOfChapter) return "";
-  return String(spread.chapterTitle || "").trim();
+  const title = String(spread.chapterTitle || "").trim();
+  if (!title) return "";
+  return /[.!?]$/.test(title) ? title : `${title}.`;
 }
 
 function updateReadAlongFromAudio() {
