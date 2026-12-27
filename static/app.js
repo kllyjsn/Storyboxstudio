@@ -2868,6 +2868,8 @@ async function exportApprovedMovieFile(story, statusEl) {
           const bridgeStart = Math.max(0, sceneLen - clipDur);
           if (sceneElapsed >= bridgeStart && startedBridgeIdx !== sceneIdx) {
             startedBridgeIdx = sceneIdx;
+            const fitRate = sceneLen < clipDur ? Math.min(1.6, clipDur / Math.max(1, sceneLen)) : 1;
+            activeVid.playbackRate = Number.isFinite(fitRate) && fitRate > 1 ? fitRate : 1;
             activeVid.currentTime = 0;
             activeVid.play().catch(() => {});
           }
