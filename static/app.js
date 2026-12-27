@@ -3787,41 +3787,7 @@ function closePdfReadyModal() {
   }
   const trigger = pdfReadyState?.trigger || null;
   pdfReadyState = null;
-  const printRoot = $("#print-book-root");
-  if (printRoot) printRoot.innerHTML = "";
-  document.body.classList.remove("printing-book");
   trigger?.focus?.();
-}
-
-function triggerSameDocumentPrint(html) {
-  const printRoot = $("#print-book-root");
-  if (!printRoot) {
-    window.print();
-    return;
-  }
-  const parsed = new DOMParser().parseFromString(html, "text/html");
-  printRoot.innerHTML = parsed.body?.innerHTML || "";
-  document.body.classList.add("printing-book");
-  const cleanup = () => {
-    document.body.classList.remove("printing-book");
-    printRoot.innerHTML = "";
-  };
-  const imgs = [...printRoot.querySelectorAll("img")];
-  Promise.all(
-    imgs.map((img) =>
-      img.complete
-        ? Promise.resolve()
-        : new Promise((resolve) => {
-            img.addEventListener("load", resolve, { once: true });
-            img.addEventListener("error", resolve, { once: true });
-            window.setTimeout(resolve, 1500);
-          })
-    )
-  ).then(() => {
-    window.addEventListener("afterprint", cleanup, { once: true });
-    window.print();
-    window.setTimeout(cleanup, 60000);
-  });
 }
 
 $("#close-pdf-ready")?.addEventListener("click", closePdfReadyModal);
@@ -3854,9 +3820,13 @@ document.addEventListener("keydown", (event) => {
   }
 });
 $("#pdf-ready-print")?.addEventListener("click", () => {
-  if (!pdfReadyState) return;
-  setStatus($("#pdf-ready-status"), "Opening print dialog…");
-  triggerSameDocumentPrint(pdfReadyState.printHtml);
+  if (!pdfReadyState?.url) return;
+  const link = document.createElement("a");
+  link.href = pdfReadyState.url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.click();
+  setStatus($("#pdf-ready-status"), "Opened the picture-book PDF. Print from the PDF viewer.");
 });
 $("#pdf-ready-share")?.addEventListener("click", async () => {
   if (!pdfReadyState?.file) return;
@@ -3910,9 +3880,6 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
         }
       })
     );
-    const printHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
-      stylesheetHref: "/print-book.css",
-    });
     const missingArtNote =
       includeArt && missingArtCount > 0
         ? ` Note: ${missingArtCount} of ${spreads.length} approved watercolor illustrations are saved on another device and were omitted.`
@@ -3942,7 +3909,6 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
       file: pdfFile,
       filename,
       title: `${story.title || "Storybox Story"} — Picture Book`,
-      printHtml,
       trigger: buttonEl || document.activeElement,
     };
 
@@ -3974,7 +3940,7 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
     if (statusEl) {
       setStatus(
         statusEl,
-        `Keepsake PDF ready — download, share/AirPrint, or print from the dialog.${missingArtNote}`
+        `Keepsake PDF ready — download it, share/AirPrint it, or open the PDF to print.${missingArtNote}`
       );
     }
   } catch (err) {

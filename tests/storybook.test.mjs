@@ -1264,7 +1264,8 @@ test("buildPdfFromJpegPages generates a valid binary PDF 1.4 and printStorybookP
   assert.match(html, /id="pdf-ready-download"/);
   assert.match(html, /id="pdf-ready-share"/);
   assert.match(html, /id="pdf-ready-print"/);
-  assert.match(html, /id="print-book-root"/);
+  assert.match(html, /Open PDF to print/);
   assert.match(app, /reader\.renderStorybookPdfBlob/);
-  assert.doesNotMatch(app, /iframe\.srcdoc\s*=\s*html/);
+  assert.match(app, /Opened the picture-book PDF\. Print from the PDF viewer\./);
+  assert.doesNotMatch(app, /window\.print\(\)/);
 });
