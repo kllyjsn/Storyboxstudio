@@ -5324,9 +5324,9 @@ function renderPlaylistQueueList() {
     )
     .join("");
   listEl.querySelectorAll("[data-playlist-jump]").forEach((btn) => {
-    btn.addEventListener("click", () => {
+    btn.addEventListener("click", async () => {
       const idx = Number(btn.dataset.playlistJump);
-      playPlaylistIndex(idx);
+      await playPlaylistIndex(idx);
       listEl.querySelector(`[data-playlist-jump="${idx}"]`)?.focus({ preventScroll: true });
     });
   });
