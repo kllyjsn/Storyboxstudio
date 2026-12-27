@@ -1620,7 +1620,6 @@ function clearAudio() {
   $("#download-audio-button").removeAttribute("href");
   $("#download-audio-button").setAttribute("download", "");
   setStatus($("#audio-status"), "");
-  clearMediaSession("create");
 }
 
 function showAudio(blob, story, message = "Ready to listen. Play it here or download the WAV.") {
@@ -1938,8 +1937,6 @@ async function loadAccount() {
       if (state.generationRecovery?.owner && state.generationRecovery.owner !== "device") {
         state.generationRecovery = null;
       }
-      resetPlaylistAudioSource();
-      clearMediaSession();
       await removeCloudOnlyStories();
     }
   } catch {
@@ -4405,7 +4402,6 @@ function closeStorybookModal() {
   modalMovieUrls.forEach((url) => URL.revokeObjectURL(url));
   modalMovieUrls.clear();
   modalState = null;
-  clearMediaSession("modal");
   $("#storybook-modal").classList.add("hidden");
   setBackgroundInert(false);
   document.body.style.overflow = "";
@@ -4594,7 +4590,6 @@ $("#video-interest-yes").addEventListener("click", () => submitVideoInterest(tru
 $("#video-interest-no").addEventListener("click", () => submitVideoInterest(false));
 
 function clearLibraryAudioUrls() {
-  clearMediaSession("library");
   libraryAudioUrls.forEach((url) => URL.revokeObjectURL(url));
   libraryAudioUrls.clear();
 }
@@ -4744,10 +4739,6 @@ async function renderLibrary() {
         <audio controls preload="metadata" src="${url}" aria-label="Play ${escapeHtml(story.title)}"></audio>
         <a class="secondary-button compact button-link" href="${url}" download="${escapeHtml(filename)}.wav">Download WAV</a>
       `;
-      wireElementMediaSession(container.querySelector("audio"), "library", () => ({
-        title: story.title || "Storybox Story",
-        album: "My Stories",
-      }));
     } catch {
       if (container) container.textContent = "Saved audio could not be opened on this device.";
     }
@@ -6455,7 +6446,6 @@ function resetPlaylistAudioSource() {
     playlistState.currentUrl = null;
   }
   playlistState.playing = false;
-  clearMediaSession("playlist");
 }
 
 function removeFromPlaylistByIndex(removedIdx) {
@@ -6482,29 +6472,6 @@ function ensurePlaylistAudio() {
     if (label) {
       label.textContent = `${formatPlaylistTime(audio.currentTime)} / ${formatPlaylistTime(audio.duration)}`;
     }
-    updateMediaSessionPosition("playlist", audio);
-  });
-  audio.addEventListener("play", () => {
-    playlistState.playing = true;
-    const currentId = playlistState.queueIds[playlistState.currentIndex];
-    const currentStory = getVisibleStories().find((s) => s.id === currentId);
-    syncMediaSession({
-      source: "playlist",
-      title: currentStory?.title || "Bedtime Story",
-      album: "Bedtime Audio Playlist",
-      audio,
-      canNavigateTracks: playlistState.queueIds.length > 1,
-      onPrev: () => playPlaylistIndex(playlistState.currentIndex - 1),
-      onNext: () => playPlaylistIndex(playlistState.currentIndex + 1),
-    });
-    updatePlaylistTransportUi();
-  });
-  audio.addEventListener("pause", () => {
-    if (!audio.ended) {
-      playlistState.playing = false;
-      setMediaSessionPlaybackState("playlist", "paused");
-      updatePlaylistTransportUi();
-    }
   });
   audio.addEventListener("ended", () => {
     if (playlistState.sleepMode === "end_of_story") {
@@ -6513,7 +6480,6 @@ function ensurePlaylistAudio() {
       const select = $("#playlist-sleep-timer");
       if (select) select.value = "off";
       playlistState.sleepMode = "off";
-      setMediaSessionPlaybackState("playlist", "none", audio);
       updatePlaylistTransportUi();
       return;
     }
@@ -6521,7 +6487,6 @@ function ensurePlaylistAudio() {
       playPlaylistIndex(playlistState.currentIndex + 1);
     } else {
       playlistState.playing = false;
-      setMediaSessionPlaybackState("playlist", "none", audio);
       updatePlaylistTransportUi();
     }
   });
@@ -6534,13 +6499,8 @@ function updatePlaylistTransportUi() {
   if (playBtn) playBtn.textContent = playlistState.playing ? "Pause" : "Play playlist";
   const prevBtn = $("#playlist-prev-btn");
   const nextBtn = $("#playlist-next-btn");
-  const canNavigate = playlistState.queueIds.length > 1;
-  if (prevBtn) prevBtn.disabled = !canNavigate;
-  if (nextBtn) nextBtn.disabled = !canNavigate;
-  if (activeMediaSessionSource === "playlist") {
-    setMediaSessionAction("previoustrack", canNavigate ? () => playPlaylistIndex(playlistState.currentIndex - 1) : null);
-    setMediaSessionAction("nexttrack", canNavigate ? () => playPlaylistIndex(playlistState.currentIndex + 1) : null);
-  }
+  if (prevBtn) prevBtn.disabled = playlistState.queueIds.length <= 1;
+  if (nextBtn) nextBtn.disabled = playlistState.queueIds.length <= 1;
   renderPlaylistQueueList();
 }
 
@@ -6739,265 +6699,11 @@ $("#playlist-sleep-timer")?.addEventListener("change", (event) => {
   startPlaylistSleepTimer(event.target.value);
 });
 
-const PWA_INSTALL_DISMISSED_KEY = "storybox-pwa-banner-dismissed";
-let activeMediaSessionSource = null;
-let activeMediaSessionAudio = null;
-let deferredPwaInstallPrompt = null;
-
-function setMediaSessionAction(action, handler) {
-  if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
-  try {
-    navigator.mediaSession.setActionHandler(action, handler);
-  } catch {
-    // Action not supported by this browser
-  }
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
+}
+if (typeof caches !== "undefined" && typeof caches.keys === "function") {
+  caches.keys().then((keys) => keys.filter((k) => k.startsWith("storybox-shell-")).forEach((k) => caches.delete(k))).catch(() => {});
 }
 
-function updateMediaSessionPosition(source, audio) {
-  if (
-    activeMediaSessionSource !== source ||
-    (audio && activeMediaSessionAudio && activeMediaSessionAudio !== audio) ||
-    typeof navigator === "undefined" ||
-    !("mediaSession" in navigator) ||
-    typeof navigator.mediaSession.setPositionState !== "function"
-  ) {
-    return;
-  }
-  if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-  try {
-    navigator.mediaSession.setPositionState({
-      duration: audio.duration,
-      playbackRate: audio.playbackRate || 1,
-      position: Math.max(0, Math.min(audio.currentTime || 0, audio.duration)),
-    });
-  } catch {
-    // Ignore unsupported position state updates
-  }
-}
-
-function setMediaSessionPlaybackState(source, playbackState, audio = null) {
-  if (
-    activeMediaSessionSource !== source ||
-    (audio && activeMediaSessionAudio && activeMediaSessionAudio !== audio) ||
-    typeof navigator === "undefined" ||
-    !("mediaSession" in navigator)
-  ) {
-    return;
-  }
-  try {
-    navigator.mediaSession.playbackState = playbackState;
-  } catch {}
-}
-
-function clearMediaSession(source = null) {
-  if (source && activeMediaSessionSource && activeMediaSessionSource !== source) return;
-  activeMediaSessionSource = null;
-  activeMediaSessionAudio = null;
-  if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
-  try {
-    navigator.mediaSession.playbackState = "none";
-    navigator.mediaSession.metadata = null;
-  } catch {}
-  ["play", "pause", "seekbackward", "seekforward", "seekto", "previoustrack", "nexttrack"].forEach(
-    (action) => setMediaSessionAction(action, null)
-  );
-}
-
-function syncMediaSession({
-  source,
-  title,
-  album = "Private Family Story",
-  audio,
-  canNavigateTracks = false,
-  onPrev = null,
-  onNext = null,
-}) {
-  if (typeof navigator === "undefined" || !("mediaSession" in navigator) || !audio) return;
-  if (activeMediaSessionAudio && activeMediaSessionAudio !== audio && !activeMediaSessionAudio.paused) {
-    try {
-      activeMediaSessionAudio.pause();
-    } catch {}
-  }
-  activeMediaSessionSource = source;
-  activeMediaSessionAudio = audio;
-  try {
-    if (typeof MediaMetadata === "function") {
-      navigator.mediaSession.metadata = new MediaMetadata({
-        title: title || "Storybox Story",
-        artist: "Storybox Studio",
-        album,
-        artwork: [
-          { src: "/icon-192.png", sizes: "192x192", type: "image/png" },
-          { src: "/icon-512.png", sizes: "512x512", type: "image/png" },
-        ],
-      });
-    }
-    navigator.mediaSession.playbackState = audio.paused ? "paused" : "playing";
-  } catch {}
-
-  setMediaSessionAction("play", () => {
-    audio.play().catch(() => {});
-  });
-  setMediaSessionAction("pause", () => {
-    audio.pause();
-  });
-  setMediaSessionAction("seekbackward", (details) => {
-    const offset = Number(details?.seekOffset) || 15;
-    audio.currentTime = Math.max(0, (audio.currentTime || 0) - offset);
-    updateMediaSessionPosition(source, audio);
-  });
-  setMediaSessionAction("seekforward", (details) => {
-    const offset = Number(details?.seekOffset) || 15;
-    const maxTime = Number.isFinite(audio.duration) ? audio.duration : (audio.currentTime || 0) + offset;
-    audio.currentTime = Math.min(maxTime, (audio.currentTime || 0) + offset);
-    updateMediaSessionPosition(source, audio);
-  });
-  setMediaSessionAction("seekto", (details) => {
-    if (typeof details?.seekTime !== "number" || !Number.isFinite(details.seekTime)) return;
-    const maxTime = Number.isFinite(audio.duration) ? audio.duration : details.seekTime;
-    audio.currentTime = Math.max(0, Math.min(details.seekTime, maxTime));
-    updateMediaSessionPosition(source, audio);
-  });
-  setMediaSessionAction("previoustrack", canNavigateTracks && onPrev ? () => onPrev() : null);
-  setMediaSessionAction("nexttrack", canNavigateTracks && onNext ? () => onNext() : null);
-  updateMediaSessionPosition(source, audio);
-}
-
-function wireElementMediaSession(audio, source, getMeta, { onPlay = null, onPause = null } = {}) {
-  if (!audio) return;
-  audio.addEventListener("play", () => {
-    const meta = getMeta();
-    syncMediaSession({ source, title: meta.title, album: meta.album, audio });
-    if (onPlay) onPlay();
-  });
-  audio.addEventListener("pause", () => {
-    setMediaSessionPlaybackState(source, "paused", audio);
-    if (onPause && !audio.ended) onPause();
-  });
-  audio.addEventListener("ended", () => {
-    setMediaSessionPlaybackState(source, "none", audio);
-  });
-  audio.addEventListener("timeupdate", () => {
-    updateMediaSessionPosition(source, audio);
-  });
-  audio.addEventListener("loadedmetadata", () => {
-    updateMediaSessionPosition(source, audio);
-  });
-}
-
-wireElementMediaSession($("#audio-player"), "create", () => ({
-  title: state.currentStory?.title || "Storybox Story",
-  album: "Storybox Narration",
-}));
-
-wireElementMediaSession(
-  $("#storybook-audio"),
-  "modal",
-  () => ({
-    title: modalState?.story?.title || "Storybox Storybook",
-    album: "Animated Storybook",
-  }),
-  {
-    onPlay: () => {
-      if (modalState && !modalState.playing) setStorybookPlaying(true);
-    },
-    onPause: () => {
-      if (modalState && modalState.playing) setStorybookPlaying(false);
-    },
-  }
-);
-
-function isStandalonePwa() {
-  return (
-    window.matchMedia?.("(display-mode: standalone)")?.matches === true ||
-    window.navigator?.standalone === true
-  );
-}
-
-function isIosSafariBrowser() {
-  const ua = navigator.userAgent || "";
-  const isIos = /iPad|iPhone|iPod/.test(ua) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
-  const isSafari = /Safari/.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/.test(ua);
-  return isIos && isSafari;
-}
-
-function initPwaInstallBanner() {
-  const banner = $("#pwa-install-banner");
-  const installBtn = $("#pwa-install-btn");
-  const dismissBtn = $("#pwa-install-dismiss");
-  const iosHint = $("#pwa-ios-hint");
-  if (!banner || isStandalonePwa()) return;
-  let dismissed = false;
-  try {
-    dismissed = localStorage.getItem(PWA_INSTALL_DISMISSED_KEY) === "1";
-  } catch {}
-  if (dismissed) return;
-
-  if (isIosSafariBrowser()) {
-    iosHint?.classList.remove("hidden");
-    banner.classList.remove("hidden");
-  }
-
-  window.addEventListener("beforeinstallprompt", (event) => {
-    event.preventDefault();
-    deferredPwaInstallPrompt = event;
-    iosHint?.classList.add("hidden");
-    installBtn?.classList.remove("hidden");
-    banner.classList.remove("hidden");
-  });
-
-  window.addEventListener("appinstalled", () => {
-    deferredPwaInstallPrompt = null;
-    banner.classList.add("hidden");
-  });
-
-  installBtn?.addEventListener("click", async () => {
-    if (!deferredPwaInstallPrompt) return;
-    const promptEvent = deferredPwaInstallPrompt;
-    deferredPwaInstallPrompt = null;
-    try {
-      await promptEvent.prompt();
-      const choice = await promptEvent.userChoice;
-      if (choice?.outcome === "accepted") {
-        banner.classList.add("hidden");
-      } else {
-        installBtn.classList.add("hidden");
-        const copy = $("#pwa-install-copy");
-        if (copy) copy.textContent = "You can still install Storybox anytime from your browser menu (Add to Home Screen).";
-      }
-    } catch {
-      installBtn.classList.add("hidden");
-      const copy = $("#pwa-install-copy");
-      if (copy) copy.textContent = "Automatic install could not open here. Use your browser menu to Add to Home Screen.";
-    }
-  });
-
-  dismissBtn?.addEventListener("click", () => {
-    banner.classList.add("hidden");
-    try {
-      localStorage.setItem(PWA_INSTALL_DISMISSED_KEY, "1");
-    } catch {}
-  });
-}
-
-function registerBedtimeServiceWorker() {
-  const dropOfflineClaim = () => {
-    const copy = $("#pwa-install-copy");
-    if (copy && copy.textContent.includes("offline")) {
-      copy.textContent = "Launch full-screen at bedtime and control playback from your lock screen.";
-    }
-  };
-  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
-    dropOfflineClaim();
-    return;
-  }
-  window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => {
-      dropOfflineClaim();
-    });
-  });
-}
-
-initPwaInstallBanner();
-registerBedtimeServiceWorker();
 initialize();
