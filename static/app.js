@@ -5417,9 +5417,9 @@ const storyCircleState = {
   open: false,
   stepIndex: 0,
   selectedCharacterIds: new Set(),
-  placeId: "meadow",
-  questId: "treasure",
-  moodValue: "gentle adventure",
+  placeId: "",
+  questId: "",
+  moodValue: "",
   renderId: 0,
   speaking: false,
 };
@@ -5497,10 +5497,9 @@ function openStoryCircle() {
   storyCircleState.selectedCharacterIds = new Set(
     [...state.selectedCharacterIds].filter((id) => validIds.has(id)).slice(0, MAX_SELECTED_CAST_CHARACTERS)
   );
-  const checkedMood = $('input[name="mood"]:checked')?.value;
-  if (checkedMood && sc.STORY_CIRCLE_MOODS.some((m) => m.value === checkedMood)) {
-    storyCircleState.moodValue = checkedMood;
-  }
+  storyCircleState.placeId = "";
+  storyCircleState.questId = "";
+  storyCircleState.moodValue = "";
   storyCircleState.stepIndex = 0;
   storyCircleState.open = true;
   if ($("#parent-confirm")) $("#parent-confirm").checked = false;
@@ -5834,7 +5833,22 @@ $("#story-circle-back-btn")?.addEventListener("click", () => {
   }
 });
 $("#story-circle-next-btn")?.addEventListener("click", () => {
-  const totalSteps = globalThis.StoryboxStoryCircle?.STORY_CIRCLE_STEPS?.length || 4;
+  const sc = globalThis.StoryboxStoryCircle;
+  const steps = sc?.STORY_CIRCLE_STEPS || [];
+  const totalSteps = steps.length || 4;
+  const currentStep = steps[storyCircleState.stepIndex];
+  if (currentStep?.id === "place" && !storyCircleState.placeId) {
+    setStatus($("#story-circle-status"), "Pick a place first, then tap Next.");
+    return;
+  }
+  if (currentStep?.id === "quest" && !storyCircleState.questId) {
+    setStatus($("#story-circle-status"), "Pick an adventure first, then tap Next.");
+    return;
+  }
+  if (currentStep?.id === "mood" && !storyCircleState.moodValue) {
+    setStatus($("#story-circle-status"), "Pick how the story should feel first.");
+    return;
+  }
   if (storyCircleState.stepIndex < totalSteps) {
     storyCircleState.stepIndex += 1;
     renderStoryCircleStep().then(() => {

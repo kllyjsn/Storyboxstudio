@@ -147,7 +147,7 @@
       interests,
       lesson,
       summaryLines: [
-        { label: "Friends", value: characterNames.length ? characterNames.join(", ") : "Original Storybox friends" },
+        { label: "Friends", value: characterNames.length ? characterNames.join(", ") : "None chosen (invent new friends)" },
         { label: "Place", value: place.title },
         { label: "Adventure", value: quest.title },
         { label: "Feeling", value: mood.title },
