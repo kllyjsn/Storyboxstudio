@@ -4399,6 +4399,8 @@ $("#character-form")?.addEventListener("submit", async (event) => {
     createdAt: existing?.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
+  const portraitBlobToSave = state.pendingCharacterPortraitBlob;
+  const portraitRemovedToApply = state.characterPortraitRemoved;
   let cloudNote = "";
   if (state.account) {
     try {
@@ -4418,9 +4420,9 @@ $("#character-form")?.addEventListener("submit", async (event) => {
       // Unsynced local copy is retained in localStorage
     }
   }
-  if (state.pendingCharacterPortraitBlob) {
-    await saveLocalCharacterPortrait(id, state.pendingCharacterPortraitBlob).catch(() => {});
-  } else if (state.characterPortraitRemoved) {
+  if (portraitBlobToSave) {
+    await saveLocalCharacterPortrait(id, portraitBlobToSave).catch(() => {});
+  } else if (portraitRemovedToApply) {
     await deleteLocalCharacterPortrait(id).catch(() => {});
   }
   state.characters = [character, ...state.characters.filter((item) => item.id !== id)];
