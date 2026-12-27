@@ -418,8 +418,8 @@ function getStoryMovieTargetMinutes(story) {
 
 function heroShotsForMovieLength(spreads, minutes) {
   if (!Array.isArray(spreads) || !spreads.length) return [];
-  const targets = { 3: 4, 5: 6, 8: 9, 10: spreads.length };
-  const desired = Math.max(1, Math.min(spreads.length, targets[minutes] || spreads.length));
+  const targets = { 3: 3, 5: 4, 8: 6, 10: 8 };
+  const desired = Math.max(1, Math.min(spreads.length, targets[minutes] || 4));
   if (desired >= spreads.length) return spreads.map((_, index) => index);
   const picked = [];
   const used = new Set();
@@ -1195,7 +1195,7 @@ async function renderMoviePilotStudio(story = state.currentStory) {
       pill.textContent = "Animated clip ready";
     } else if (isHero) {
       pill.className = "movie-shot-pill";
-      pill.textContent = "Mischief 2 · 10s";
+      pill.textContent = `Mischief 2 · ${pilot?.clipDurationSeconds || 5}s`;
     } else {
       pill.className = "movie-shot-pill pan";
       pill.textContent = "Watercolor pan";
@@ -1251,6 +1251,33 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   }
   const lengthLabel = allowedLengths.length > 0 || story.movieTargetMinutes ? `${activeMinutes}-min ` : "";
   watchBtn.textContent = story.movieApproved === true ? `Watch ${lengthLabel}movie` : `Preview ${lengthLabel}movie`;
+
+  const revisionBox = $("#movie-revision-box");
+  const revisionTarget = $("#movie-revision-target");
+  const reviseBtn = $("#revise-movie-button");
+  const canRevise = Boolean(allHeroReady && state.account && pilot?.eligible && !busy);
+  if (revisionBox) {
+    revisionBox.classList.toggle("hidden", !canRevise);
+    if (canRevise && revisionTarget) {
+      const prevVal = revisionTarget.value;
+      revisionTarget.innerHTML = "";
+      const allOpt = document.createElement("option");
+      allOpt.value = "all";
+      allOpt.textContent = `All ${heroShots.length} hero scenes`;
+      revisionTarget.append(allOpt);
+      heroShots.forEach((idx) => {
+        const sp = spreads[idx];
+        const opt = document.createElement("option");
+        opt.value = String(idx);
+        opt.textContent = `Scene ${idx + 1}: ${sp?.chapterTitle || `Chapter ${(sp?.chapterIndex || 0) + 1}`}`;
+        revisionTarget.append(opt);
+      });
+      if ([...revisionTarget.options].some((o) => o.value === prevVal)) {
+        revisionTarget.value = prevVal;
+      }
+    }
+    if (reviseBtn) reviseBtn.disabled = !canRevise;
+  }
 
   if (!busy && !$("#movie-status").textContent) {
     if (needsSignIn) {
@@ -2269,7 +2296,7 @@ async function resumePendingMovieJobs(story) {
   }
 }
 
-async function animateSingleMovieClip(story, spreadIndex, layout) {
+async function animateSingleMovieClip(story, spreadIndex, layout, directorNotes = "") {
   const key = `${story.id}:${spreadIndex}`;
   state.movieShotStates.set(key, { status: "pending" });
   renderMoviePilotStudio(state.currentStory).catch(() => {});
@@ -2291,6 +2318,7 @@ async function animateSingleMovieClip(story, spreadIndex, layout) {
       approval_token: story.approvalToken,
       illustration_token: record.illustrationToken,
       frame_data_url: frameDataUrl,
+      ...(directorNotes ? { director_notes: directorNotes } : {}),
     }),
   });
   const submitData = await readJsonOrError(submitRes, "Could not start movie clip generation.");
@@ -2313,9 +2341,10 @@ async function animateSingleMovieClip(story, spreadIndex, layout) {
   return pollMovieJobToCompletion(story, spreadIndex, jobToken);
 }
 
-async function runMovieClipBatch(story, targetIndices = null) {
+async function runMovieClipBatch(story, targetIndices = null, { directorNotes = "" } = {}) {
   if (!story?.approved || story.illustrationsApproved !== true) return;
   if (!state.account || !state.moviePilot?.eligible) return;
+  const trimmedNotes = String(directorNotes || "").trim().slice(0, 280);
   const { layout, spreads } = getStoryDisplaySpreads(story);
   const heroShots = getStoryMovieShots(story, spreads);
   const savedClips = await getStoryMovieClips(story.id, spreads.length, storyContentDigest(story));
@@ -2338,10 +2367,13 @@ async function runMovieClipBatch(story, targetIndices = null) {
 
   const startedStory = saveStory({ ...story, movieHeroShots: heroShots, movieApproved: false });
   if (state.currentStory?.id === story.id) state.currentStory = startedStory;
+  invalidateExportedMovieCache(story.id);
   state.creatingMovieStory = startedStory;
   setStatus(
     $("#movie-status"),
-    `Animating ${toRun.length} hero scene${toRun.length === 1 ? "" : "s"} with Mischief 2 (~45s per clip)…`,
+    trimmedNotes
+      ? `Re-animating ${toRun.length} hero scene${toRun.length === 1 ? "" : "s"} with your notes (~30s per 5s clip)…`
+      : `Animating ${toRun.length} Sakuga hero scene${toRun.length === 1 ? "" : "s"} with Mischief 2 (~30s per 5s clip)…`,
     true
   );
   await renderMoviePilotStudio(story);
@@ -2354,7 +2386,7 @@ async function runMovieClipBatch(story, targetIndices = null) {
     while (cursor < toRun.length) {
       const spreadIndex = toRun[cursor++];
       try {
-        await animateSingleMovieClip(story, spreadIndex, layout);
+        await animateSingleMovieClip(story, spreadIndex, layout, trimmedNotes);
         completed += 1;
       } catch (err) {
         failed += 1;
@@ -2402,6 +2434,22 @@ async function runMovieClipBatch(story, targetIndices = null) {
 
 $("#create-movie-button").addEventListener("click", () => {
   if (state.currentStory) runMovieClipBatch(state.currentStory).catch(() => {});
+});
+
+$("#revise-movie-button")?.addEventListener("click", () => {
+  const story = state.currentStory;
+  if (!story) return;
+  const notes = ($("#movie-revision-notes")?.value || "").trim();
+  if (!notes) {
+    setStatus($("#movie-status"), "Add a short note describing what you want to change first.");
+    $("#movie-revision-notes")?.focus();
+    return;
+  }
+  const targetVal = $("#movie-revision-target")?.value || "all";
+  const { spreads } = getStoryDisplaySpreads(story);
+  const heroShots = getStoryMovieShots(story, spreads);
+  const targets = targetVal === "all" ? heroShots : [Number(targetVal)].filter((n) => Number.isInteger(n));
+  runMovieClipBatch(story, targets, { directorNotes: notes }).catch(() => {});
 });
 
 $("#approve-movie-button").addEventListener("click", async () => {
@@ -2524,22 +2572,57 @@ async function exportApprovedMovieFile(story, statusEl) {
 
   let audioCtx = null;
   let audioSource = null;
+  let scoreSource = null;
   let recorder = null;
   let clipVideos = [];
   let imageBitmaps = [];
   const mediaStream = canvas.captureStream(24);
-  let totalDurationSec = Math.max(spreads.length * 10, getStoryMovieTargetMinutes(story) * 60);
+  const cinema = globalThis.StoryboxCinema;
+  const mood = cinema ? cinema.inferStoryMood(story) : null;
+  const particles = cinema ? cinema.createParticleField(mood, 30) : [];
+  const INTRO_SEC = cinema ? 3 : 0;
+  const OUTRO_SEC = cinema ? 4 : 0;
+  const CROSSFADE_SEC = 0.7;
+  let storyDurationSec = Math.max(spreads.length * 10, getStoryMovieTargetMinutes(story) * 60);
 
   try {
-    if (audioBlob && typeof AudioContext !== "undefined") {
+    let decodedNarration = null;
+    if (typeof AudioContext !== "undefined") {
       audioCtx = new AudioContext();
-      const decoded = await audioCtx.decodeAudioData(await audioBlob.arrayBuffer());
-      totalDurationSec = Math.max(1, decoded.duration);
+      if (audioBlob) {
+        decodedNarration = await audioCtx.decodeAudioData(await audioBlob.arrayBuffer());
+        storyDurationSec = Math.max(1, decodedNarration.duration);
+      }
+    }
+    const totalDurationSec = INTRO_SEC + storyDurationSec + OUTRO_SEC;
+    const starts = spreadStartTimes(spreads, storyDurationSec, story.chapterAudioStarts);
+
+    if (audioCtx) {
       const dest = audioCtx.createMediaStreamDestination();
-      audioSource = audioCtx.createBufferSource();
-      audioSource.buffer = decoded;
-      audioSource.connect(dest);
-      dest.stream.getAudioTracks().forEach((track) => mediaStream.addTrack(track));
+      if (decodedNarration) {
+        audioSource = audioCtx.createBufferSource();
+        audioSource.buffer = decodedNarration;
+        audioSource.connect(dest);
+      }
+      if (cinema) {
+        try {
+          const scoreStarts = starts.map((s) => INTRO_SEC + s);
+          const scoreBuffer = await cinema.renderOfflineCinemaScoreBuffer(totalDurationSec, mood, scoreStarts);
+          if (scoreBuffer) {
+            scoreSource = audioCtx.createBufferSource();
+            scoreSource.buffer = scoreBuffer;
+            const scoreGain = audioCtx.createGain();
+            scoreGain.gain.value = decodedNarration ? 0.34 : 0.75;
+            scoreSource.connect(scoreGain);
+            scoreGain.connect(dest);
+          }
+        } catch {
+          // Continue export with narration only if offline score rendering is unsupported
+        }
+      }
+      if (audioSource || scoreSource) {
+        dest.stream.getAudioTracks().forEach((track) => mediaStream.addTrack(track));
+      }
     }
 
     imageBitmaps = await Promise.all(
@@ -2571,7 +2654,6 @@ async function exportApprovedMovieFile(story, statusEl) {
       })
     );
 
-    const starts = spreadStartTimes(spreads, totalDurationSec, story.chapterAudioStarts);
     const chunks = [];
     recorder = new MediaRecorder(mediaStream, { mimeType });
     const recordingDone = new Promise((resolve, reject) => {
@@ -2583,15 +2665,38 @@ async function exportApprovedMovieFile(story, statusEl) {
     });
 
     recorder.start(500);
-    if (audioSource) audioSource.start(0);
+    const audioStartAt = audioCtx ? audioCtx.currentTime + 0.05 : 0;
+    if (scoreSource) scoreSource.start(audioStartAt);
+    if (audioSource) audioSource.start(audioStartAt + INTRO_SEC);
     const startedAt = performance.now();
     let activeVideoIdx = -1;
+    const drawSceneVisual = (idx, sceneElapsed, sceneLength, alpha = 1) => {
+      const vid = clipVideos[idx];
+      const bmp = imageBitmaps[idx];
+      if (vid && vid.readyState >= 2) {
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+        ctx.restore();
+      } else if (bmp) {
+        const progress = Math.min(1, Math.max(0, sceneElapsed / Math.max(1, sceneLength)));
+        if (cinema) {
+          cinema.drawLivingWatercolorFrame(ctx, canvas.width, canvas.height, bmp, progress, idx, alpha);
+        } else {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+          ctx.restore();
+        }
+      }
+    };
+
     if (statusEl) {
       const estSec = Math.round(totalDurationSec);
       const mins = Math.floor(estSec / 60);
       const secs = estSec % 60;
       const durLabel = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
-      setStatus(statusEl, `Exporting ${durLabel} movie in real time — keep this tab open…`, true);
+      setStatus(statusEl, `Exporting ${durLabel} Cinema movie in real time — keep this tab open…`, true);
     }
 
     await new Promise((resolve, reject) => {
@@ -2605,9 +2710,33 @@ async function exportApprovedMovieFile(story, statusEl) {
           resolve();
           return;
         }
+        ctx.fillStyle = "#181d26";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+        if (elapsed < INTRO_SEC && cinema) {
+          const fade = elapsed > INTRO_SEC - 0.6 ? (INTRO_SEC - elapsed) / 0.6 : 1;
+          drawSceneVisual(0, 0, starts[1] || storyDurationSec, 1);
+          cinema.drawTitleCard(ctx, canvas.width, canvas.height, story, fade, imageBitmaps[0]);
+          cinema.drawAtmosphericParticles(ctx, canvas.width, canvas.height, particles, elapsed, mood);
+          window.requestAnimationFrame(renderFrame);
+          return;
+        }
+
+        if (elapsed >= INTRO_SEC + storyDurationSec && cinema) {
+          const outroElapsed = elapsed - (INTRO_SEC + storyDurationSec);
+          const fadeIn = Math.min(1, outroElapsed / 0.8);
+          const lastIdx = spreads.length - 1;
+          drawSceneVisual(lastIdx, storyDurationSec, storyDurationSec, 1);
+          cinema.drawEndCreditsCard(ctx, canvas.width, canvas.height, story, fadeIn, imageBitmaps[lastIdx]);
+          cinema.drawAtmosphericParticles(ctx, canvas.width, canvas.height, particles, elapsed, mood);
+          window.requestAnimationFrame(renderFrame);
+          return;
+        }
+
+        const storyTime = Math.max(0, elapsed - INTRO_SEC);
         let sceneIdx = 0;
         for (let i = 0; i < starts.length; i += 1) {
-          if (elapsed >= starts[i]) sceneIdx = i;
+          if (storyTime >= starts[i]) sceneIdx = i;
         }
         if (sceneIdx !== activeVideoIdx) {
           if (activeVideoIdx >= 0 && clipVideos[activeVideoIdx]) clipVideos[activeVideoIdx].pause();
@@ -2621,22 +2750,22 @@ async function exportApprovedMovieFile(story, statusEl) {
             setStatus(statusEl, `Exporting movie (${pct}% · scene ${sceneIdx + 1} of ${spreads.length})…`, true);
           }
         }
-        ctx.fillStyle = "#1d1a16";
-        ctx.fillRect(0, 0, canvas.width, canvas.height);
-        const vid = clipVideos[sceneIdx];
-        const bmp = imageBitmaps[sceneIdx];
-        if (vid && vid.readyState >= 2) {
-          ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
-        } else if (bmp) {
-          const sceneStart = starts[sceneIdx] || 0;
-          const sceneEnd = starts[sceneIdx + 1] || totalDurationSec;
-          const progress = Math.min(1, Math.max(0, (elapsed - sceneStart) / Math.max(1, sceneEnd - sceneStart)));
-          const scale = 1 + progress * 0.06;
-          const drawW = canvas.width * scale;
-          const drawH = canvas.height * scale;
-          const offsetX = (canvas.width - drawW) / 2;
-          const offsetY = (canvas.height - drawH) / 2;
-          ctx.drawImage(bmp, offsetX, offsetY, drawW, drawH);
+        const sceneStart = starts[sceneIdx] || 0;
+        const sceneEnd = starts[sceneIdx + 1] || storyDurationSec;
+        const sceneElapsed = storyTime - sceneStart;
+        const sceneLen = Math.max(1, sceneEnd - sceneStart);
+
+        if (sceneIdx > 0 && sceneElapsed < CROSSFADE_SEC) {
+          const prevStart = starts[sceneIdx - 1] || 0;
+          const prevLen = Math.max(1, sceneStart - prevStart);
+          const mix = Math.min(1, Math.max(0, sceneElapsed / CROSSFADE_SEC));
+          drawSceneVisual(sceneIdx - 1, prevLen, prevLen, 1);
+          drawSceneVisual(sceneIdx, sceneElapsed, sceneLen, mix);
+        } else {
+          drawSceneVisual(sceneIdx, sceneElapsed, sceneLen, 1);
+        }
+        if (cinema) {
+          cinema.drawAtmosphericParticles(ctx, canvas.width, canvas.height, particles, elapsed, mood);
         }
         window.requestAnimationFrame(renderFrame);
       };
@@ -2663,6 +2792,13 @@ async function exportApprovedMovieFile(story, statusEl) {
       }
     }
     mediaStream.getTracks().forEach((track) => track.stop());
+    if (scoreSource) {
+      try {
+        scoreSource.stop();
+      } catch {
+        // Already stopped
+      }
+    }
     if (audioSource) {
       try {
         audioSource.stop();
@@ -2794,6 +2930,50 @@ function stopStorybookAutoAdvance() {
   }
 }
 
+let modalCinemaScore = null;
+let modalFxRaf = 0;
+
+function stopModalCinemaFx() {
+  if (modalFxRaf) {
+    window.cancelAnimationFrame(modalFxRaf);
+    modalFxRaf = 0;
+  }
+  const fxCanvas = $("#storybook-fx-canvas");
+  if (fxCanvas) {
+    const ctx = fxCanvas.getContext("2d");
+    if (ctx) ctx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+    fxCanvas.classList.add("hidden");
+  }
+}
+
+function startModalCinemaFx() {
+  const cinema = globalThis.StoryboxCinema;
+  const fxCanvas = $("#storybook-fx-canvas");
+  if (!cinema || !fxCanvas || !modalState?.preferMovie || !modalState.playing) return;
+  if (modalFxRaf) return;
+  fxCanvas.classList.remove("hidden");
+  const ctx = fxCanvas.getContext("2d");
+  const startedAt = performance.now();
+  const loop = () => {
+    if (!modalState?.playing || !modalState.preferMovie) {
+      modalFxRaf = 0;
+      return;
+    }
+    const rect = fxCanvas.getBoundingClientRect();
+    const targetW = Math.max(320, Math.round(rect.width || 640));
+    const targetH = Math.max(180, Math.round(rect.height || 360));
+    if (fxCanvas.width !== targetW || fxCanvas.height !== targetH) {
+      fxCanvas.width = targetW;
+      fxCanvas.height = targetH;
+    }
+    ctx.clearRect(0, 0, fxCanvas.width, fxCanvas.height);
+    const t = (performance.now() - startedAt) / 1000;
+    cinema.drawAtmosphericParticles(ctx, fxCanvas.width, fxCanvas.height, modalState.particles, t, modalState.mood);
+    modalFxRaf = window.requestAnimationFrame(loop);
+  };
+  modalFxRaf = window.requestAnimationFrame(loop);
+}
+
 function setStorybookPlaying(playing) {
   if (!modalState) return;
   modalState.playing = playing;
@@ -2804,13 +2984,29 @@ function setStorybookPlaying(playing) {
     if (playing) video.play().catch(() => {});
     else video.pause();
   }
+  if (modalState.preferMovie) {
+    if (playing) {
+      modalCinemaScore?.start();
+      startModalCinemaFx();
+    } else {
+      modalCinemaScore?.pause();
+      if (modalFxRaf) {
+        window.cancelAnimationFrame(modalFxRaf);
+        modalFxRaf = 0;
+      }
+    }
+  }
 }
 
 function renderStorybookChapter(index, { seekAudio = false } = {}) {
   if (!modalState) return;
   const { spreads, urls, movieUrls, preferMovie } = modalState;
+  const prevIndex = modalState.index;
   const clamped = Math.max(0, Math.min(spreads.length - 1, index));
   modalState.index = clamped;
+  if (preferMovie && modalState.playing && clamped !== prevIndex) {
+    modalCinemaScore?.playTransitionChime();
+  }
   const spread = spreads[clamped];
   const movieUrl = preferMovie ? movieUrls?.[clamped] : null;
   $("#storybook-chapter-label").textContent = `Scene ${clamped + 1} of ${spreads.length} · Chapter ${spread.chapterIndex + 1}${movieUrl ? " · Animated motion" : ""}`;
@@ -2942,17 +3138,28 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
     audio.load();
   }
 
+  const cinema = globalThis.StoryboxCinema;
+  const mood = cinema ? cinema.inferStoryMood(story) : null;
   modalState = {
     story,
     spreads,
     urls,
     movieUrls,
     preferMovie: Boolean(preferMovie && movieUrls.some(Boolean)),
+    mood,
+    particles: cinema ? cinema.createParticleField(mood, 24) : [],
     index: startIndex,
     playing: false,
     hasAudio: Boolean(audioBlob),
     completedTracked: false,
   };
+  modalCinemaScore?.stop();
+  modalCinemaScore = modalState.preferMovie && cinema ? cinema.createLiveCinemaScore(mood) : null;
+  const scoreBtn = $("#storybook-toggle-score");
+  if (scoreBtn) {
+    scoreBtn.classList.toggle("hidden", !modalCinemaScore);
+    scoreBtn.textContent = "Music: On";
+  }
 
   $("#storybook-title").textContent = story.title;
   $("#storybook-dots").innerHTML = spreads.map((spread, i) => `
@@ -3012,6 +3219,9 @@ function setBackgroundInert(isInert) {
 
 function closeStorybookModal() {
   stopStorybookAutoAdvance();
+  stopModalCinemaFx();
+  modalCinemaScore?.stop();
+  modalCinemaScore = null;
   const audio = $("#storybook-audio");
   if (audio) {
     audio.pause();
@@ -3084,6 +3294,12 @@ $("#storybook-next").addEventListener("click", () => {
 $("#toggle-captions").addEventListener("click", () => {
   const hidden = $("#storybook-caption").classList.toggle("hidden");
   $("#toggle-captions").textContent = hidden ? "Show text" : "Hide text";
+});
+$("#storybook-toggle-score")?.addEventListener("click", () => {
+  if (!modalCinemaScore) return;
+  const next = !modalCinemaScore.isEnabled();
+  modalCinemaScore.setEnabled(next);
+  $("#storybook-toggle-score").textContent = next ? "Music: On" : "Music: Off";
 });
 
 $("#storybook-play").addEventListener("click", async () => {

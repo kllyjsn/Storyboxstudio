@@ -4,7 +4,8 @@ import { buildStorySpreads, cleanText, getOpenRouterKey, jsonResponse } from "./
 
 export const MOVIE_MODEL = process.env.MOVIE_MODEL || "tbc/mischief-2";
 export const MOVIE_RESOLUTION = process.env.MOVIE_RESOLUTION || "768p";
-export const MOVIE_CLIP_DURATION_SECONDS = 10;
+const RAW_CLIP_DURATION = Number.parseInt(process.env.MOVIE_CLIP_DURATION_SECONDS || "5", 10);
+export const MOVIE_CLIP_DURATION_SECONDS = RAW_CLIP_DURATION === 10 ? 10 : 5;
 export const UNLIMITED_MOVIE_LENGTHS = [3, 5, 8, 10];
 export const MOVIE_PILOT_MAX_CLIPS_PER_USER =
   Number.parseInt(process.env.MOVIE_PILOT_MAX_CLIPS_PER_USER || "4", 10) || 4;
@@ -294,7 +295,7 @@ export function selectHybridMovieShots(spreads) {
   return ordered.sort((a, b) => a - b);
 }
 
-export function buildMovieClipPrompt({ title, chapters, spreadIndex, visualBible = "" }) {
+export function buildMovieClipPrompt({ title, chapters, spreadIndex, visualBible = "", directorNotes = "" }) {
   const spreads = buildStorySpreads(chapters);
   const spread = spreads[spreadIndex];
   if (!spread) {
@@ -302,12 +303,14 @@ export function buildMovieClipPrompt({ title, chapters, spreadIndex, visualBible
   }
   const passage = cleanText(spread.text, 420);
   const guide = cleanText(visualBible, 360);
+  const notes = cleanText(directorNotes, 280);
   return [
     "Gentle, calm 2D hand-painted cold-press watercolor picture-book animation.",
     `Story: ${cleanText(title, 120)}. Scene: ${cleanText(spread.chapterTitle, 100)}.`,
     guide ? `Keep character appearance and palette consistent: ${guide}.` : "",
-    `Subtle natural motion matching this moment: ${passage}`,
-    "Slow, soothing storybook camera drift, blinking eyes, soft breeze, warm lighting, smooth motion.",
+    `Subtle natural 5-second storybook motion matching this peak moment: ${passage}`,
+    notes ? `Parent direction for this revision: ${notes}.` : "",
+    "Steady framing, gentle camera drift, blinking eyes, soft breeze, warm painterly lighting, smooth loop-friendly calm ending.",
     "Strictly wholesome and child-safe. No text, letters, captions, logos, watermarks, sudden cuts, or scary imagery.",
   ]
     .filter(Boolean)
