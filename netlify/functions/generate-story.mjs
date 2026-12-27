@@ -13,6 +13,7 @@ import {
   openrouterStoryChapter,
   openrouterStoryOutline,
   parseJsonBody,
+  sanitizeSeriesContext,
   issueApprovalToken,
   storyDigest,
   verifyApprovalToken,
@@ -52,6 +53,7 @@ export default async (req, context) => {
   const mood = cleanText(body.mood, 40) || "gentle adventure";
   const parsedMinutes = Number.parseInt(String(body.minutes ?? 5), 10);
   const minutes = Number.isNaN(parsedMinutes) ? 5 : parsedMinutes;
+  const seriesContext = sanitizeSeriesContext(body.series_context);
 
   if (!ALLOWED_AGES.has(age)) {
     return jsonResponse({ error: "Choose an age range." }, 400);
@@ -76,6 +78,7 @@ export default async (req, context) => {
     mood,
     minutes,
     targetWords: ALLOWED_LENGTHS[minutes],
+    seriesContext,
   });
 
   try {
@@ -89,6 +92,7 @@ export default async (req, context) => {
         mood,
         minutes,
         targetWords: ALLOWED_LENGTHS[minutes],
+        seriesContext,
       }));
       const safeOutline = {
         ...outline,

@@ -51,6 +51,16 @@ export function sanitizeCloudStory(value, trusted = {}) {
       : undefined;
   const rawMovieMinutes = Number(value.movieTargetMinutes);
   const movieTargetMinutes = ALLOWED_MINUTES.has(rawMovieMinutes) ? rawMovieMinutes : undefined;
+  const characterIds = Array.isArray(value.characterIds)
+    ? value.characterIds
+        .map((id) => cleanString(id, 64))
+        .filter(Boolean)
+        .slice(0, 4)
+    : undefined;
+  const seriesId = cleanString(value.seriesId, 64) || undefined;
+  const seriesTitle = cleanString(value.seriesTitle, 100) || undefined;
+  const parsedPart = Number.parseInt(String(value.partNumber ?? ""), 10);
+  const partNumber = Number.isInteger(parsedPart) && parsedPart >= 1 && parsedPart <= 50 ? parsedPart : undefined;
   return {
     id: value.id,
     title,
@@ -65,6 +75,10 @@ export function sanitizeCloudStory(value, trusted = {}) {
     hasAudio: trusted.hasAudio === true,
     ...(chapterAudioStarts ? { chapterAudioStarts } : {}),
     ...(movieTargetMinutes ? { movieTargetMinutes } : {}),
+    ...(characterIds?.length ? { characterIds } : {}),
+    ...(seriesId ? { seriesId } : {}),
+    ...(seriesTitle ? { seriesTitle } : {}),
+    ...(partNumber ? { partNumber } : {}),
     createdAt: cleanString(value.createdAt, 40) || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };

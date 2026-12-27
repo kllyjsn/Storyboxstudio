@@ -1028,6 +1028,56 @@ test("Characters library sanitizes inputs, builds original portrait prompts, and
   assert.match(fourStarterGuide, /twilight blue & amber/i);
   assert.match(fourStarterGuide, /autumn russet & pine/i);
 });
+test("Visual Character Lock, Story Series sequels, and cloud metadata sanitize safely", async () => {
+  const { sanitizeCharacterReferences, sanitizeSeriesContext, buildStoryPrompt } = await import(
+    "../netlify/lib/storybox.mjs"
+  );
+  const { sanitizeCloudStory } = await import("../netlify/lib/cloud-library.mjs");
+
+  const validRefs = sanitizeCharacterReferences([
+    { name: "Pippa", image_data_url: "data:image/webp;base64,UklGRh4AAABXRUJQVlA4TBEAAAAvAAAAAAfQ//73v/+BiOh/AAA=" },
+    { name: "Evil", image_data_url: "https://evil.example.com/pic.png" },
+    { name: "BadSvg", image_data_url: "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=" },
+  ]);
+  assert.equal(validRefs.length, 1);
+  assert.equal(validRefs[0].name, "Pippa");
+
+  const seq = sanitizeSeriesContext({
+    series_title: "Pippa & Bramble",
+    part_number: 2,
+    prior_title: "The Red Paper Boat",
+    prior_summary: "Pippa and Bramble sailed a paper boat down Willow Creek.",
+    prior_visual_bible: "Pippa in yellow beanie; Bramble in red bandana.",
+  });
+  assert.equal(seq.partNumber, 2);
+  const sequelPrompt = buildStoryPrompt({
+    nickname: "Milo",
+    age: "4-5",
+    interests: "treehouse lantern",
+    characters: "Pippa and Bramble",
+    lesson: "teamwork",
+    mood: "gentle adventure",
+    minutes: 5,
+    targetWords: 650,
+    seriesContext: seq,
+  });
+  assert.match(sequelPrompt, /Part 2 of "Pippa & Bramble"/);
+  assert.match(sequelPrompt, /The Red Paper Boat/);
+
+  const cloudStory = sanitizeCloudStory({
+    id: "story-seq-2",
+    title: "The Lantern Treehouse",
+    summary: "Part 2 in the twilight woods.",
+    chapters: [{ title: "Chapter 1", text: "Pippa climbed up the wooden ladder." }],
+    characterIds: ["starter-pippa", "starter-bramble"],
+    seriesId: "story-seq-1",
+    seriesTitle: "Pippa & Bramble",
+    partNumber: 2,
+  });
+  assert.deepEqual(cloudStory.characterIds, ["starter-pippa", "starter-bramble"]);
+  assert.equal(cloudStory.seriesId, "story-seq-1");
+  assert.equal(cloudStory.partNumber, 2);
+});
 
 test("StoryboxBookReader splits read-along sentences cleanly, computes timings, and builds XSS-safe printable book HTML", async () => {
   await import("../static/book-reader.js");
