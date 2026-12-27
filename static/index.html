@@ -783,6 +783,26 @@
     </div>
   </div>
 
+  <div class="storybook-modal pdf-ready-modal hidden" id="pdf-ready-modal" role="dialog" aria-modal="true" aria-labelledby="pdf-ready-title">
+    <div class="storybook-shell pdf-ready-shell">
+      <div class="storybook-header">
+        <div>
+          <p class="eyebrow">Keepsake picture book</p>
+          <h2 id="pdf-ready-title">Your PDF book is ready</h2>
+        </div>
+        <button type="button" class="text-button" id="close-pdf-ready" aria-label="Close PDF dialog">Close ✕</button>
+      </div>
+      <p id="pdf-ready-detail" class="pdf-ready-detail">Save the PDF file, share or AirPrint it on iPhone/iPad, or print directly from this browser.</p>
+      <div class="pdf-ready-actions">
+        <a class="primary-button compact button-link" id="pdf-ready-download" download="storybox-picture-book.pdf">Download PDF</a>
+        <button type="button" class="secondary-button compact hidden" id="pdf-ready-share">Share / AirPrint PDF</button>
+        <button type="button" class="secondary-button compact" id="pdf-ready-print">Print now</button>
+      </div>
+      <p class="status" id="pdf-ready-status" role="status" aria-live="polite"></p>
+    </div>
+  </div>
+  <div id="print-book-root" class="print-book-root" aria-hidden="true"></div>
+
   <script src="/cinema-engine.js" defer></script>
   <script src="/book-reader.js" defer></script>
   <script src="/story-circle.js" defer></script>

@@ -3780,6 +3780,76 @@ function stopReadAlongNoAudioTimer() {
   }
 }
 
+let pdfReadyState = null;
+
+function closePdfReadyModal() {
+  const modal = $("#pdf-ready-modal");
+  if (modal) modal.classList.add("hidden");
+  if (pdfReadyState?.url) {
+    URL.revokeObjectURL(pdfReadyState.url);
+  }
+  const trigger = pdfReadyState?.trigger || null;
+  pdfReadyState = null;
+  const printRoot = $("#print-book-root");
+  if (printRoot) printRoot.innerHTML = "";
+  document.body.classList.remove("printing-book");
+  trigger?.focus?.();
+}
+
+function triggerSameDocumentPrint(html) {
+  const printRoot = $("#print-book-root");
+  if (!printRoot) {
+    window.print();
+    return;
+  }
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  printRoot.innerHTML = parsed.body?.innerHTML || "";
+  document.body.classList.add("printing-book");
+  const cleanup = () => {
+    document.body.classList.remove("printing-book");
+    printRoot.innerHTML = "";
+  };
+  window.addEventListener("afterprint", cleanup, { once: true });
+  window.setTimeout(() => {
+    window.print();
+    window.setTimeout(cleanup, 60000);
+  }, 60);
+}
+
+$("#close-pdf-ready")?.addEventListener("click", closePdfReadyModal);
+$("#pdf-ready-modal")?.addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) closePdfReadyModal();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && pdfReadyState) {
+    event.stopImmediatePropagation();
+    closePdfReadyModal();
+  }
+});
+$("#pdf-ready-print")?.addEventListener("click", () => {
+  if (!pdfReadyState) return;
+  setStatus($("#pdf-ready-status"), "Opening print dialog…");
+  triggerSameDocumentPrint(pdfReadyState.printHtml);
+});
+$("#pdf-ready-share")?.addEventListener("click", async () => {
+  if (!pdfReadyState?.file) return;
+  const status = $("#pdf-ready-status");
+  try {
+    await navigator.share({
+      files: [pdfReadyState.file],
+      title: pdfReadyState.title,
+      text: "Private family picture book from Storybox Studio",
+    });
+    setStatus(status, "Shared your PDF picture book.");
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      setStatus(status, "Share canceled. You can still tap Download PDF or Print now.");
+    } else {
+      setStatus(status, "Could not open Share Sheet here — tap Download PDF instead.");
+    }
+  }
+});
+
 async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {}) {
   const reader = globalThis.StoryboxBookReader;
   if (!story || !reader) return;
@@ -3813,14 +3883,14 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
         }
       })
     );
-    const html = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
+    const printHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
       stylesheetHref: "/print-book.css",
     });
     const missingArtNote =
       includeArt && missingArtCount > 0
         ? ` Note: ${missingArtCount} of ${spreads.length} approved watercolor illustrations are saved on another device and were omitted.`
         : !includeArt
-          ? " Text-only edition (watercolor illustrations are saved per device — approve artwork on this device to include it in the PDF)."
+          ? " Text-only edition (approve artwork on this device to include watercolor illustrations in the PDF)."
           : "";
     if (
       includeArt &&
@@ -3832,87 +3902,54 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
       if (statusEl) setStatus(statusEl, "Printing canceled. Open this story on the device where its artwork was created.");
       return;
     }
-    const iframe = document.createElement("iframe");
-    iframe.setAttribute("aria-hidden", "true");
-    iframe.style.position = "fixed";
-    iframe.style.right = "0";
-    iframe.style.bottom = "0";
-    iframe.style.width = "1px";
-    iframe.style.height = "1px";
-    iframe.style.opacity = "0";
-    iframe.style.pointerEvents = "none";
-    iframe.style.border = "0";
-    document.body.append(iframe);
 
-    const cleanup = () => {
-      if (iframe.parentNode) iframe.remove();
-    };
-    const triggerPrint = async () => {
-      try {
-        const win = iframe.contentWindow;
-        if (!win) throw new Error("Print frame unavailable");
-        win.addEventListener("afterprint", cleanup, { once: true });
-        win.focus();
-        win.print();
-        window.setTimeout(cleanup, 60000);
-        if (statusEl) {
-          setStatus(
-            statusEl,
-            `Print / Save as PDF dialog opened. Choose 'Save as PDF' to keep a digital picture book.${missingArtNote}`
-          );
-        }
-      } catch {
-        cleanup();
-        let fallbackHtml = html;
-        try {
-          const cssRes = await fetch("/print-book.css");
-          if (cssRes.ok) {
-            const cssText = await cssRes.text();
-            fallbackHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, { inlineCss: cssText });
-          } else {
-            fallbackHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
-              stylesheetHref: new URL("/print-book.css", window.location.origin).href,
-            });
-          }
-        } catch {
-          fallbackHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
-            stylesheetHref: new URL("/print-book.css", window.location.origin).href,
-          });
-        }
-        const bookBlob = new Blob([fallbackHtml], { type: "text/html;charset=utf-8" });
-        const url = URL.createObjectURL(bookBlob);
-        const tab = window.open(url, "_blank", "noopener");
-        if (!tab) {
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = `${(story.title || "storybox-book").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.html`;
-          link.click();
-        }
-        window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-        if (statusEl) {
-          setStatus(
-            statusEl,
-            `Opened your printable picture book — use your browser's Print → Save as PDF.${missingArtNote}`
-          );
-        }
-      }
+    const slug = (story.title || "storybox-book").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "storybox-book";
+    const filename = `${slug}-picture-book.pdf`;
+    const pdfBlob = await reader.renderStorybookPdfBlob(story, spreads, dataUrls);
+    const pdfUrl = URL.createObjectURL(pdfBlob);
+    const pdfFile = typeof File === "function" ? new File([pdfBlob], filename, { type: "application/pdf" }) : null;
+
+    if (pdfReadyState?.url) URL.revokeObjectURL(pdfReadyState.url);
+    pdfReadyState = {
+      url: pdfUrl,
+      file: pdfFile,
+      filename,
+      title: `${story.title || "Storybox Story"} — Picture Book`,
+      printHtml,
+      trigger: buttonEl || document.activeElement,
     };
 
-    iframe.onload = () => {
-      const imgs = [...(iframe.contentDocument?.images || [])];
-      Promise.all(
-        imgs.map((img) =>
-          img.complete
-            ? Promise.resolve()
-            : new Promise((res) => {
-                img.addEventListener("load", res, { once: true });
-                img.addEventListener("error", res, { once: true });
-                window.setTimeout(res, 1500);
-              })
-        )
-      ).then(() => window.setTimeout(triggerPrint, 80));
-    };
-    iframe.srcdoc = html;
+    const modal = $("#pdf-ready-modal");
+    const downloadLink = $("#pdf-ready-download");
+    const shareBtn = $("#pdf-ready-share");
+    const detailEl = $("#pdf-ready-detail");
+    const modalTitle = $("#pdf-ready-title");
+    if (modalTitle) modalTitle.textContent = `${story.title || "Your picture book"} (PDF)`;
+    if (detailEl) {
+      detailEl.textContent = `Your keepsake picture book PDF is ready.${missingArtNote}`;
+    }
+    if (downloadLink) {
+      downloadLink.href = pdfUrl;
+      downloadLink.download = filename;
+    }
+    const canShareFile =
+      Boolean(pdfFile) &&
+      typeof navigator !== "undefined" &&
+      typeof navigator.share === "function" &&
+      (typeof navigator.canShare !== "function" || navigator.canShare({ files: [pdfFile] }));
+    if (shareBtn) shareBtn.classList.toggle("hidden", !canShareFile);
+    setStatus($("#pdf-ready-status"), "");
+    if (modal) {
+      modal.classList.remove("hidden");
+      (canShareFile ? shareBtn : downloadLink)?.focus?.();
+    }
+
+    if (statusEl) {
+      setStatus(
+        statusEl,
+        `Keepsake PDF ready — download, share/AirPrint, or print from the dialog.${missingArtNote}`
+      );
+    }
   } catch (err) {
     if (statusEl) setStatus(statusEl, err?.message || "Could not prepare printable book.");
   } finally {
