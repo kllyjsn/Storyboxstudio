@@ -394,7 +394,14 @@ function defaultMovieHeroShots(spreads) {
       chosen.push(index);
     }
   });
-  const maxDefault = state.moviePilot?.unlimited ? spreads.length : Math.max(1, state.moviePilot?.maxClips || 4);
+  const maxDefault = state.moviePilot?.unlimited
+    ? spreads.length
+    : Math.max(
+        1,
+        typeof state.moviePilot?.remainingClips === "number" && state.moviePilot.remainingClips > 0
+          ? state.moviePilot.remainingClips
+          : state.moviePilot?.maxClips || 4
+      );
   const targetCount = Math.max(1, Math.min(spreads.length, maxDefault, Math.round(spreads.length * 0.4)));
   return chosen.slice(0, targetCount);
 }
@@ -1353,6 +1360,9 @@ async function removeCloudOnlyStories(keepOwner = null) {
     ...cloudOnlyStories
       .filter((story) => !story._deviceCopy?.hasIllustrations || !hasSameStoryContent(story, story._deviceCopy))
       .map((story) => deleteLocalStoryIllustrations(story.id).catch(() => {})),
+    ...cloudOnlyStories
+      .filter((story) => !story._deviceCopy?.hasMovie || !hasSameStoryContent(story, story._deviceCopy))
+      .map((story) => deleteLocalStoryMovieClips(story.id).catch(() => {})),
   ]);
 }
 
@@ -2210,6 +2220,17 @@ async function runMovieClipBatch(story, targetIndices = null) {
     : heroShots.filter((idx) => !savedClips[idx]);
   const toRun = queue.length > 0 ? queue : heroShots;
   if (!toRun.length) return;
+  if (
+    !state.moviePilot?.unlimited &&
+    typeof state.moviePilot?.remainingClips === "number" &&
+    toRun.length > state.moviePilot.remainingClips
+  ) {
+    setStatus(
+      $("#movie-status"),
+      `You have ${state.moviePilot.remainingClips} free pilot clip${state.moviePilot.remainingClips === 1 ? "" : "s"} left. Uncheck ${toRun.length - state.moviePilot.remainingClips} scene${toRun.length - state.moviePilot.remainingClips === 1 ? "" : "s"} before animating.`
+    );
+    return;
+  }
 
   state.creatingMovieStory = story;
   setStatus(

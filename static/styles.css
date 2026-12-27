@@ -819,7 +819,6 @@ footer a { color: #fff; text-decoration: none; }
   .storybook-shell { padding: 16px; border-radius: 14px; }
   .storybook-header h2 { font-size: 21px; }
   .storybook-caption p { font-size: 14px; }
-  .movie-shot-item { flex-direction: column; align-items: flex-start; }
   footer { align-items: flex-start; flex-direction: column; }
 }
 
@@ -880,6 +879,10 @@ footer a { color: #fff; text-decoration: none; }
   border: 1px solid var(--border);
   background: rgba(255, 255, 255, 0.72);
   font-size: 13px;
+}
+
+@media (max-width: 720px) {
+  .movie-shot-item { flex-direction: column; align-items: flex-start; }
 }
 
 .movie-shot-toggle {
