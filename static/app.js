@@ -166,6 +166,19 @@ async function compressIllustrationBlob(blob) {
   }
 }
 
+function decodeBase64UrlHeader(value, json = false) {
+  if (!value) return json ? null : "";
+  try {
+    const normalized = value.replaceAll("-", "+").replaceAll("_", "/");
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
+    const decoded = new TextDecoder().decode(bytes);
+    return json ? JSON.parse(decoded) : decoded;
+  } catch {
+    return json ? null : "";
+  }
+}
+
 function trackPilotEvent(eventName) {
   return fetch("/api/pilot-metrics", {
     method: "POST",
@@ -595,10 +608,14 @@ function renderStory(story) {
   $("#story-preview").classList.remove("hidden");
   $("#story-title").value = story.title;
   $("#story-summary").textContent = story.summary;
-  $("#visual-bible").textContent =
+  $("#visual-bible").value =
     story.visual_bible ||
     "Illustrations will use the approved story text as their shared character and watercolor guide.";
   $("#parent-note").textContent = story.parent_note || "Review the full story before creating audio.";
+  $("#visual-bible").oninput = (event) => {
+    state.currentStory.visual_bible = event.target.value;
+    invalidateApproval(editedStoryMessage);
+  };
   $("#chapter-list").innerHTML = story.chapters.map((chapter, index) => `
     <article class="chapter open">
       <button type="button" aria-expanded="true">
@@ -1195,6 +1212,9 @@ $("#illustrate-button").addEventListener("click", async () => {
           model: response.headers.get("X-Storybox-Image-Model") || "",
           aspectRatio: response.headers.get("X-Storybox-Image-Aspect-Ratio") || "16:9",
           storyDigest: response.headers.get("X-Storybox-Story-Digest") || "",
+          prompt: decodeBase64UrlHeader(response.headers.get("X-Storybox-Image-Prompt")),
+          inputReview: decodeBase64UrlHeader(response.headers.get("X-Storybox-Input-Review"), true),
+          artifactReview: decodeBase64UrlHeader(response.headers.get("X-Storybox-Artifact-Review"), true),
           createdAt: new Date().toISOString(),
         };
         const rawBlob = await response.blob();

@@ -166,8 +166,9 @@
             <input id="story-title" type="text" maxlength="100">
             <p id="story-summary" class="story-summary"></p>
             <div class="visual-guide" id="visual-guide">
-              <strong>Character and watercolor guide</strong>
-              <p id="visual-bible"></p>
+              <label class="story-editor-label" for="visual-bible">Character and watercolor guide</label>
+              <textarea id="visual-bible" maxlength="600" aria-describedby="visual-guide-help"></textarea>
+              <p id="visual-guide-help">Review or edit this shared character guide before approving the story.</p>
             </div>
             <div id="chapter-list" class="chapter-list"></div>
             <div class="parent-note">

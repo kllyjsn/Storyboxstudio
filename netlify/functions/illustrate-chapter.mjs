@@ -64,9 +64,9 @@ export default async (req, context) => {
       chapterIndex,
       visualBible,
     });
-    await moderateIllustrationPromptInput(prompt);
+    const inputReview = await moderateIllustrationPromptInput(prompt);
     const { bytes, mediaType } = await openrouterIllustration(prompt);
-    await moderateIllustrationArtifact(prompt, bytes, mediaType);
+    const artifactReview = await moderateIllustrationArtifact(prompt, bytes, mediaType);
     return new Response(bytes, {
       status: 200,
       headers: {
@@ -75,6 +75,9 @@ export default async (req, context) => {
         "X-Storybox-Image-Model": IMAGE_MODEL,
         "X-Storybox-Image-Aspect-Ratio": "16:9",
         "X-Storybox-Story-Digest": digest,
+        "X-Storybox-Image-Prompt": Buffer.from(prompt, "utf8").toString("base64url"),
+        "X-Storybox-Input-Review": Buffer.from(JSON.stringify(inputReview), "utf8").toString("base64url"),
+        "X-Storybox-Artifact-Review": Buffer.from(JSON.stringify(artifactReview), "utf8").toString("base64url"),
       },
     });
   } catch (err) {

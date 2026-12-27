@@ -472,22 +472,32 @@ export async function moderateIllustrationPromptInput(prompt) {
     type: "object",
     properties: {
       allowed: { type: "boolean" },
+      explicit_reference: { type: "boolean" },
+      confidence: { type: "string", enum: ["low", "medium", "high"] },
+      matched_reference: { type: "string" },
       reason: { type: "string" },
     },
-    required: ["allowed", "reason"],
+    required: ["allowed", "explicit_reference", "confidence", "matched_reference", "reason"],
     additionalProperties: false,
   };
   const review = await requestStructuredIllustrationReview({
     name: "illustration_prompt_review",
     system:
-      "Review approved children's story text before image generation. Reject requests or story references that ask to imitate a named living artist, celebrity, recognizable copyrighted or franchise character, or protected branded visual style. Accept ordinary original characters and generic watercolor storybook style.",
+      "Review approved children's story text before image generation. Reject only an explicit, high-confidence reference to a named living artist, celebrity, recognizable copyrighted or franchise character, or protected branded visual style. Do not reject ordinary names, generic animals, generic fantasy ideas, paper lanterns, moon gardens, watercolor, or storybook style merely because a similar name or motif may exist elsewhere.",
     content: cleanText(prompt, 3000),
     schema,
   });
-  if (review.allowed !== true) {
-    throw new Error("This story cannot be illustrated because it references a protected character or artist style. Edit the story and approve it again.");
+  const matchedReference = cleanText(review.matched_reference, 120);
+  const explicitlyBlocked =
+    review.allowed === false &&
+    review.explicit_reference === true &&
+    review.confidence === "high" &&
+    matchedReference.length > 0 &&
+    prompt.toLowerCase().includes(matchedReference.toLowerCase());
+  if (explicitlyBlocked) {
+    throw new Error("This story cannot be illustrated because it explicitly references a protected character or artist style. Edit the character and watercolor guide or chapter text, then approve it again.");
   }
-  return review;
+  return { ...review, allowed: true };
 }
 
 export async function moderateIllustrationArtifact(prompt, bytes, mediaType) {

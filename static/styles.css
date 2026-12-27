@@ -588,8 +588,8 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .studio-steps span { width: 28px; height: 5px; border-radius: 999px; background: rgba(48, 42, 36, .14); transition: background .35s ease; }
 .studio-steps span.active { background: var(--coral); }
 .visual-guide { margin: 18px 0; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--cream-deep); }
-.visual-guide strong { display: block; margin-bottom: 4px; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; }
-.visual-guide p { margin: 0; color: var(--ink-soft); font-size: 13px; line-height: 1.55; }
+.visual-guide textarea { min-height: 92px; margin: 6px 0; font-family: Georgia, serif; font-size: 14px; line-height: 1.55; }
+.visual-guide p { margin: 0; color: var(--ink-soft); font-size: 12px; line-height: 1.55; }
 .storybook-box { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--line); }
 .storybook-box h3 { margin-bottom: 4px; font-size: 18px; }
 .storybook-box p { color: var(--ink-soft); font-size: 12px; }
