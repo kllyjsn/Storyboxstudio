@@ -12,6 +12,7 @@ const state = {
   moviePilot: null,
   youtubeFactoryAdmin: false,
   youtubeFactoryCatalog: null,
+  pendingFactoryVisualBible: "",
   preferences: null,
   cloudOwner: null,
   cloudStories: new Map(),
@@ -1848,6 +1849,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     const storyPreferences = preferencePayload(form);
     const story = {
       ...result,
+      visual_bible: state.pendingFactoryVisualBible || result.visual_bible || "",
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       nickname: payload.nickname || "",
@@ -1856,6 +1858,7 @@ $("#story-form").addEventListener("submit", async (event) => {
       hasIllustrations: false,
       _familyPreferences: state.account ? storyPreferences : undefined,
     };
+    state.pendingFactoryVisualBible = "";
     const wasRepeat = state.repeatSubmission;
     state.repeatSubmission = false;
     trackPilotEvent("story_created");
@@ -3574,7 +3577,7 @@ async function loadYouTubeFactoryCatalog() {
       throw new Error(data.error || "Unable to load YouTube Factory.");
     }
     state.youtubeFactoryCatalog = data;
-    statusEl.textContent = `Ready · ${data.episodes.length} original ${data.targetMinutes}-min episodes · ~$${data.estimatedCostPerEpisodeUsd.toFixed(2)} est. per 1080p episode.`;
+    statusEl.textContent = `Ready · ${data.episodes.length} original ${data.targetMinutes}-min episodes · ${data.estimatedCostRangeUsd} per 1080p episode (actual measured cost logged in manifest.json).`;
     renderYouTubeFactory(data);
   } catch (err) {
     statusEl.textContent = err.message || "Unable to load YouTube Factory.";
@@ -3588,7 +3591,7 @@ function renderYouTubeFactory(catalog) {
   badgesEl.innerHTML = [
     `<span class="movie-shot-pill ready">${escapeHtml(catalog.seriesTitle)} · Season 1</span>`,
     `<span class="movie-shot-pill">${escapeHtml(String(catalog.targetBeats))} beats · ${escapeHtml(String(catalog.targetBridges))} bridges</span>`,
-    `<span class="movie-shot-pill">~$${escapeHtml(catalog.estimatedCostPerEpisodeUsd.toFixed(2))}/episode</span>`,
+    `<span class="movie-shot-pill">${escapeHtml(catalog.estimatedCostRangeUsd)}</span>`,
   ].join("");
 
   gridEl.innerHTML = (catalog.episodes || [])
@@ -3643,7 +3646,7 @@ async function launchFactoryEpisodeInStudio(episodeId) {
     }
     const p = data.preset;
     $("#nickname").value = p.nickname || "Pippa";
-    $("#age").value = p.age || "6";
+    $("#age").value = p.age || "6-7";
     $("#interests").value = p.interests || "";
     $("#characters").value = p.characters || "";
     $("#lesson").value = p.lesson || "";
@@ -3651,6 +3654,7 @@ async function launchFactoryEpisodeInStudio(episodeId) {
     if (moodInput) moodInput.checked = true;
     const minInput = document.querySelector(`input[name="minutes"][value="${CSS.escape(String(p.minutes))}"]`);
     if (minInput) minInput.checked = true;
+    state.pendingFactoryVisualBible = p.visualBible || "";
     if ($("#visual-bible")) $("#visual-bible").value = p.visualBible || "";
     showView("create");
     setStatus(

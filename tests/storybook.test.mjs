@@ -679,6 +679,9 @@ test("YouTube Factory admin access is strictly restricted to kllyjsn@gmail.com",
 
   const preset = buildStudioPresetForEpisode("ep01-red-paper-boat");
   assert.equal(preset.minutes, 10);
+  assert.equal(preset.age, "6-7");
   assert.equal(preset.nickname, "Pippa");
+  assert.ok(preset.interests.length <= 240);
+  assert.match(preset.interests, /Twilight Lantern Pond & Bedtime Home/);
   assert.equal(buildStudioPresetForEpisode("unknown-ep"), null);
 });
