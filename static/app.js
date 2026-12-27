@@ -383,7 +383,7 @@ function stitchWavBuffers(buffers, pauseSeconds = 0.75) {
   let cursor = 0;
   const byteRate = fmt.sampleRate * blockAlign || 1;
   parsed.forEach((item, index) => {
-    chapterStarts.push(cursor / byteRate);
+    chapterStarts.push(Math.round((cursor / byteRate) * 1000) / 1000);
     outBytes.set(item.pcm, cursor);
     cursor += item.pcm.byteLength;
     if (index < parsed.length - 1) cursor += pauseBytes;
@@ -392,6 +392,7 @@ function stitchWavBuffers(buffers, pauseSeconds = 0.75) {
   return {
     blob: new Blob([output], { type: "audio/wav" }),
     chapterStarts,
+    totalDuration: Math.round((cursor / byteRate) * 1000) / 1000,
   };
 }
 
@@ -972,10 +973,14 @@ async function mergeCloudStories(cloudStories, cloudOwner) {
     const cloudUpdated = cloudStory.updatedAt || cloudStory.createdAt || "";
     if (!localStory || cloudUpdated >= localUpdated) {
       const sameContent = hasSameStoryContent(localStory, cloudStory);
+      const localStarts = Array.isArray(localStory?.chapterAudioStarts) ? localStory.chapterAudioStarts : null;
+      const cloudStarts = Array.isArray(cloudStory.chapterAudioStarts) ? cloudStory.chapterAudioStarts : null;
       const timingChanged =
         cloudStory.hasAudio === true &&
-        Array.isArray(cloudStory.chapterAudioStarts) &&
-        JSON.stringify(cloudStory.chapterAudioStarts) !== JSON.stringify(localStory?.chapterAudioStarts || null);
+        Boolean(cloudStarts) &&
+        (!localStarts ||
+          localStarts.length !== cloudStarts.length ||
+          cloudStarts.some((sec, index) => Math.abs(sec - Number(localStarts[index])) > 0.01));
       if (localStory?.hasAudio && (!sameContent || timingChanged)) staleAudioIds.push(cloudStory.id);
       if (localStory?._cloudOnly === true && !localStory?._deviceCopy && localStory?.hasIllustrations && !sameContent) {
         deleteLocalStoryIllustrations(cloudStory.id).catch(() => {});
