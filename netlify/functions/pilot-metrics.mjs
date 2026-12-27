@@ -93,40 +93,46 @@ export async function readDashboardData(store, now = new Date()) {
 export async function recordMetricEvent(store, eventName, visitorId = "", now = new Date()) {
   const date = now.toISOString().slice(0, 10);
   const dayKey = `day/${date}`;
-  await Promise.all([
+  const tasks = [
     incrementCounterKey(store, "totals", eventName),
     incrementCounterKey(store, dayKey, eventName),
-  ]);
+  ];
 
   if (FUNNEL_EVENTS.includes(eventName) && /^[a-f0-9-]{16,80}$/i.test(visitorId)) {
     const lifetimeHash = hashVisitorId(`lifetime:${eventName}:${visitorId}`);
     const dailyHash = hashVisitorId(`daily:${date}:${eventName}:${visitorId}`);
     const markerKey = `unique/${eventName}/${lifetimeHash}`;
     const dailyMarkerKey = `daily-unique/${date}/${eventName}/${dailyHash}`;
-    const [lifetimeMark, dailyMark] = await Promise.all([
-      store.set(markerKey, now.toISOString(), { onlyIfNew: true }),
-      store.set(dailyMarkerKey, now.toISOString(), { onlyIfNew: true }),
-    ]);
-    if (lifetimeMark?.modified) {
-      try {
-        await incrementCounterKey(store, "unique/totals", eventName, (next, prev) => ({
-          ...next,
-          trackingStartedAt: prev?.trackingStartedAt || now.toISOString(),
-        }));
-      } catch (err) {
-        await store.delete(markerKey).catch(() => {});
-        throw err;
-      }
-    }
-    if (dailyMark?.modified) {
-      try {
-        await incrementCounterKey(store, dayKey, `unique_${eventName}`);
-      } catch (err) {
-        await store.delete(dailyMarkerKey).catch(() => {});
-        throw err;
-      }
-    }
+    tasks.push(
+      (async () => {
+        const lifetimeMark = await store.set(markerKey, now.toISOString(), { onlyIfNew: true });
+        if (!lifetimeMark?.modified) return;
+        try {
+          await incrementCounterKey(store, "unique/totals", eventName, (next, prev) => ({
+            ...next,
+            trackingStartedAt: prev?.trackingStartedAt || now.toISOString(),
+          }));
+        } catch (err) {
+          await store.delete(markerKey).catch(() => {});
+          throw err;
+        }
+      })(),
+      (async () => {
+        const dailyMark = await store.set(dailyMarkerKey, now.toISOString(), { onlyIfNew: true });
+        if (!dailyMark?.modified) return;
+        try {
+          await incrementCounterKey(store, dayKey, `unique_${eventName}`);
+        } catch (err) {
+          await store.delete(dailyMarkerKey).catch(() => {});
+          throw err;
+        }
+      })()
+    );
   }
+
+  const results = await Promise.allSettled(tasks);
+  const rejected = results.find((res) => res.status === "rejected");
+  if (rejected) throw rejected.reason;
 }
 
 async function readAdminDashboard(req) {
