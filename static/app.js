@@ -5450,6 +5450,13 @@ async function renderCharactersGallery() {
 
     const art = document.createElement("div");
     art.className = "character-card-art";
+    const showMonogram = () => {
+      const monogram = document.createElement("div");
+      monogram.className = "character-card-monogram";
+      monogram.setAttribute("aria-hidden", "true");
+      monogram.textContent = (character.name || "?").slice(0, 2).toUpperCase();
+      art.replaceChildren(monogram);
+    };
     const portraitBlob = portraits[idx];
     if (portraitBlob) {
       const img = document.createElement("img");
@@ -5460,15 +5467,12 @@ async function renderCharactersGallery() {
       art.append(img);
     } else if (character.portraitUrl) {
       const img = document.createElement("img");
-      img.src = character.portraitUrl;
       img.alt = `${character.name} watercolor portrait`;
+      img.addEventListener("error", showMonogram, { once: true });
       art.append(img);
+      img.src = character.portraitUrl;
     } else {
-      const monogram = document.createElement("div");
-      monogram.className = "character-card-monogram";
-      monogram.setAttribute("aria-hidden", "true");
-      monogram.textContent = (character.name || "?").slice(0, 2).toUpperCase();
-      art.append(monogram);
+      showMonogram();
     }
 
     const body = document.createElement("div");
