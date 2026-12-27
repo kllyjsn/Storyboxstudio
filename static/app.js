@@ -709,6 +709,7 @@ function showView(name) {
   if (name === "factory" && !state.youtubeFactoryAdmin) {
     name = "create";
   }
+  if (storyCircleState.open) closeStoryCircle({ restoreFocus: false });
   $$(".view").forEach((view) => view.classList.toggle("active", view.dataset.view === name));
   $$("[data-view-link]").forEach((link) => link.classList.toggle("active", link.dataset.viewLink === name));
   if (name === "characters") {
