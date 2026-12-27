@@ -96,6 +96,41 @@
               <p>A few details are plenty. Use a nickname, not a full name.</p>
             </div>
           </div>
+          <section class="story-circle-launcher" id="story-circle-launcher" aria-labelledby="story-circle-launcher-title">
+            <div>
+              <p class="eyebrow">Make a story together</p>
+              <h3 id="story-circle-launcher-title">Story Circle mode</h3>
+              <p>Sit with your child and answer 4 big picture questions together. You review every detail before anything is created.</p>
+            </div>
+            <button class="secondary-button compact" type="button" id="open-story-circle-btn">Start Story Circle</button>
+          </section>
+          <section class="story-circle-panel hidden" id="story-circle-panel" aria-labelledby="story-circle-heading">
+            <div class="story-circle-topbar">
+              <div>
+                <p class="eyebrow" id="story-circle-step-label">Story Circle · Question 1 of 4</p>
+                <div class="story-circle-progress" id="story-circle-progress" role="progressbar" aria-label="Story Circle progress" aria-valuemin="0" aria-valuemax="4" aria-valuenow="0">
+                  <span></span><span></span><span></span><span></span>
+                </div>
+              </div>
+              <div class="story-circle-topbar-actions">
+                <button type="button" class="text-button" id="story-circle-speak-btn">Read aloud</button>
+                <button type="button" class="text-button" id="story-circle-close-btn">Use parent form</button>
+              </div>
+            </div>
+            <h3 class="story-circle-heading" id="story-circle-heading">Who comes along?</h3>
+            <p class="story-circle-prompt" id="story-circle-prompt">Who should be in tonight's story? Tap one or two friends.</p>
+            <div class="story-circle-choices" id="story-circle-choices" role="group" aria-labelledby="story-circle-heading"></div>
+            <div class="story-circle-review hidden" id="story-circle-review">
+              <dl class="story-circle-summary" id="story-circle-summary"></dl>
+              <p class="story-circle-parent-note"><strong>Parent check:</strong> We will fill these choices into the parent form so you can set the age, add an optional nickname, and confirm you are the parent or guardian before creating the story.</p>
+              <button type="button" class="primary-button" id="story-circle-apply-btn">Fill into parent form &amp; review</button>
+            </div>
+            <div class="story-circle-footer">
+              <button type="button" class="secondary-button compact" id="story-circle-back-btn">Back</button>
+              <button type="button" class="primary-button compact" id="story-circle-next-btn">Next question →</button>
+            </div>
+            <p class="status" id="story-circle-status" role="status" aria-live="polite"></p>
+          </section>
           <div class="saved-preferences-panel" id="saved-preferences-panel" hidden>
             <div>
               <strong>Ready for another story?</strong>
@@ -687,6 +722,7 @@
 
   <script src="/cinema-engine.js" defer></script>
   <script src="/book-reader.js" defer></script>
+  <script src="/story-circle.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

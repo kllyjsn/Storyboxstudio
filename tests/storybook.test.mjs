@@ -1138,3 +1138,44 @@ test("StoryboxBookReader splits read-along sentences cleanly, computes timings, 
   assert.ok(longHtml.includes("(continued)"));
   assert.ok(longHtml.includes("Page 3 of 4"));
 });
+
+test("StoryboxStoryCircle defines 4 spoken-friendly steps, builds bounded parent-review drafts, and enforces parent consent gate", async () => {
+  await import("../static/story-circle.js");
+  const sc = globalThis.StoryboxStoryCircle;
+  assert.equal(sc.STORY_CIRCLE_STEPS.length, 4);
+  assert.equal(sc.STORY_CIRCLE_PLACES.length, 4);
+  assert.equal(sc.STORY_CIRCLE_QUESTS.length, 4);
+  assert.equal(sc.STORY_CIRCLE_MOODS.length, 3);
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_circle_opened"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_circle_completed"));
+
+  const draft = sc.buildStoryCircleDraft({
+    selectedCharacters: [
+      { id: "starter-pippa", name: "Pippa" },
+      { id: "starter-bramble", name: "Bramble" },
+      { id: "c3", name: "Barnaby" },
+      { id: "c4", name: "Milo" },
+      { id: "c5", name: "Clover" },
+    ],
+    placeId: "pond",
+    questId: "bedtime",
+    moodValue: "cozy and sleepy",
+    maxCharacters: 4,
+  });
+  assert.equal(draft.characterIds.length, 4);
+  assert.equal(draft.mood, "cozy and sleepy");
+  assert.ok(draft.interests.length > 20 && draft.interests.length <= 240);
+  assert.ok(draft.lesson.length > 5 && draft.lesson.length <= 180);
+  assert.equal(draft.summaryLines.length, 4);
+  assert.match(draft.summaryLines[0].value, /Pippa, Bramble/);
+  assert.equal(draft.summaryLines[1].value, "Firefly Lantern Pond");
+
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  assert.match(html, /id="story-circle-panel"/);
+  assert.match(html, /id="story-circle-speak-btn"/);
+  assert.match(html, /id="story-circle-apply-btn"/);
+  assert.match(html, /<script src="\/story-circle\.js" defer><\/script>/);
+  const applyFn = app.slice(app.indexOf("async function applyStoryCircleToForm()"), app.indexOf('$("#open-story-circle-btn")'));
+  assert.doesNotMatch(applyFn, /parent-confirm.*checked\s*=\s*true/);
+});
