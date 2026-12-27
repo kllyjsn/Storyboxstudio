@@ -4594,6 +4594,7 @@ $("#video-interest-yes").addEventListener("click", () => submitVideoInterest(tru
 $("#video-interest-no").addEventListener("click", () => submitVideoInterest(false));
 
 function clearLibraryAudioUrls() {
+  clearMediaSession("library");
   libraryAudioUrls.forEach((url) => URL.revokeObjectURL(url));
   libraryAudioUrls.clear();
 }
