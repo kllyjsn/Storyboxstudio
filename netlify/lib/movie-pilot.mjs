@@ -296,12 +296,14 @@ export function selectHybridMovieShots(spreads) {
 }
 
 const DIRECTOR_PII_RE =
-  /([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|https?:\/\/\S+|\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b|\b\d{1,5}\s+[A-Za-z0-9.\s]{2,24}\s+(?:street|st|avenue|ave|road|rd|lane|ln|drive|dr|boulevard|blvd|court|ct|way)\b)/i;
+  /([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|https?:\/\/\S+|\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b)/i;
+const DIRECTOR_ADDRESS_RE =
+  /\b\d{2,5}\s+[A-Z][a-z]+(?:\s+[A-Z][a-z]+)?\s+(?:Street|St\.?|Avenue|Ave\.?|Road|Rd\.?|Lane|Ln\.?|Drive|Dr\.?|Boulevard|Blvd\.?|Court|Ct\.?|Way)\b/;
 
 export function sanitizeDirectorNotes(value) {
   const cleaned = cleanText(value, 280);
   if (!cleaned) return "";
-  if (DIRECTOR_PII_RE.test(cleaned)) {
+  if (DIRECTOR_PII_RE.test(cleaned) || DIRECTOR_ADDRESS_RE.test(cleaned)) {
     throw new Error("Keep movie revision notes focused on visuals and motion—please remove addresses, emails, phone numbers, or links.");
   }
   return cleaned;

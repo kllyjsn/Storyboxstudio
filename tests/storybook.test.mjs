@@ -624,6 +624,14 @@ test("Sakuga hybrid defaults to 5-second Mischief 2 clips and applies bounded pa
       }),
     /remove addresses, emails, phone numbers, or links/i
   );
+
+  const safeRoadPrompt = buildMovieClipPrompt({
+    title: "Pippa and the Lantern",
+    chapters: [{ title: "Twilight Creek", text: "Pippa walked by the creek." }],
+    spreadIndex: 0,
+    directorNotes: "Show the 2 foxes crossing the road slowly",
+  });
+  assert.match(safeRoadPrompt, /Show the 2 foxes crossing the road slowly/);
 });
 
 test("StoryboxCinema infers story moods and builds deterministic particle fields", () => {

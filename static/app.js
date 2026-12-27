@@ -1208,8 +1208,9 @@ async function renderMoviePilotStudio(story = state.currentStory) {
       retryBtn.className = "text-button";
       retryBtn.textContent = "Retry clip";
       retryBtn.addEventListener("click", () => {
+        const editedNotes = ($("#movie-revision-notes")?.value || "").trim();
         runMovieClipBatch(state.currentStory, [index], {
-          directorNotes: liveState?.directorNotes || "",
+          directorNotes: editedNotes || liveState?.directorNotes || "",
         }).catch(() => {});
       });
       meta.append(retryBtn);
@@ -2294,7 +2295,7 @@ async function resumePendingMovieJobs(story) {
     const key = `${story.id}:${entry.spreadIndex}`;
     if (activeMoviePolls.has(key)) continue;
     setStatus($("#movie-status"), "Resuming an in-progress Mischief 2 clip from before reload…", true);
-    pollMovieJobToCompletion(story, entry.spreadIndex, entry.jobToken)
+    pollMovieJobToCompletion(story, entry.spreadIndex, entry.jobToken, entry.directorNotes || "")
       .then(() => {
         if (state.currentStory?.id === story.id) {
           state.currentStory = saveStory({ ...state.currentStory, hasMovie: true, movieApproved: false });
@@ -2303,7 +2304,11 @@ async function resumePendingMovieJobs(story) {
         }
       })
       .catch((err) => {
-        state.movieShotStates.set(key, { status: "failed", error: err?.message || "Clip failed." });
+        state.movieShotStates.set(key, {
+          status: "failed",
+          error: err?.message || "Clip failed.",
+          directorNotes: entry.directorNotes || "",
+        });
         if (state.currentStory?.id === story.id) {
           setStatus($("#movie-status"), err?.message || "Could not resume movie clip.");
           renderMoviePilotStudio(state.currentStory).catch(() => {});
@@ -2397,6 +2402,7 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
 
   let completed = 0;
   let failed = 0;
+  let lastErrorMessage = "";
   let cursor = 0;
   const concurrency = Math.min(2, toRun.length);
   async function worker() {
@@ -2407,9 +2413,10 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
         completed += 1;
       } catch (err) {
         failed += 1;
+        lastErrorMessage = err?.message || "Clip failed.";
         state.movieShotStates.set(`${story.id}:${spreadIndex}`, {
           status: "failed",
-          error: err?.message || "Clip failed.",
+          error: lastErrorMessage,
           directorNotes: trimmedNotes,
         });
       }
@@ -2443,7 +2450,9 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
     setStatus(
       $("#movie-status"),
       failed > 0
-        ? `${completed} clip${completed === 1 ? "" : "s"} ready, ${failed} failed. Use “Retry clip” on only the failed scene.`
+        ? lastErrorMessage && completed === 0
+          ? lastErrorMessage
+          : `${completed} clip${completed === 1 ? "" : "s"} ready, ${failed} failed${lastErrorMessage ? ` (${lastErrorMessage})` : ""}. Edit notes if needed or use “Retry clip”.`
         : "Hero clips are ready! Preview your hybrid movie and approve it before adding it to My stories."
     );
     await renderMoviePilotStudio(state.currentStory);
@@ -2513,7 +2522,7 @@ function invalidateExportedMovieCache(storyId) {
 function getExportedMovieCacheKey(story, heroShots, clips, audioBlob) {
   const digest = storyContentDigest(story);
   const clipSig = heroShots.map((idx) => `${idx}:${clips[idx]?.size || 0}`).join(",");
-  return `${story.id}:${digest}:${story.updatedAt || ""}:${clipSig}:${audioBlob?.size || 0}:${getStoryMovieTargetMinutes(story)}`;
+  return `${story.id}:${digest}:${story.updatedAt || ""}:${clipSig}:${audioBlob?.size || 0}:${getStoryMovieTargetMinutes(story)}:${cinemaScorePreferred ? "score1" : "score0"}`;
 }
 
 function movieFilenameBase(story) {
@@ -2635,7 +2644,9 @@ async function exportApprovedMovieFile(story, statusEl) {
             scoreGain.connect(dest);
           }
         } catch {
-          // Continue export with narration only if offline score rendering is unsupported
+          if (statusEl) {
+            setStatus(statusEl, "Exporting movie without background score (offline music mix unsupported in this browser)…", true);
+          }
         }
       }
       if (audioSource || scoreSource) {
