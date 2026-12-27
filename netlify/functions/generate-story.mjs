@@ -52,15 +52,16 @@ export default async (req, context) => {
   const lesson = cleanText(body.lesson, 180);
   const mood = cleanText(body.mood, 40) || "gentle adventure";
   const parsedMinutes = Number.parseInt(String(body.minutes ?? 5), 10);
-  const minutes = Number.isNaN(parsedMinutes) ? 5 : parsedMinutes;
+  const requestedMinutes = Number.isNaN(parsedMinutes) ? 5 : parsedMinutes;
   const seriesContext = sanitizeSeriesContext(body.series_context);
 
   if (!ALLOWED_AGES.has(age)) {
     return jsonResponse({ error: "Choose an age range." }, 400);
   }
-  if (!(minutes in ALLOWED_LENGTHS)) {
+  if (!(requestedMinutes in ALLOWED_LENGTHS)) {
     return jsonResponse({ error: "Choose a supported story length." }, 400);
   }
+  const minutes = age === "1-2" ? Math.min(requestedMinutes, 3) : requestedMinutes;
   if (!interests) {
     return jsonResponse({ error: "Add at least one interest or story idea." }, 400);
   }

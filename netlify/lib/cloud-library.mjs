@@ -5,7 +5,7 @@ import { deleteAllCloudCharacters } from "./characters.mjs";
 const STORY_STORE = "storybox-family-stories";
 const AUDIO_STORE = "storybox-family-audio";
 const PREFERENCES_STORE = "storybox-family-preferences";
-const ALLOWED_AGES = new Set(["2-3", "4-5", "6-7", "8-10"]);
+const ALLOWED_AGES = new Set(["1-2", "2-3", "4-5", "6-7", "8-10"]);
 const ALLOWED_MOODS = new Set(["gentle adventure", "cozy and sleepy", "silly and playful"]);
 const ALLOWED_MINUTES = new Set([3, 5, 8, 10]);
 

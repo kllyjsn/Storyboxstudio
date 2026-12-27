@@ -36,6 +36,7 @@ const state = {
   approvingStory: null,
   narratingStory: null,
   illustratingStory: null,
+  autoMedia: null,
   creatingMovieStory: null,
   movieShotStates: new Map(),
   audioUrl: null,
@@ -1139,17 +1140,21 @@ function renderApproval(message, loading = false) {
   const approved = story?.approved;
   $("#story-state").textContent = approved ? "Approved by parent" : "Draft · Ready for parent review";
   const approveButton = $("#approve-button");
+  const audioUnavailable = Boolean(state.config && state.config.audioEnabled === false);
+  const illustrationsUnavailable = state.config?.illustrationsEnabled !== true;
+  approveButton.textContent =
+    !audioUnavailable || !illustrationsUnavailable
+      ? "Approve story & create book"
+      : "Approve story";
   approveButton.classList.toggle("primary-button", !approved);
   approveButton.classList.toggle("secondary-button", Boolean(approved));
   approveButton.disabled = !story || state.generating || approved || state.approvingStory === story;
   $("#discard-draft-button").classList.toggle("hidden", !story || approved);
   $("#discard-draft-button").disabled = state.generating || Boolean(state.approvingStory);
-  const audioUnavailable = Boolean(state.config && state.config.audioEnabled === false);
   $("#narrate-button").disabled = !approved || audioUnavailable || state.generating || Boolean(state.approvingStory) || state.narratingStory?.id === story?.id;
   if (approved && audioUnavailable && !state.audioUrl) {
     setStatus($("#audio-status"), "Audio narration is not enabled on this preview yet.");
   }
-  const illustrationsUnavailable = state.config?.illustrationsEnabled !== true;
   $("#illustrate-button").disabled =
     !approved ||
     illustrationsUnavailable ||
@@ -1160,10 +1165,66 @@ function renderApproval(message, loading = false) {
   if (approved && illustrationsUnavailable && !story?.hasIllustrations) {
     setStatus($("#illustration-status"), "Story illustrations are not enabled on this preview yet.");
   }
-  if (message !== undefined) setStatus($("#approval-status"), message, loading);
+  if (message !== undefined) {
+    setStatus($("#approval-status"), message, loading);
+  } else if (
+    state.autoMedia &&
+    state.autoMedia.storyId === story?.id &&
+    state.narratingStory?.id !== story.id &&
+    state.illustratingStory?.id !== story.id
+  ) {
+    const { audio, illustrations } = state.autoMedia;
+    state.autoMedia = null;
+    const missing = [
+      audio && !story.hasAudio ? "narration" : "",
+      illustrations && !story.hasIllustrations ? "illustrations" : "",
+    ].filter(Boolean);
+    setStatus(
+      $("#approval-status"),
+      missing.length
+        ? `Approved. Retry ${missing.join(" or ")} below if needed.`
+        : "Approved and ready below.",
+      false
+    );
+  }
   updateFirstStorySteps(story);
   renderStoryFeedback(story);
   renderMoviePilotStudio(story).catch(() => {});
+}
+
+function startApprovedStoryMedia(story) {
+  if (!isSameApprovedStory(state.currentStory, story)) return;
+  const createAudio = !story.hasAudio && state.config?.audioEnabled !== false;
+  const createIllustrations = !story.hasIllustrations && state.config?.illustrationsEnabled === true;
+  const media = [
+    createAudio ? "narration" : "",
+    createIllustrations ? "watercolor storybook" : "",
+  ].filter(Boolean);
+  if (!media.length) return;
+  state.autoMedia = { storyId: story.id, audio: createAudio, illustrations: createIllustrations };
+  setStatus(
+    $("#approval-status"),
+    `Approved. Creating ${media.join(" and ")} automatically…`,
+    true
+  );
+  if (createAudio) $("#narrate-button").click();
+  if (createIllustrations) $("#illustrate-button").click();
+}
+
+async function restoreApprovedStoryMedia(story) {
+  if (!isSameApprovedStory(state.currentStory, story)) return;
+  if (story.hasAudio && !state.audioUrl) {
+    const blob = await getStoryAudio(story.id).catch(() => null);
+    if (blob && isSameApprovedStory(state.currentStory, story)) {
+      showAudio(blob, state.currentStory, "Saved audio is ready to play or download.");
+    }
+  }
+  if (story.hasIllustrations && isSameApprovedStory(state.currentStory, story)) {
+    const count = await renderPreviewIllustrations(state.currentStory).catch(() => 0);
+    if (count > 0 && isSameApprovedStory(state.currentStory, story)) {
+      setStatus($("#illustration-status"), `${count} watercolor scene${count === 1 ? "" : "s"} saved for this storybook.`);
+    }
+  }
 }
 
 function clearPreviewIllustrations() {
@@ -1676,6 +1737,13 @@ $("#story-title").addEventListener("input", (event) => {
   state.currentStory.title = event.target.value;
   invalidateApproval(editedStoryMessage);
   persistDraftEdits();
+});
+
+$("#age")?.addEventListener("change", (event) => {
+  if (event.target.value === "1-2") {
+    const shortLength = $('input[name="minutes"][value="3"]');
+    if (shortLength) shortLength.checked = true;
+  }
 });
 
 async function loadConfig() {
@@ -2290,6 +2358,7 @@ $("#restore-draft-button").addEventListener("click", () => {
 $("#approve-button").addEventListener("click", async () => {
   const story = state.currentStory;
   if (!story || story.approved || state.generating || state.approvingStory === story) return;
+  let approvedForAutomaticMedia = null;
   state.approvingStory = story;
   renderApproval("Approving story…", true);
   try {
@@ -2324,6 +2393,7 @@ $("#approve-button").addEventListener("click", async () => {
         hasSameStoryContent(story, savedStory) && savedStory.illustrationsApproved === true,
     };
     state.currentStory = saveStory(approvedStory);
+    approvedForAutomaticMedia = structuredClone(state.currentStory);
     const firstStoryGuide = $("#first-story-guide");
     if (firstStoryGuide) firstStoryGuide.hidden = true;
     if (getDraft()?.id === approvedStory.id) localStorage.removeItem("storybox-draft");
@@ -2368,6 +2438,10 @@ $("#approve-button").addEventListener("click", async () => {
   } finally {
     if (state.approvingStory === story) state.approvingStory = null;
     renderApproval();
+    if (approvedForAutomaticMedia) {
+      await restoreApprovedStoryMedia(approvedForAutomaticMedia);
+      startApprovedStoryMedia(approvedForAutomaticMedia);
+    }
   }
 });
 

@@ -183,6 +183,7 @@
               <span>Age range</span>
               <select id="age" name="age" required>
                 <option value="">Choose an age</option>
+                <option value="1-2">1–2 years</option>
                 <option value="2-3">2–3 years</option>
                 <option value="4-5">4–5 years</option>
                 <option value="6-7">6–7 years</option>
@@ -239,17 +240,16 @@
           </button>
           <button class="secondary-button hidden" type="button" id="restore-draft-button">Restore unfinished draft</button>
           <div class="creation-studio" id="creation-studio" hidden aria-hidden="true">
-            <div class="watercolor-canvas" aria-hidden="true">
-              <span class="paint-bloom bloom-coral"></span>
-              <span class="paint-bloom bloom-blue"></span>
-              <span class="paint-bloom bloom-yellow"></span>
-              <span class="paint-brush"></span>
-              <span class="paint-spark spark-one">✦</span>
-              <span class="paint-spark spark-two">✦</span>
+            <div class="story-making-book" aria-hidden="true">
+              <img src="/art/s6-bedtime-story.webp" alt="">
+              <span class="storybook-page-turn"></span>
+              <span class="storybook-page-glow"></span>
+              <span class="storybook-pencil"></span>
             </div>
             <div class="creation-studio-copy">
-              <strong id="creation-studio-title">Mixing story colors…</strong>
-              <p id="creation-studio-detail">Turning your family setup into an original story world.</p>
+              <span class="creation-studio-kicker">Storybox is writing</span>
+              <strong id="creation-studio-title">Opening a new storybook…</strong>
+              <p id="creation-studio-detail">Gathering your characters, setting, and gentle lesson.</p>
               <div class="studio-steps" id="generation-progress" role="progressbar" aria-label="Story creation progress" aria-valuemin="0" aria-valuemax="4" aria-valuenow="0">
                 <span class="current"></span><span></span><span></span><span></span>
               </div>
@@ -288,7 +288,7 @@
               <strong>Review note</strong>
               <p id="parent-note"></p>
             </div>
-            <button type="button" class="primary-button" id="approve-button">Approve story</button>
+            <button type="button" class="primary-button" id="approve-button">Approve story &amp; create book</button>
             <button type="button" class="text-button danger" id="discard-draft-button">Discard draft</button>
             <div class="status" id="approval-status" role="status" aria-live="polite"></div>
             <section class="story-feedback hidden" id="story-feedback" aria-labelledby="story-feedback-title">

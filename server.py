@@ -39,7 +39,7 @@ RATE_LIMIT_WINDOW = 60 * 60
 RATE_LIMIT_MAX = int(os.environ.get("RATE_LIMIT_MAX", "12"))
 request_times: dict[str, deque] = defaultdict(deque)
 
-ALLOWED_AGES = {"2-3", "4-5", "6-7", "8-10"}
+ALLOWED_AGES = {"1-2", "2-3", "4-5", "6-7", "8-10"}
 ALLOWED_LENGTHS = {3: 390, 5: 650, 8: 1040, 10: 1300}
 ALLOWED_VOICES = {
     "Charon": "Gentle British Storyteller",
@@ -100,12 +100,12 @@ def client_ip() -> str:
     return (forwarded.split(",")[0] if forwarded else request.remote_addr or "unknown").strip()
 
 
-def check_rate_limit() -> bool:
+def check_rate_limit(bucket_name: str = "default", max_requests: int = RATE_LIMIT_MAX) -> bool:
     now = time.time()
-    bucket = request_times[client_ip()]
+    bucket = request_times[f"{bucket_name}:{client_ip()}"]
     while bucket and bucket[0] < now - RATE_LIMIT_WINDOW:
         bucket.popleft()
-    if len(bucket) >= RATE_LIMIT_MAX:
+    if len(bucket) >= max_requests:
         return False
     bucket.append(now)
     return True
@@ -392,7 +392,7 @@ def config():
 
 @app.post("/api/generate-story")
 def generate_story():
-    if not check_rate_limit():
+    if not check_rate_limit("generate", RATE_LIMIT_MAX):
         return jsonify({"error": "You have reached the hourly story limit. Try again later."}), 429
 
     body = request.get_json(silent=True)
@@ -479,7 +479,7 @@ Safety and quality rules:
 
 @app.post("/api/approve-story")
 def approve_story():
-    if not check_rate_limit():
+    if not check_rate_limit("approve", max(RATE_LIMIT_MAX * 2, 24)):
         return jsonify({"error": "You have reached the hourly approval limit. Try again later."}), 429
 
     body = request.get_json(silent=True)
@@ -498,7 +498,7 @@ def approve_story():
 
 @app.post("/api/narrate")
 def narrate():
-    if not check_rate_limit():
+    if not check_rate_limit("narrate", max(RATE_LIMIT_MAX * 3, 36)):
         return jsonify({"error": "You have reached the hourly audio limit. Try again later."}), 429
 
     body = request.get_json(silent=True)
