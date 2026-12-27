@@ -186,12 +186,14 @@ h1, h2, h3 { line-height: 1.12; }
   background: #f5efe3;
 }
 
-.hero-spread-frame img {
+.hero-spread-frame img,
+.hero-preview-video {
   display: block;
   width: 100%;
   height: auto;
-  aspect-ratio: 514 / 288;
+  aspect-ratio: 16 / 9;
   object-fit: cover;
+  background: #1b1815;
 }
 
 .hero-spread-caption {
