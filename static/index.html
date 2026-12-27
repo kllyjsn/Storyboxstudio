@@ -17,6 +17,7 @@
     </a>
     <nav aria-label="Main navigation">
       <button class="nav-link active" data-view-link="create">Create</button>
+      <button class="nav-link" data-view-link="characters">Characters</button>
       <button class="nav-link" data-view-link="library">My stories</button>
       <button class="nav-link" data-view-link="shop">Shop</button>
       <button class="nav-link" data-view-link="safety">Parent safety</button>
@@ -112,6 +113,13 @@
               <textarea id="interests" name="interests" required maxlength="240" rows="3" placeholder="Space, friendly robots, and collecting interesting rocks"></textarea>
               <small class="field-hint">Describe ideas and traits instead of requesting branded characters.</small>
             </label>
+            <div class="wide create-cast-picker" id="create-cast-picker">
+              <div class="create-cast-header">
+                <span>Your saved characters <small>Optional · keeps their look consistent</small></span>
+                <button type="button" class="text-button" id="open-characters-from-create">+ Build a character</button>
+              </div>
+              <div class="create-cast-chips" id="create-cast-chips" aria-label="Select saved characters for this story"></div>
+            </div>
             <label class="wide">
               <span>Who should join the adventure? <small>Optional</small></span>
               <input id="characters" name="characters" maxlength="180" placeholder="A shy moon rabbit and a very confident snail">
@@ -289,6 +297,102 @@
           </figure>
         </div>
       </section>
+    </section>
+
+    <section class="view page-section" data-view="characters" id="view-characters">
+      <div class="page-heading split-heading">
+        <div>
+          <p class="eyebrow">Your recurring cast</p>
+          <h1>Characters studio</h1>
+          <p>Design main characters once—their look, outfit, colors, and watercolor portrait—so every book and movie draws them the same way.</p>
+        </div>
+        <div class="pilot-label" id="characters-sync-badge">Saved on this device</div>
+      </div>
+
+      <div class="characters-workspace">
+        <form id="character-form" class="character-form">
+          <div class="section-heading">
+            <span class="step-number">✦</span>
+            <div>
+              <h2 id="character-form-heading">Build a main character</h2>
+              <p>Use a nickname and memorable visual traits (hair, hat, coat, fur, or favorite prop).</p>
+            </div>
+          </div>
+
+          <input type="hidden" id="character-id" value="">
+
+          <div class="form-grid">
+            <label>
+              <span>Name or nickname</span>
+              <input id="character-name" name="name" maxlength="40" required placeholder="e.g. Pippa or Bramble">
+            </label>
+            <label>
+              <span>Role</span>
+              <select id="character-role" name="role">
+                <option value="Child hero">Child hero</option>
+                <option value="Animal companion">Animal companion</option>
+                <option value="Magical friend">Magical friend</option>
+                <option value="Wise guide">Wise guide</option>
+                <option value="Playful sidekick">Playful sidekick</option>
+              </select>
+            </label>
+            <label class="wide">
+              <span>What do they look like?</span>
+              <textarea id="character-appearance" name="appearance" rows="3" maxlength="240" required placeholder="Six-year-old girl with curly chestnut hair, warm freckles, bright curious eyes, and rosy cheeks"></textarea>
+            </label>
+            <label class="wide">
+              <span>Signature outfit &amp; favorite prop <small>Optional</small></span>
+              <input id="character-outfit" name="outfit" maxlength="160" placeholder="Ochre-yellow beanie, sage cardigan, brown boots, and a small leather satchel">
+            </label>
+            <label class="wide">
+              <span>Watercolor color palette <small>Optional</small></span>
+              <input id="character-palette" name="palette" maxlength="120" placeholder="Warm honey gold, moss green, cream paper, and terracotta">
+              <div class="palette-presets" id="character-palette-presets" aria-label="Quick color palettes">
+                <button type="button" class="palette-chip" data-palette="Warm honey gold, moss green, cream paper, and terracotta">Meadow Warmth</button>
+                <button type="button" class="palette-chip" data-palette="Moonlight indigo, lantern amber, soft lavender, and starlight cream">Twilight Lantern</button>
+                <button type="button" class="palette-chip" data-palette="Seafoam green, sunlit coral, sandy cream, and ocean slate">Seaside Storybook</button>
+                <button type="button" class="palette-chip" data-palette="Berry red, pine green, frosted sky blue, and snowy cream">Winter Cozy</button>
+              </div>
+            </label>
+            <label class="wide">
+              <span>Personality &amp; voice <small>Optional</small></span>
+              <input id="character-personality" name="personality" maxlength="160" placeholder="Gentle, curious, brave, always encouraging friends">
+            </label>
+          </div>
+
+          <div class="character-portrait-box">
+            <div class="character-portrait-frame" id="character-portrait-frame">
+              <img id="character-portrait-img" class="hidden" alt="Character watercolor portrait preview">
+              <div class="character-portrait-placeholder" id="character-portrait-placeholder">
+                <span aria-hidden="true">🎨</span>
+                <p>Paint a watercolor portrait to preview how this character will look across stories.</p>
+              </div>
+            </div>
+            <div class="character-portrait-actions">
+              <button type="button" class="secondary-button compact" id="paint-character-portrait-btn">Paint watercolor portrait</button>
+              <button type="button" class="text-button hidden" id="clear-character-portrait-btn">Remove portrait</button>
+            </div>
+          </div>
+
+          <div class="character-form-actions">
+            <button type="submit" class="primary-button" id="save-character-btn">Save character</button>
+            <button type="button" class="secondary-button compact hidden" id="cancel-character-edit-btn">New character</button>
+          </div>
+          <div class="status" id="character-form-status" role="status" aria-live="polite"></div>
+        </form>
+
+        <div class="characters-gallery-panel">
+          <div class="characters-gallery-header">
+            <h2>Saved main characters</h2>
+            <p>Pick any character to cast them directly in your next story, picture book, or movie.</p>
+          </div>
+          <div id="characters-grid" class="characters-grid"></div>
+          <div id="empty-characters" class="empty-state">
+            <h2>No characters built yet</h2>
+            <p>Build your first hero or animal companion on the left to keep their look consistent across every story.</p>
+          </div>
+        </div>
+      </div>
     </section>
 
     <section class="view page-section" data-view="library">

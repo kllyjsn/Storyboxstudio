@@ -14,6 +14,14 @@ const state = {
   youtubeFactoryCatalog: null,
   pendingFactoryVisualBible: "",
   pendingFactoryPresetSignature: "",
+  characters: [],
+  selectedCharacterIds: new Set(),
+  pendingCharacterPortraitBlob: null,
+  pendingCharacterPortraitUrl: null,
+  pendingCharacterPortraitMeta: null,
+  characterFormGeneration: 0,
+  characterPortraitRemoved: false,
+  paintingCharacterPortrait: false,
   preferences: null,
   cloudOwner: null,
   cloudStories: new Map(),
@@ -37,6 +45,11 @@ const ILLUSTRATION_DB_NAME = "storybox-illustrations";
 const ILLUSTRATION_STORE_NAME = "chapters";
 const MOVIE_DB_NAME = "storybox-movies";
 const MOVIE_STORE_NAME = "clips";
+const CHARACTER_DB_NAME = "storybox-characters";
+const CHARACTER_PORTRAIT_STORE_NAME = "portraits";
+const CHARACTERS_STORAGE_KEY = "storybox-characters-v1";
+const characterPortraitUrls = new Set();
+const castChipPortraitUrls = new Set();
 const libraryAudioUrls = new Set();
 const previewIllustrationUrls = new Set();
 const modalIllustrationUrls = new Set();
@@ -653,6 +666,7 @@ function showView(name) {
   }
   $$(".view").forEach((view) => view.classList.toggle("active", view.dataset.view === name));
   $$("[data-view-link]").forEach((link) => link.classList.toggle("active", link.dataset.viewLink === name));
+  if (name === "characters") renderCharactersGallery();
   if (name === "library") renderLibrary();
   if (name === "factory") loadYouTubeFactoryCatalog();
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -1771,7 +1785,7 @@ $("#delete-cloud-library").addEventListener("click", async () => {
       "Wait for the current story to finish before deleting the cloud library.";
     return;
   }
-  if (!state.account || !window.confirm("Delete every cloud story, audio file, and saved family setup? Story copies saved on this device will remain.")) return;
+  if (!state.account || !window.confirm("Delete every cloud story, audio file, synced character, and saved family setup? Copies saved only on this device will remain.")) return;
   const status = $("#cloud-library-status");
   status.textContent = "Deleting cloud library…";
   const response = await fetch("/api/library", { method: "DELETE" });
@@ -1782,8 +1796,14 @@ $("#delete-cloud-library").addEventListener("click", async () => {
     state.preferences = null;
     $("#saved-preferences-panel").hidden = true;
     clearPreferenceFields();
+    state.characters = state.characters.filter((c) => !c.synced);
+    state.selectedCharacterIds = new Set(
+      [...state.selectedCharacterIds].filter((id) => state.characters.some((c) => c.id === id))
+    );
+    await renderCreateCastPicker();
+    await renderCharactersGallery();
     await renderLibrary();
-    status.textContent = "Cloud library and saved family setup deleted. Stories saved on this device remain here.";
+    status.textContent = "Cloud library, saved family setup, and synced characters deleted. Stories saved on this device remain here.";
   } else {
     status.textContent = "The cloud library could not be deleted. Please try again.";
   }
@@ -1795,11 +1815,14 @@ $("#story-form").addEventListener("submit", async (event) => {
   const form = new FormData(event.currentTarget);
   const button = $("#generate-button");
   const status = $("#form-status");
+  const selectedCharacters = getSelectedCastCharacters();
+  const castPromptSummary = composeSelectedCharactersPrompt(selectedCharacters, form.get("characters"));
+  const castVisualBible = composeSelectedCharactersVisualBible(selectedCharacters);
   const payload = {
     nickname: form.get("nickname"),
     age: form.get("age"),
     interests: form.get("interests"),
-    characters: form.get("characters"),
+    characters: castPromptSummary,
     lesson: form.get("lesson"),
     mood: form.get("mood"),
     minutes: Number(form.get("minutes")),
@@ -1878,7 +1901,7 @@ $("#story-form").addEventListener("submit", async (event) => {
         state.pendingFactoryPresetSignature &&
         state.pendingFactoryPresetSignature === currentFactoryPresetSignature()
           ? state.pendingFactoryVisualBible
-          : result.visual_bible || "",
+          : [castVisualBible, result.visual_bible].filter(Boolean).join(" ").slice(0, 600),
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       nickname: payload.nickname || "",
@@ -4041,10 +4064,573 @@ function currentFactoryPresetSignature() {
   ]);
 }
 
+function openCharacterDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(CHARACTER_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(CHARACTER_PORTRAIT_STORE_NAME)) {
+        request.result.createObjectStore(CHARACTER_PORTRAIT_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function useCharacterPortraitStore(mode, operation) {
+  const db = await openCharacterDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(CHARACTER_PORTRAIT_STORE_NAME, mode);
+    const request = operation(transaction.objectStore(CHARACTER_PORTRAIT_STORE_NAME));
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    transaction.oncomplete = () => db.close();
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+const saveLocalCharacterPortrait = (characterId, blob) =>
+  useCharacterPortraitStore("readwrite", (store) => store.put(blob, characterId));
+const getLocalCharacterPortrait = (characterId) =>
+  useCharacterPortraitStore("readonly", (store) => store.get(characterId));
+const deleteLocalCharacterPortrait = (characterId) =>
+  useCharacterPortraitStore("readwrite", (store) => store.delete(characterId));
+
+function readLocalCharacters() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CHARACTERS_STORAGE_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed.filter((c) => c && c.id && c.name) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalCharacters(characters) {
+  try {
+    localStorage.setItem(CHARACTERS_STORAGE_KEY, JSON.stringify(characters));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+const MAX_SELECTED_CAST_CHARACTERS = 4;
+
+function writeLocalUnsyncedCharacters(characters) {
+  writeLocalCharacters((Array.isArray(characters) ? characters : []).filter((c) => c && !c.synced));
+}
+
+function getSelectedCastCharacters() {
+  return state.characters.filter((c) => state.selectedCharacterIds.has(c.id));
+}
+
+function composeSelectedCharactersPrompt(selected, extraText = "") {
+  const valid = selected.filter((c) => c && c.name);
+  const extra = String(extraText || "").trim();
+  const rawParts = valid.map((c) =>
+    c.personality ? `${c.name} (${c.personality})` : `${c.name} (${c.role || "friend"})`
+  );
+  if (extra) rawParts.push(extra);
+  if (!rawParts.length) return "";
+  const unclipped = rawParts.join("; ");
+  if (unclipped.length <= 180) return unclipped;
+  const perSlot = Math.max(18, Math.floor((180 - (rawParts.length - 1) * 2) / rawParts.length));
+  return rawParts
+    .map((full) => (full.length <= perSlot ? full : `${full.slice(0, Math.max(8, perSlot - 1)).trimEnd()}…`))
+    .join("; ")
+    .slice(0, 180);
+}
+
+function composeSelectedCharactersVisualBible(selected) {
+  const valid = selected.filter((c) => c && c.name && c.appearance);
+  if (!valid.length) return "";
+  const prefix = "Recurring cast — ";
+  const suffix = ". Keep faces, outfits, proportions, and warm watercolor palette consistent in every scene.";
+  const fullItems = valid.map((c) => {
+    const details = [`${c.name} (${c.role || "character"}): ${c.appearance}`];
+    if (c.outfit) details.push(`wearing ${c.outfit}`);
+    if (c.palette) details.push(`palette: ${c.palette}`);
+    return details.join("; ");
+  });
+  const unclipped = `${prefix}${fullItems.join(" | ")}${suffix}`;
+  if (unclipped.length <= 600) return unclipped;
+  const budget = Math.max(80, 600 - prefix.length - suffix.length);
+  const perCharBudget = Math.max(40, Math.floor((budget - (valid.length - 1) * 3) / valid.length));
+  const items = fullItems.map((full) =>
+    full.length <= perCharBudget ? full : `${full.slice(0, Math.max(12, perCharBudget - 1)).trimEnd()}…`
+  );
+  return `${prefix}${items.join(" | ")}${suffix}`.slice(0, 600);
+}
+
+function revokeUrlSet(urlSet) {
+  urlSet.forEach((url) => URL.revokeObjectURL(url));
+  urlSet.clear();
+}
+
+function setCharacterPortraitPreview(blob) {
+  const img = $("#character-portrait-img");
+  const placeholder = $("#character-portrait-placeholder");
+  const clearBtn = $("#clear-character-portrait-btn");
+  if (state.pendingCharacterPortraitUrl) {
+    URL.revokeObjectURL(state.pendingCharacterPortraitUrl);
+    state.pendingCharacterPortraitUrl = null;
+  }
+  if (blob && img) {
+    const url = URL.createObjectURL(blob);
+    state.pendingCharacterPortraitUrl = url;
+    img.src = url;
+    img.classList.remove("hidden");
+    placeholder?.classList.add("hidden");
+    clearBtn?.classList.remove("hidden");
+  } else {
+    if (img) {
+      img.removeAttribute("src");
+      img.classList.add("hidden");
+    }
+    placeholder?.classList.remove("hidden");
+    clearBtn?.classList.add("hidden");
+  }
+}
+
+function resetCharacterForm() {
+  const form = $("#character-form");
+  if (!form) return;
+  state.characterFormGeneration += 1;
+  form.reset();
+  if ($("#character-id")) $("#character-id").value = "";
+  if ($("#character-form-heading")) $("#character-form-heading").textContent = "Build a main character";
+  if ($("#save-character-btn")) $("#save-character-btn").textContent = "Save character";
+  $("#cancel-character-edit-btn")?.classList.add("hidden");
+  state.pendingCharacterPortraitBlob = null;
+  state.pendingCharacterPortraitMeta = null;
+  state.characterPortraitRemoved = false;
+  setCharacterPortraitPreview(null);
+}
+
+async function loadCharacterIntoForm(character) {
+  if (!character) return;
+  state.characterFormGeneration += 1;
+  const gen = state.characterFormGeneration;
+  if ($("#character-id")) $("#character-id").value = character.id;
+  if ($("#character-name")) $("#character-name").value = character.name || "";
+  if ($("#character-role")) $("#character-role").value = character.role || "Child hero";
+  if ($("#character-appearance")) $("#character-appearance").value = character.appearance || "";
+  if ($("#character-outfit")) $("#character-outfit").value = character.outfit || "";
+  if ($("#character-palette")) $("#character-palette").value = character.palette || "";
+  if ($("#character-personality")) $("#character-personality").value = character.personality || "";
+  if ($("#character-form-heading")) $("#character-form-heading").textContent = `Edit ${character.name}`;
+  if ($("#save-character-btn")) $("#save-character-btn").textContent = "Update character";
+  $("#cancel-character-edit-btn")?.classList.remove("hidden");
+  state.pendingCharacterPortraitBlob = null;
+  state.pendingCharacterPortraitMeta = null;
+  state.characterPortraitRemoved = false;
+  const blob = await getLocalCharacterPortrait(character.id).catch(() => null);
+  if (gen !== state.characterFormGeneration) return;
+  setCharacterPortraitPreview(blob || null);
+  $("#character-form")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+}
+
+async function loadCharacters() {
+  const localOnlyChars = readLocalCharacters().filter((c) => c && !c.synced);
+  const byId = new Map(localOnlyChars.map((c) => [c.id, c]));
+  const syncBadge = $("#characters-sync-badge");
+  if (state.account) {
+    try {
+      const response = await fetch("/api/characters");
+      if (response.ok) {
+        const data = await response.json();
+        const cloudIds = new Set();
+        for (const cloudChar of data.characters || []) {
+          cloudIds.add(cloudChar.id);
+          const prev = byId.get(cloudChar.id);
+          if (prev && !prev.synced && String(prev.updatedAt || "") > String(cloudChar.updatedAt || "")) {
+            continue;
+          }
+          byId.set(cloudChar.id, { ...cloudChar, synced: true });
+        }
+        // Remove any previously selected IDs that were deleted on another device
+        state.selectedCharacterIds = new Set(
+          [...state.selectedCharacterIds].filter((id) => byId.has(id))
+        );
+        if (syncBadge) syncBadge.textContent = "Synced with your parent account";
+      }
+    } catch {
+      if (syncBadge) syncBadge.textContent = "Saved on this device";
+    }
+  } else {
+    // Never keep signed-in cloud characters in localStorage after sign-out
+    writeLocalUnsyncedCharacters(localOnlyChars);
+    state.selectedCharacterIds = new Set(
+      [...state.selectedCharacterIds].filter((id) => byId.has(id))
+    );
+    if (syncBadge) syncBadge.textContent = "Saved on this device";
+  }
+  state.characters = [...byId.values()].sort((a, b) =>
+    String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || ""))
+  );
+  writeLocalUnsyncedCharacters(state.characters);
+  await renderCreateCastPicker();
+  await renderCharactersGallery();
+}
+
+async function renderCreateCastPicker() {
+  const container = $("#create-cast-chips");
+  if (!container) return;
+  revokeUrlSet(castChipPortraitUrls);
+  if (!state.characters.length) {
+    container.innerHTML =
+      '<p class="create-cast-empty">No saved characters yet. Build recurring heroes in the Characters tab to keep their look consistent across stories.</p>';
+    return;
+  }
+  const portraits = await Promise.all(
+    state.characters.map((c) => getLocalCharacterPortrait(c.id).catch(() => null))
+  );
+  container.innerHTML = "";
+  state.characters.forEach((character, idx) => {
+    const selected = state.selectedCharacterIds.has(character.id);
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = `cast-chip${selected ? " selected" : ""}`;
+    chip.setAttribute("aria-pressed", selected ? "true" : "false");
+    const portraitBlob = portraits[idx];
+    if (portraitBlob) {
+      const img = document.createElement("img");
+      const url = URL.createObjectURL(portraitBlob);
+      castChipPortraitUrls.add(url);
+      img.src = url;
+      img.alt = "";
+      img.className = "cast-chip-avatar";
+      chip.append(img);
+    } else {
+      const badge = document.createElement("span");
+      badge.className = "cast-chip-avatar";
+      badge.setAttribute("aria-hidden", "true");
+      badge.textContent = (character.name || "?").slice(0, 1).toUpperCase();
+      chip.append(badge);
+    }
+    const label = document.createElement("span");
+    label.textContent = `${character.name}${selected ? " ✓" : ""}`;
+    chip.append(label);
+    chip.addEventListener("click", () => {
+      if (state.selectedCharacterIds.has(character.id)) {
+        state.selectedCharacterIds.delete(character.id);
+      } else {
+        if (state.selectedCharacterIds.size >= MAX_SELECTED_CAST_CHARACTERS) {
+          setStatus(
+            $("#form-status"),
+            `You can cast up to ${MAX_SELECTED_CAST_CHARACTERS} recurring characters per story so every character stays clear in the illustrations.`
+          );
+          return;
+        }
+        state.selectedCharacterIds.add(character.id);
+      }
+      renderCreateCastPicker();
+    });
+    container.append(chip);
+  });
+}
+
+async function renderCharactersGallery() {
+  const grid = $("#characters-grid");
+  const empty = $("#empty-characters");
+  if (!grid || !empty) return;
+  revokeUrlSet(characterPortraitUrls);
+  if (!state.characters.length) {
+    grid.innerHTML = "";
+    empty.classList.remove("hidden");
+    return;
+  }
+  empty.classList.add("hidden");
+  const portraits = await Promise.all(
+    state.characters.map((c) => getLocalCharacterPortrait(c.id).catch(() => null))
+  );
+  grid.innerHTML = "";
+  state.characters.forEach((character, idx) => {
+    const card = document.createElement("article");
+    card.className = "character-card";
+
+    const art = document.createElement("div");
+    art.className = "character-card-art";
+    const portraitBlob = portraits[idx];
+    if (portraitBlob) {
+      const img = document.createElement("img");
+      const url = URL.createObjectURL(portraitBlob);
+      characterPortraitUrls.add(url);
+      img.src = url;
+      img.alt = `${character.name} watercolor portrait`;
+      art.append(img);
+    } else {
+      const monogram = document.createElement("div");
+      monogram.className = "character-card-monogram";
+      monogram.setAttribute("aria-hidden", "true");
+      monogram.textContent = (character.name || "?").slice(0, 2).toUpperCase();
+      art.append(monogram);
+    }
+
+    const body = document.createElement("div");
+    body.className = "character-card-body";
+    body.innerHTML = `
+      <span class="character-card-meta">${escapeHtml(character.role || "Child hero")}</span>
+      <h3>${escapeHtml(character.name)}</h3>
+      <p>${escapeHtml(character.appearance)}</p>
+      ${character.outfit ? `<p class="character-card-detail"><strong>Outfit:</strong> ${escapeHtml(character.outfit)}</p>` : ""}
+      ${character.palette ? `<p class="character-card-detail"><strong>Palette:</strong> ${escapeHtml(character.palette)}</p>` : ""}
+      ${character.personality ? `<p class="character-card-detail"><strong>Traits:</strong> ${escapeHtml(character.personality)}</p>` : ""}
+      ${character.portraitStale ? `<p class="character-card-detail"><strong>Portrait note:</strong> Look updated — edit and repaint portrait to match.</p>` : ""}
+      ${character.hasPortrait && !portraitBlob ? `<p class="character-card-detail"><strong>Portrait:</strong> Saved on the device where it was painted.</p>` : ""}
+    `;
+
+    const actions = document.createElement("div");
+    actions.className = "character-card-actions";
+
+    const useBtn = document.createElement("button");
+    useBtn.type = "button";
+    useBtn.className = "primary-button compact";
+    useBtn.textContent = "Use in story";
+    useBtn.addEventListener("click", async () => {
+      if (!state.selectedCharacterIds.has(character.id) && state.selectedCharacterIds.size >= MAX_SELECTED_CAST_CHARACTERS) {
+        const oldest = state.selectedCharacterIds.values().next().value;
+        if (oldest) state.selectedCharacterIds.delete(oldest);
+      }
+      state.selectedCharacterIds.add(character.id);
+      await renderCreateCastPicker();
+      showView("create");
+      setStatus(
+        $("#form-status"),
+        `Cast ${character.name} in your next story! Their look and watercolor guide will carry into illustrations and movies.`
+      );
+    });
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "secondary-button compact";
+    editBtn.textContent = "Edit";
+    editBtn.addEventListener("click", () => loadCharacterIntoForm(character));
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "text-button danger";
+    deleteBtn.textContent = "Delete";
+    deleteBtn.addEventListener("click", async () => {
+      if (!window.confirm(`Delete ${character.name} from your characters?`)) return;
+      if (state.account) {
+        try {
+          const response = await fetch(`/api/characters?id=${encodeURIComponent(character.id)}`, {
+            method: "DELETE",
+          });
+          if (!response.ok) {
+            throw new Error(await readErrorMessage(response, "Cloud deletion failed."));
+          }
+        } catch (err) {
+          setStatus(
+            $("#character-form-status"),
+            err?.message || `Could not delete ${character.name} from your parent account. Please try again.`
+          );
+          return;
+        }
+      }
+      state.characters = state.characters.filter((item) => item.id !== character.id);
+      state.selectedCharacterIds.delete(character.id);
+      writeLocalUnsyncedCharacters(state.characters);
+      await deleteLocalCharacterPortrait(character.id).catch(() => {});
+      if ($("#character-id")?.value === character.id) resetCharacterForm();
+      await renderCreateCastPicker();
+      await renderCharactersGallery();
+    });
+
+    actions.append(useBtn, editBtn, deleteBtn);
+    body.append(actions);
+    card.append(art, body);
+    grid.append(card);
+  });
+}
+
+$("#open-characters-from-create")?.addEventListener("click", () => showView("characters"));
+
+$$("#character-palette-presets .palette-chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    if ($("#character-palette")) $("#character-palette").value = chip.dataset.palette || "";
+  });
+});
+
+$("#clear-character-portrait-btn")?.addEventListener("click", () => {
+  state.pendingCharacterPortraitBlob = null;
+  state.pendingCharacterPortraitMeta = null;
+  state.characterPortraitRemoved = true;
+  setCharacterPortraitPreview(null);
+});
+
+$("#cancel-character-edit-btn")?.addEventListener("click", () => {
+  resetCharacterForm();
+  setStatus($("#character-form-status"), "");
+});
+
+$("#paint-character-portrait-btn")?.addEventListener("click", async () => {
+  if (state.paintingCharacterPortrait) return;
+  const statusEl = $("#character-form-status");
+  const btn = $("#paint-character-portrait-btn");
+  const saveBtn = $("#save-character-btn");
+  if (!state.account) {
+    setStatus(statusEl, "Sign in with your parent account in My stories to paint a watercolor portrait.");
+    return;
+  }
+  const name = ($("#character-name")?.value || "").trim();
+  const appearance = ($("#character-appearance")?.value || "").trim();
+  if (!name || !appearance) {
+    setStatus(statusEl, "Add a character name and what they look like before painting a portrait.");
+    return;
+  }
+  const requestGen = state.characterFormGeneration;
+  state.paintingCharacterPortrait = true;
+  if (btn) btn.disabled = true;
+  if (saveBtn) saveBtn.disabled = true;
+  setStatus(statusEl, `Painting a watercolor portrait of ${name}…`, true);
+  try {
+    const response = await fetch("/api/character-portrait", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        character: {
+          id: $("#character-id")?.value || "preview-character",
+          name,
+          role: $("#character-role")?.value || "Child hero",
+          appearance,
+          outfit: ($("#character-outfit")?.value || "").trim(),
+          palette: ($("#character-palette")?.value || "").trim(),
+          personality: ($("#character-personality")?.value || "").trim(),
+        },
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(await readErrorMessage(response, "We could not paint that character portrait right now."));
+    }
+    const blob = await response.blob();
+    if (requestGen !== state.characterFormGeneration) return;
+    state.pendingCharacterPortraitBlob = blob;
+    state.pendingCharacterPortraitMeta = {
+      portraitModel: response.headers.get("X-Storybox-Image-Model") || "",
+      portraitGeneratedAt: response.headers.get("X-Storybox-Portrait-Generated-At") || new Date().toISOString(),
+    };
+    state.characterPortraitRemoved = false;
+    setCharacterPortraitPreview(blob);
+    setStatus(statusEl, `Painted ${name}'s watercolor portrait! Click Save character to keep it.`);
+  } catch (err) {
+    if (requestGen === state.characterFormGeneration) {
+      setStatus(statusEl, err?.message || "Could not paint that character portrait right now.");
+    }
+  } finally {
+    state.paintingCharacterPortrait = false;
+    if (btn) btn.disabled = false;
+    if (saveBtn) saveBtn.disabled = false;
+  }
+});
+
+$("#character-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const statusEl = $("#character-form-status");
+  if (state.paintingCharacterPortrait) {
+    setStatus(statusEl, "Wait a moment for the watercolor portrait to finish painting before saving.");
+    return;
+  }
+  const existingId = ($("#character-id")?.value || "").trim();
+  const existing = existingId ? state.characters.find((c) => c.id === existingId) : null;
+  const id = existingId || crypto.randomUUID();
+  const name = ($("#character-name")?.value || "").trim();
+  const appearance = ($("#character-appearance")?.value || "").trim();
+  if (!name || !appearance) {
+    setStatus(statusEl, "Add a name and appearance description to save your character.");
+    return;
+  }
+  const outfit = ($("#character-outfit")?.value || "").trim().slice(0, 160);
+  const palette = ($("#character-palette")?.value || "").trim().slice(0, 120);
+  const personality = ($("#character-personality")?.value || "").trim().slice(0, 160);
+  const piiFields = [name, appearance, outfit, palette, personality];
+  const hasBlockedIdentifier = piiFields.some(
+    (field) =>
+      field &&
+      (/([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|https?:\/\/\S+|\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b)/i.test(field) ||
+        /\b\d{2,5}\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+(?:\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+){0,2}\s+(?:street|st\.?|avenue|ave\.?|road|rd\.?|lane|ln\.?|drive|dr\.?|boulevard|blvd\.?|court|ct\.?|way)\b/i.test(
+          field
+        ) ||
+        /\b[A-Z][a-z'.-]{1,24}(?:\s+[A-Z][a-z'.-]{1,24}){0,2}\s+(?:Elementary School|Middle School|High School|Preschool(?!-age)|Pre-School(?!-age)|Daycare|Montessori|Academy|elementary school|middle school|high school|preschool(?!-age)|pre-school(?!-age)|daycare|montessori|academy)\b/.test(
+          field
+        ))
+  );
+  if (hasBlockedIdentifier) {
+    setStatus(
+      statusEl,
+      "Use only a first name or nickname and visual details — remove emails, phone numbers, links, home addresses, or school names."
+    );
+    return;
+  }
+  const hasExistingPortrait = Boolean(existing && existing.hasPortrait && !state.characterPortraitRemoved);
+  const visualChanged = Boolean(
+    existing &&
+      (existing.appearance !== appearance.slice(0, 240) ||
+        (existing.outfit || "") !== outfit ||
+        (existing.palette || "") !== palette)
+  );
+  const portraitStale = Boolean(
+    !state.pendingCharacterPortraitBlob &&
+      hasExistingPortrait &&
+      (visualChanged || existing?.portraitStale)
+  );
+  const character = {
+    id,
+    name: name.slice(0, 40),
+    role: $("#character-role")?.value || "Child hero",
+    appearance: appearance.slice(0, 240),
+    outfit,
+    palette,
+    personality,
+    hasPortrait: Boolean(state.pendingCharacterPortraitBlob) || hasExistingPortrait,
+    portraitStale,
+    portraitModel: state.pendingCharacterPortraitMeta?.portraitModel || (hasExistingPortrait ? existing?.portraitModel || "" : ""),
+    portraitGeneratedAt:
+      state.pendingCharacterPortraitMeta?.portraitGeneratedAt ||
+      (hasExistingPortrait ? existing?.portraitGeneratedAt || "" : ""),
+    synced: false,
+    createdAt: existing?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  const portraitBlobToSave = state.pendingCharacterPortraitBlob;
+  const portraitRemovedToApply = state.characterPortraitRemoved;
+  let cloudNote = "";
+  if (state.account) {
+    try {
+      const response = await fetch("/api/characters", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ character }),
+      });
+      if (response.ok) {
+        character.synced = true;
+        cloudNote = " and synced to your parent account";
+      } else if (response.status >= 400 && response.status < 500) {
+        setStatus(statusEl, await readErrorMessage(response, "Please check your character details and try again."));
+        return;
+      }
+    } catch {
+      // Unsynced local copy is retained in localStorage
+    }
+  }
+  if (portraitBlobToSave) {
+    await saveLocalCharacterPortrait(id, portraitBlobToSave).catch(() => {});
+  } else if (portraitRemovedToApply) {
+    await deleteLocalCharacterPortrait(id).catch(() => {});
+  }
+  state.characters = [character, ...state.characters.filter((item) => item.id !== id)];
+  writeLocalUnsyncedCharacters(state.characters);
+  resetCharacterForm();
+  await renderCreateCastPicker();
+  await renderCharactersGallery();
+  setStatus(statusEl, `Saved ${character.name}${cloudNote}. Click "Use in story" anytime to cast them!`);
+});
+
 async function initialize() {
   loadDevicePreferences();
   await loadConfig();
   await loadAccount();
+  await loadCharacters();
   const draft = getDraft();
   if (draft) {
     $("#restore-draft-button").classList.remove("hidden");

@@ -742,3 +742,126 @@ test("YouTube Factory admin access is strictly restricted to kllyjsn@gmail.com",
   assert.match(preset.interests, /Twilight Lantern Pond & Bedtime Home/);
   assert.equal(buildStudioPresetForEpisode("unknown-ep"), null);
 });
+
+test("Characters library sanitizes inputs, builds original portrait prompts, and composes bounded visual guides", async () => {
+  const {
+    sanitizeCharacter,
+    buildCharacterPortraitPrompt,
+    composeCharactersVisualBible,
+    composeCharactersPromptSummary,
+  } = await import("../netlify/lib/characters.mjs");
+
+  const pippa = sanitizeCharacter({
+    id: "char-pippa-1",
+    name: "  Pippa  ",
+    role: "Child hero",
+    appearance: "Six-year-old girl with curly chestnut hair and rosy cheeks",
+    outfit: "Ochre beanie and sage cardigan",
+    palette: "Honey gold and moss green",
+    personality: "Curious and kind",
+    hasPortrait: true,
+  });
+  assert.equal(pippa.name, "Pippa");
+  assert.equal(pippa.role, "Child hero");
+  assert.equal(pippa.hasPortrait, true);
+
+  assert.throws(() => sanitizeCharacter({ id: "bad id!", name: "Pippa", appearance: "Curly hair" }), /valid character ID/i);
+  assert.throws(() => sanitizeCharacter({ id: "char-2", name: "", appearance: "Curly hair" }), /name/i);
+  assert.throws(() => sanitizeCharacter({ id: "char-3", name: "Bramble", appearance: "" }), /looks like/i);
+
+  const portraitPrompt = buildCharacterPortraitPrompt(pippa);
+  assert.match(portraitPrompt, /Pippa \(child hero\)/);
+  assert.match(portraitPrompt, /Ochre beanie and sage cardigan/);
+  assert.match(portraitPrompt, /No text, letters/i);
+
+  const bramble = sanitizeCharacter({
+    id: "char-bramble-1",
+    name: "Bramble",
+    role: "Animal companion",
+    appearance: "Scruffy warm-brown terrier puppy",
+    outfit: "Red neckerchief",
+    personality: "Loyal and bouncy",
+  });
+  const guide = composeCharactersVisualBible([pippa, bramble]);
+  assert.ok(guide.length <= 600);
+  assert.match(guide, /Pippa/);
+  assert.match(guide, /Bramble/);
+  assert.match(guide, /Red neckerchief/);
+
+  const summary = composeCharactersPromptSummary([pippa, bramble], "a shy lantern owl");
+  assert.ok(summary.length <= 180);
+  assert.match(summary, /Pippa \(Curious and kind\)/);
+  assert.match(summary, /a shy lantern owl/);
+
+  const longCast = [1, 2, 3, 4].map((n) =>
+    sanitizeCharacter({
+      id: `char-long-${n}`,
+      name: `Hero${n}`,
+      role: "Child hero",
+      appearance: "A wonderfully detailed storybook character with rosy cheeks, warm expressive eyes, and soft curly hair",
+      outfit: "Hand-knitted golden sweater, bright scarf, sturdy boots, and a satchel",
+      palette: "Warm ochre, sage green, twilight blue, cream paper",
+      personality: "Thoughtful, curious, brave, gentle, and inventive",
+      hasPortrait: true,
+      portraitStale: n === 1,
+      portraitModel: "google/gemini-2.5-flash-image",
+      portraitGeneratedAt: "2026-12-27T11:30:00.000Z",
+    })
+  );
+  assert.equal(longCast[0].portraitStale, true);
+  assert.equal(longCast[0].portraitModel, "google/gemini-2.5-flash-image");
+
+  const multiBible = composeCharactersVisualBible(longCast);
+  assert.ok(multiBible.length <= 600);
+  for (const n of [1, 2, 3, 4]) {
+    assert.match(multiBible, new RegExp(`Hero${n}`));
+  }
+  const multiSummary = composeCharactersPromptSummary(longCast, "moonlit fireflies");
+  assert.ok(multiSummary.length <= 180);
+  for (const n of [1, 2, 3, 4]) {
+    assert.match(multiSummary, new RegExp(`Hero${n}`));
+  }
+  assert.match(multiSummary, /moonlit/);
+
+  const { default: portraitHandler } = await import("../netlify/functions/character-portrait.mjs");
+  const unauthReq = new Request("https://storybox-studio.netlify.app/api/character-portrait", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: "https://storybox-studio.netlify.app",
+    },
+    body: JSON.stringify({ character: pippa }),
+  });
+  const unauthRes = await portraitHandler(unauthReq, {});
+  assert.equal(unauthRes.status, 401);
+
+  assert.throws(
+    () =>
+      sanitizeCharacter({
+        id: "char-pii-1",
+        name: "Pippa",
+        appearance: "Goes to Oakridge Elementary School",
+      }),
+    /school names/i
+  );
+  assert.throws(
+    () =>
+      sanitizeCharacter({
+        id: "char-pii-2",
+        name: "Pippa",
+        appearance: "Lives at 421 Maple Street",
+      }),
+    /addresses/i
+  );
+  const preschoolHero = sanitizeCharacter({
+    id: "char-luna-1",
+    name: "Luna",
+    appearance: "Preschool-age girl who is too young for preschool with freckles and curly hair",
+  });
+  assert.equal(preschoolHero.name, "Luna");
+  const shortCastLongExtra = composeCharactersPromptSummary(
+    [pippa],
+    "a tiny silver clockwork mouse who collects fallen autumn leaves by the quiet creek"
+  );
+  assert.match(shortCastLongExtra, /quiet creek/);
+});
