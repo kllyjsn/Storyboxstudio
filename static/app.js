@@ -1812,6 +1812,7 @@ $("#approve-button").addEventListener("click", async () => {
     if (contentChanged) {
       await deleteStoryAudio(story.id, true).catch(() => {});
       await deleteLocalStoryIllustrations(story.id).catch(() => {});
+      await deleteLocalStoryMovieClips(story.id).catch(() => {});
     }
   } catch (error) {
     if (state.currentStory === story) renderApproval(error.message);
@@ -1955,7 +1956,8 @@ $("#illustrate-button").addEventListener("click", async () => {
       spreads.map((_, index) => getLocalIllustrationRecord(story.id, index, "spreads").catch(() => null))
     );
     const needsRefresh = (record) =>
-      !record?.blob || (state.config.moviePilotEnabled && !record.illustrationToken);
+      !record?.blob ||
+      (state.config.moviePilotEnabled && state.moviePilot?.eligible && !record.illustrationToken);
     let painted = existingRecords.filter((record) => !needsRefresh(record)).length;
     const pending = existingRecords
       .map((record, index) => (needsRefresh(record) ? index : null))
