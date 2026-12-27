@@ -4736,6 +4736,7 @@ function getSelectedCastCharacters() {
 }
 
 function composeSelectedCharactersPrompt(selected, extraText = "") {
+  const maxLength = 480;
   const valid = selected.filter((c) => c && c.name);
   const extra = String(extraText || "").trim();
   const rawParts = valid.map((c) =>
@@ -4744,12 +4745,12 @@ function composeSelectedCharactersPrompt(selected, extraText = "") {
   if (extra) rawParts.push(extra);
   if (!rawParts.length) return "";
   const unclipped = rawParts.join("; ");
-  if (unclipped.length <= 180) return unclipped;
-  const perSlot = Math.max(18, Math.floor((180 - (rawParts.length - 1) * 2) / rawParts.length));
+  if (unclipped.length <= maxLength) return unclipped;
+  const perSlot = Math.max(18, Math.floor((maxLength - (rawParts.length - 1) * 2) / rawParts.length));
   return rawParts
     .map((full) => (full.length <= perSlot ? full : `${full.slice(0, Math.max(8, perSlot - 1)).trimEnd()}…`))
     .join("; ")
-    .slice(0, 180);
+    .slice(0, maxLength);
 }
 
 function composeSelectedCharactersVisualBible(selected) {
