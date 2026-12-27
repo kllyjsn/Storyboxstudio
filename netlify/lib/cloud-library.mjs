@@ -35,6 +35,19 @@ export function sanitizeCloudStory(value, trusted = {}) {
     if (!chapterTitle || !text) throw new Error("Every chapter needs a title and text.");
     return { title: chapterTitle, text };
   });
+  const chapterAudioStarts =
+    Array.isArray(value.chapterAudioStarts) &&
+    value.chapterAudioStarts.length === chapters.length &&
+    value.chapterAudioStarts.every(
+      (sec, idx, arr) =>
+        typeof sec === "number" &&
+        Number.isFinite(sec) &&
+        sec >= 0 &&
+        sec <= 3600 &&
+        (idx === 0 || sec >= arr[idx - 1])
+    )
+      ? value.chapterAudioStarts.map((sec) => Math.round(sec * 1000) / 1000)
+      : undefined;
   return {
     id: value.id,
     title,
@@ -47,6 +60,7 @@ export function sanitizeCloudStory(value, trusted = {}) {
     approved: trusted.approved === true,
     approvalToken: null,
     hasAudio: trusted.hasAudio === true,
+    ...(chapterAudioStarts ? { chapterAudioStarts } : {}),
     createdAt: cleanString(value.createdAt, 40) || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };

@@ -983,6 +983,8 @@ async function mergeCloudStories(cloudStories, cloudOwner) {
         _deviceCopy: localStory?._cloudOnly ? localStory._deviceCopy : localStory,
         approvalToken: cloudStory.approvalToken || (sameContent ? localStory.approvalToken : null),
         hasAudio: cloudStory.hasAudio === true || (sameContent && localStory?.hasAudio === true),
+        chapterAudioStarts:
+          cloudStory.chapterAudioStarts || (sameContent ? localStory?.chapterAudioStarts : undefined),
         hasIllustrations: sameContent && localStory?.hasIllustrations === true,
         illustrationLayout: sameContent ? localStory?.illustrationLayout : undefined,
         illustrationsApproved: sameContent && localStory?.illustrationsApproved === true,
