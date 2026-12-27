@@ -1361,7 +1361,7 @@ async function removeCloudOnlyStories(keepOwner = null) {
       .filter((story) => !story._deviceCopy?.hasIllustrations || !hasSameStoryContent(story, story._deviceCopy))
       .map((story) => deleteLocalStoryIllustrations(story.id).catch(() => {})),
     ...cloudOnlyStories
-      .filter((story) => !story._deviceCopy?.hasMovie || !hasSameStoryContent(story, story._deviceCopy))
+      .filter((story) => !story._deviceCopy?.hasMovie)
       .map((story) => deleteLocalStoryMovieClips(story.id).catch(() => {})),
   ]);
 }
@@ -2232,7 +2232,9 @@ async function runMovieClipBatch(story, targetIndices = null) {
     return;
   }
 
-  state.creatingMovieStory = story;
+  const startedStory = saveStory({ ...story, movieHeroShots: heroShots, movieApproved: false });
+  if (state.currentStory?.id === story.id) state.currentStory = startedStory;
+  state.creatingMovieStory = startedStory;
   setStatus(
     $("#movie-status"),
     `Animating ${toRun.length} hero scene${toRun.length === 1 ? "" : "s"} with Mischief 2 (~45s per clip)…`,
