@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import base64
 import concurrent.futures
+import hashlib
 import json
 import math
 import os
@@ -44,6 +45,24 @@ SCRIPT_MODEL = os.environ.get("STORYBOX_FACTORY_SCRIPT_MODEL", "google/gemini-2.
 IMAGE_MODEL = os.environ.get("STORYBOX_FACTORY_IMAGE_MODEL", "google/gemini-nano-banana-3")
 TTS_MODEL = os.environ.get("STORYBOX_FACTORY_TTS_MODEL", "google/gemini-3.8-flash-lite-tts")
 VIDEO_MODEL = os.environ.get("STORYBOX_FACTORY_VIDEO_MODEL", "tbc/mischief-2")
+FACTORY_ADMIN_EMAIL = "kllyjsn@gmail.com"
+
+
+def content_digest(*parts: str) -> str:
+    h = hashlib.sha256()
+    for part in parts:
+        h.update(str(part).encode("utf-8"))
+        h.update(b"\x00")
+    return h.hexdigest()[:16]
+
+
+def require_factory_admin(operator_email: str) -> str:
+    normalized = (operator_email or "").strip().lower()
+    if normalized != FACTORY_ADMIN_EMAIL:
+        raise PermissionError(
+            f"YouTube Episode Factory production runs are restricted to admin {FACTORY_ADMIN_EMAIL} only."
+        )
+    return normalized
 
 VIDEO_WIDTH = 1920
 VIDEO_HEIGHT = 1080
@@ -201,7 +220,10 @@ def extract_json_object(raw: str) -> dict[str, Any]:
 def generate_episode_script(series: dict[str, Any], episode: dict[str, Any], out_dir: Path, target_beats: int, target_bridges: int) -> dict[str, Any]:
     script_path = out_dir / "script.json"
     if script_path.exists():
-        return json.loads(script_path.read_text(encoding="utf-8"))
+        cached = json.loads(script_path.read_text(encoding="utf-8"))
+        meta = cached.get("_meta") or {}
+        if meta.get("target_beats") == target_beats and meta.get("target_bridges") == target_bridges:
+            return cached
 
     acts = episode.get("acts", [])
     prompt = f"""You are the showrunner for "{series['series_title']}", a calm, warm, wholesome watercolor bedtime animated series for children ages 3-8 (in the gentle spirit of Puffin Rock and Beatrix Potter).
@@ -255,23 +277,27 @@ Return ONLY valid JSON with this exact shape:
     content = resp["choices"][0]["message"]["content"]
     script = extract_json_object(content)
     beats = script.get("beats", [])
-    if len(beats) < 4:
-        raise RuntimeError(f"Expected >= 4 beats in generated script, got {len(beats)}")
+    min_beats = max(4, int(math.ceil(target_beats * 0.85)))
+    if len(beats) < min_beats:
+        raise RuntimeError(f"Expected at least {min_beats} beats for target {target_beats}, got {len(beats)}")
     # Ensure final beat never requests a bridge past the end
     beats[-1]["bridge_to_next"] = False
     beats[-1]["bridge_prompt"] = ""
+    script["_meta"] = {"target_beats": target_beats, "target_bridges": target_bridges}
     script_path.write_text(json.dumps(script, indent=2), encoding="utf-8")
     return script
 
 
 def generate_watercolor_plate(visual_bible: str, prompt: str, out_png: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> float:
-    if out_png.exists() and out_png.stat().st_size > 20000:
-        return 0.0
-    out_png.parent.mkdir(parents=True, exist_ok=True)
     full_prompt = (
         f"Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. "
         f"{visual_bible} Scene: {prompt}"
     )
+    sig = content_digest(IMAGE_MODEL, f"{width}x{height}", full_prompt)
+    hash_path = out_png.with_suffix(".sha256")
+    if out_png.exists() and out_png.stat().st_size > 20000 and hash_path.exists() and hash_path.read_text(encoding="utf-8").strip() == sig:
+        return 0.0
+    out_png.parent.mkdir(parents=True, exist_ok=True)
     data = http_json(
         f"{OR_BASE}/images",
         {
@@ -300,6 +326,7 @@ def generate_watercolor_plate(visual_bible: str, prompt: str, out_png: Path, wid
         stderr=subprocess.DEVNULL,
     )
     raw_path.unlink(missing_ok=True)
+    hash_path.write_text(sig, encoding="utf-8")
     return EST_COST_PER_IMAGE_USD
 
 
@@ -311,13 +338,8 @@ def generate_bridge_clip(
     last_png: Path,
     out_mp4: Path,
 ) -> float:
-    meta_path = out_mp4.with_suffix(".json")
-    if out_mp4.exists() and meta_path.exists() and out_mp4.stat().st_size > 80000:
-        return float(json.loads(meta_path.read_text(encoding="utf-8")).get("cost_usd", 0.0))
-
-    out_mp4.parent.mkdir(parents=True, exist_ok=True)
-    b64_first = base64.b64encode(first_png.read_bytes()).decode("ascii")
-    b64_last = base64.b64encode(last_png.read_bytes()).decode("ascii")
+    first_bytes = first_png.read_bytes()
+    last_bytes = last_png.read_bytes()
     prompt = (
         f"Gentle 2D hand-painted cold-press watercolor picture-book film transition. {visual_bible} "
         f"Transition smoothly over 5 seconds without looping or cutting from {beat.get('chapter_title', 'this scene')} "
@@ -325,25 +347,53 @@ def generate_bridge_clip(
         f"{beat.get('bridge_prompt') or 'Fluid continuous camera glide and gentle character motion landing seamlessly on the exact next scene composition.'} "
         "Strictly wholesome and child-safe. No text, letters, logos, or watermarks."
     )
-    job = http_json(
-        f"{OR_BASE}/videos",
-        {
-            "model": VIDEO_MODEL,
-            "prompt": prompt,
-            "duration": int(BRIDGE_DURATION_SEC),
-            "resolution": "768p",
-            "aspect_ratio": "16:9",
-            "generate_audio": False,
-            "frame_images": [
-                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_first}"}, "frame_type": "first_frame"},
-                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_last}"}, "frame_type": "last_frame"},
-            ],
-        },
-        timeout=90,
+    sig = content_digest(
+        VIDEO_MODEL,
+        str(int(BRIDGE_DURATION_SEC)),
+        prompt,
+        hashlib.sha256(first_bytes).hexdigest(),
+        hashlib.sha256(last_bytes).hexdigest(),
     )
-    poll_url = job.get("polling_url") or f"{OR_BASE}/videos/{job['id']}"
-    if poll_url.startswith("/"):
-        poll_url = f"https://openrouter.ai{poll_url}"
+    meta_path = out_mp4.with_suffix(".json")
+    pending_path = out_mp4.with_suffix(".pending.json")
+    if out_mp4.exists() and meta_path.exists() and out_mp4.stat().st_size > 80000:
+        cached_meta = json.loads(meta_path.read_text(encoding="utf-8"))
+        if cached_meta.get("content_hash") == sig:
+            return float(cached_meta.get("cost_usd", 0.0))
+
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    poll_url = ""
+    if pending_path.exists():
+        pending = json.loads(pending_path.read_text(encoding="utf-8"))
+        if pending.get("content_hash") == sig and pending.get("polling_url"):
+            poll_url = str(pending["polling_url"])
+
+    if not poll_url:
+        b64_first = base64.b64encode(first_bytes).decode("ascii")
+        b64_last = base64.b64encode(last_bytes).decode("ascii")
+        job = http_json(
+            f"{OR_BASE}/videos",
+            {
+                "model": VIDEO_MODEL,
+                "prompt": prompt,
+                "duration": int(BRIDGE_DURATION_SEC),
+                "resolution": "768p",
+                "aspect_ratio": "16:9",
+                "generate_audio": False,
+                "frame_images": [
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_first}"}, "frame_type": "first_frame"},
+                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_last}"}, "frame_type": "last_frame"},
+                ],
+            },
+            timeout=90,
+        )
+        poll_url = job.get("polling_url") or f"{OR_BASE}/videos/{job['id']}"
+        if poll_url.startswith("/"):
+            poll_url = f"https://openrouter.ai{poll_url}"
+        pending_path.write_text(
+            json.dumps({"job_id": job.get("id", ""), "polling_url": poll_url, "content_hash": sig}),
+            encoding="utf-8",
+        )
 
     for _ in range(90):
         time.sleep(5)
@@ -356,17 +406,28 @@ def generate_bridge_clip(
                 out_mp4.write_bytes(vr.read())
             cost = float((st.get("usage") or {}).get("cost") or EST_COST_PER_BRIDGE_USD)
             meta_path.write_text(
-                json.dumps({"model": VIDEO_MODEL, "cost_usd": round(cost, 4), "duration_s": round(probe_duration(out_mp4), 2)}),
+                json.dumps(
+                    {
+                        "model": VIDEO_MODEL,
+                        "cost_usd": round(cost, 4),
+                        "duration_s": round(probe_duration(out_mp4), 2),
+                        "content_hash": sig,
+                    }
+                ),
                 encoding="utf-8",
             )
+            pending_path.unlink(missing_ok=True)
             return cost
         if status in ("failed", "cancelled", "expired"):
+            pending_path.unlink(missing_ok=True)
             raise RuntimeError(f"Bridge clip {beat['id']} {status}: {st.get('error')}")
     raise RuntimeError(f"Bridge clip {beat['id']} timed out while polling.")
 
 
 def synthesize_tts_line(text: str, voice_cfg: dict[str, str], out_wav: Path) -> None:
-    if out_wav.exists() and out_wav.stat().st_size > 4000:
+    sig = content_digest(TTS_MODEL, voice_cfg.get("voice", "Charon"), voice_cfg.get("instructions", ""), text)
+    hash_path = out_wav.with_suffix(".sha256")
+    if out_wav.exists() and out_wav.stat().st_size > 4000 and hash_path.exists() and hash_path.read_text(encoding="utf-8").strip() == sig:
         return
     out_wav.parent.mkdir(parents=True, exist_ok=True)
     req = urllib.request.Request(
@@ -394,6 +455,7 @@ def synthesize_tts_line(text: str, voice_cfg: dict[str, str], out_wav: Path) -> 
         stderr=subprocess.DEVNULL,
     )
     raw_wav.unlink(missing_ok=True)
+    hash_path.write_text(sig, encoding="utf-8")
 
 
 def write_silence_wav(out_wav: Path, duration_sec: float) -> None:
@@ -1076,7 +1138,9 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
     beat_wavs: list[Path] = []
     for i, beat in enumerate(beats):
         beat_wav = audio_dir / f"beat_{i+1:02d}.wav"
-        if not (beat_wav.exists() and beat_wav.stat().st_size > 4000):
+        beat_hash_path = beat_wav.with_suffix(".sha256")
+        beat_sig = content_digest(TTS_MODEL, json.dumps(beat.get("lines", []), sort_keys=True), json.dumps(voices, sort_keys=True))
+        if not (beat_wav.exists() and beat_wav.stat().st_size > 4000 and beat_hash_path.exists() and beat_hash_path.read_text(encoding="utf-8").strip() == beat_sig):
             line_wavs: list[Path] = []
             for li, line in enumerate(beat.get("lines", [])):
                 text = (line.get("text") or "").strip()
@@ -1091,6 +1155,7 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
                 concat_wavs(line_wavs, beat_wav, pause_sec=0.45)
             else:
                 write_silence_wav(beat_wav, 4.0)
+            beat_hash_path.write_text(beat_sig, encoding="utf-8")
         beat_wavs.append(beat_wav)
 
     print("[5/5] Mastering -14 LUFS audio & rendering 1080p 30fps YouTube MP4…", flush=True)
@@ -1122,6 +1187,12 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "factory" / "output", help="Output directory")
     parser.add_argument("--beats", type=int, default=None, help="Override target beat count")
     parser.add_argument("--bridges", type=int, default=None, help="Override target bridge clip count")
+    parser.add_argument(
+        "--admin-email",
+        type=str,
+        default=os.environ.get("STORYBOX_FACTORY_ADMIN_EMAIL", ""),
+        help=f"Authorized admin email (required for production runs; restricted to {FACTORY_ADMIN_EMAIL})",
+    )
     args = parser.parse_args(argv)
 
     series = load_series(args.series)
@@ -1165,6 +1236,7 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps({"mode": "smoke-test", **result}, indent=2))
         return 0
 
+    require_factory_admin(args.admin_email)
     manifest = run_production_episode(series, episode, args.out, args.beats, args.bridges)
     print(json.dumps(manifest, indent=2))
     return 0
