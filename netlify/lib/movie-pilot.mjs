@@ -5,6 +5,7 @@ import { buildStorySpreads, cleanText, getOpenRouterKey, jsonResponse } from "./
 export const MOVIE_MODEL = process.env.MOVIE_MODEL || "tbc/mischief-2";
 export const MOVIE_RESOLUTION = process.env.MOVIE_RESOLUTION || "768p";
 export const MOVIE_CLIP_DURATION_SECONDS = 10;
+export const UNLIMITED_MOVIE_LENGTHS = [3, 5, 8, 10];
 export const MOVIE_PILOT_MAX_CLIPS_PER_USER =
   Number.parseInt(process.env.MOVIE_PILOT_MAX_CLIPS_PER_USER || "4", 10) || 4;
 
@@ -166,6 +167,7 @@ export async function getMoviePilotAccess(user) {
       usedClips: 0,
       maxClips: MOVIE_PILOT_MAX_CLIPS_PER_USER,
       remainingClips: 0,
+      allowedMovieLengths: [],
     };
   }
   if (isUnlimitedMovieUser(user)) {
@@ -181,6 +183,7 @@ export async function getMoviePilotAccess(user) {
       usedClips: 0,
       maxClips: null,
       remainingClips: null,
+      allowedMovieLengths: [...UNLIMITED_MOVIE_LENGTHS],
     };
   }
   if (!isInvitedMovieUser(user)) {
@@ -196,6 +199,7 @@ export async function getMoviePilotAccess(user) {
       usedClips: 0,
       maxClips: 0,
       remainingClips: 0,
+      allowedMovieLengths: [],
     };
   }
   const usedClips = await readUserClipUsage(user.id);
@@ -212,6 +216,7 @@ export async function getMoviePilotAccess(user) {
     usedClips,
     maxClips: MOVIE_PILOT_MAX_CLIPS_PER_USER,
     remainingClips,
+    allowedMovieLengths: [],
   };
 }
 

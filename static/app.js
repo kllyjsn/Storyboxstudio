@@ -406,6 +406,41 @@ function defaultMovieHeroShots(spreads) {
   return chosen.slice(0, targetCount);
 }
 
+const SUPPORTED_MOVIE_LENGTHS = [3, 5, 8, 10];
+
+function getStoryMovieTargetMinutes(story) {
+  const explicit = Number(story?.movieTargetMinutes);
+  if (SUPPORTED_MOVIE_LENGTHS.includes(explicit)) return explicit;
+  const est = Number(story?.estimated_minutes);
+  if (SUPPORTED_MOVIE_LENGTHS.includes(est)) return est;
+  return 5;
+}
+
+function heroShotsForMovieLength(spreads, minutes) {
+  if (!Array.isArray(spreads) || !spreads.length) return [];
+  const targets = { 3: 4, 5: 6, 8: 9, 10: spreads.length };
+  const desired = Math.max(1, Math.min(spreads.length, targets[minutes] || spreads.length));
+  if (desired >= spreads.length) return spreads.map((_, index) => index);
+  const picked = [];
+  const used = new Set();
+  const seenChapters = new Set();
+  spreads.forEach((spread, index) => {
+    const ch = typeof spread?.chapterIndex === "number" ? spread.chapterIndex : index;
+    if (!seenChapters.has(ch) && picked.length < desired) {
+      seenChapters.add(ch);
+      picked.push(index);
+      used.add(index);
+    }
+  });
+  for (let idx = 0; idx < spreads.length && picked.length < desired; idx += 1) {
+    if (!used.has(idx)) {
+      picked.push(idx);
+      used.add(idx);
+    }
+  }
+  return picked.sort((a, b) => a - b);
+}
+
 function getStoryMovieShots(story, spreads) {
   if (Array.isArray(story?.movieHeroShots)) {
     return story.movieHeroShots.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < spreads.length);
@@ -1009,6 +1044,8 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const box = $("#movie-pilot-box");
   if (!box) return;
   const badge = $("#movie-pilot-badge");
+  const lengthControls = $("#movie-length-controls");
+  const lengthPills = $("#movie-length-pills");
   const shotList = $("#movie-shot-list");
   const signinLink = $("#movie-signin-link");
   const createBtn = $("#create-movie-button");
@@ -1035,6 +1072,8 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   signinLink.classList.toggle("hidden", !needsSignIn);
 
   if (!story || !story.approved || story.illustrationsApproved !== true) {
+    if (lengthControls) lengthControls.classList.add("hidden");
+    if (lengthPills) lengthPills.innerHTML = "";
     shotList.classList.add("hidden");
     shotList.innerHTML = "";
     createBtn.disabled = true;
@@ -1058,6 +1097,56 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const savedClips = await getStoryMovieClips(story.id, spreads.length, storyContentDigest(story));
   if (state.currentStory?.id !== story.id) return;
   resumePendingMovieJobs(story).catch(() => {});
+
+  const allowedLengths =
+    pilot?.unlimited && Array.isArray(pilot.allowedMovieLengths) && pilot.allowedMovieLengths.length
+      ? pilot.allowedMovieLengths
+      : [];
+  const activeMinutes = getStoryMovieTargetMinutes(story);
+  if (lengthControls && lengthPills) {
+    lengthControls.classList.toggle("hidden", allowedLengths.length === 0);
+    lengthPills.innerHTML = "";
+    if (allowedLengths.length > 0) {
+      allowedLengths.forEach((minutes) => {
+        const pillBtn = document.createElement("button");
+        pillBtn.type = "button";
+        pillBtn.className = `movie-length-pill${activeMinutes === minutes ? " active" : ""}`;
+        pillBtn.textContent = `${minutes} min`;
+        pillBtn.disabled = busy;
+        pillBtn.setAttribute("aria-pressed", String(activeMinutes === minutes));
+        pillBtn.addEventListener("click", () => {
+          const nextShots = heroShotsForMovieLength(spreads, minutes);
+          const updated = saveStory({
+            ...state.currentStory,
+            movieTargetMinutes: minutes,
+            movieHeroShots: nextShots,
+            movieApproved: false,
+          });
+          state.currentStory = updated;
+          if (state.account) saveCloudStory(updated).catch(() => {});
+          renderMoviePilotStudio(updated).catch(() => {});
+        });
+        lengthPills.append(pillBtn);
+      });
+      const allBtn = document.createElement("button");
+      allBtn.type = "button";
+      allBtn.className = `movie-length-pill${heroShots.length === spreads.length ? " active" : ""}`;
+      allBtn.textContent = `All ${spreads.length} scenes`;
+      allBtn.disabled = busy;
+      allBtn.setAttribute("aria-pressed", String(heroShots.length === spreads.length));
+      allBtn.addEventListener("click", () => {
+        const allShots = spreads.map((_, idx) => idx);
+        const updated = saveStory({
+          ...state.currentStory,
+          movieHeroShots: allShots,
+          movieApproved: false,
+        });
+        state.currentStory = updated;
+        renderMoviePilotStudio(updated).catch(() => {});
+      });
+      lengthPills.append(allBtn);
+    }
+  }
 
   shotList.innerHTML = "";
   spreads.forEach((spread, index) => {
@@ -1148,7 +1237,8 @@ async function renderMoviePilotStudio(story = state.currentStory) {
 
   approveBtn.classList.toggle("hidden", !allHeroReady || story.movieApproved === true || busy);
   watchBtn.classList.toggle("hidden", !allHeroReady || busy);
-  watchBtn.textContent = story.movieApproved === true ? "Watch movie" : "Preview movie";
+  const lengthLabel = allowedLengths.length > 0 || story.movieTargetMinutes ? `${activeMinutes}-min ` : "";
+  watchBtn.textContent = story.movieApproved === true ? `Watch ${lengthLabel}movie` : `Preview ${lengthLabel}movie`;
 
   if (!busy && !$("#movie-status").textContent) {
     if (needsSignIn) {
@@ -1404,6 +1494,8 @@ async function mergeCloudStories(cloudStories, cloudOwner) {
         hasMovie: sameContent && localStory?.hasMovie === true,
         movieApproved: sameContent && localStory?.movieApproved === true,
         movieHeroShots: sameContent && Array.isArray(localStory?.movieHeroShots) ? localStory.movieHeroShots : undefined,
+        movieTargetMinutes:
+          cloudStory.movieTargetMinutes || (sameContent ? localStory?.movieTargetMinutes : undefined),
       });
     }
   });
@@ -2682,6 +2774,11 @@ $("#storybook-play").addEventListener("click", async () => {
   } else {
     setStorybookPlaying(true);
     stopStorybookAutoAdvance();
+    const targetMinutes = modalState.preferMovie ? getStoryMovieTargetMinutes(modalState.story) : 0;
+    const stepMs =
+      modalState.preferMovie && targetMinutes > 0
+        ? Math.max(10000, Math.round((targetMinutes * 60 * 1000) / Math.max(1, modalState.spreads.length)))
+        : 10000;
     modalTimer = window.setInterval(() => {
       if (!modalState || !modalState.playing) return;
       if (modalState.index < modalState.spreads.length - 1) {
@@ -2690,7 +2787,7 @@ $("#storybook-play").addEventListener("click", async () => {
         stopStorybookAutoAdvance();
         setStorybookPlaying(false);
       }
-    }, 10000);
+    }, stepMs);
   }
 });
 
@@ -2755,7 +2852,7 @@ async function renderLibrary() {
       <p>${escapeHtml(story.summary)}</p>
       ${story.hasAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
       <div class="library-actions">
-        ${story.movieApproved === true ? `<button class="primary-button compact" data-watch-movie="${story.id}">Watch movie</button>` : ""}
+        ${story.movieApproved === true ? `<button class="primary-button compact" data-watch-movie="${story.id}">Watch ${story.movieTargetMinutes ? `${story.movieTargetMinutes}-min ` : ""}movie</button>` : ""}
         ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
         <button class="text-button" data-open-story="${story.id}">Open story</button>
         <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
