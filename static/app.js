@@ -2212,15 +2212,18 @@ $("#illustrate-button").addEventListener("click", async () => {
     const existingRecords = await Promise.all(
       spreads.map((_, index) => getLocalIllustrationRecord(story.id, index, "spreads").catch(() => null))
     );
+    const characterReferences = await collectStoryCharacterReferences(story);
+    const currentRefSignature = characterReferences.map((r) => `${r.name}:${r.image_data_url.length}`).join("|");
     const needsRefresh = (record) =>
       !record?.blob ||
+      (characterReferences.length > 0 && record.referenceSignature !== currentRefSignature) ||
       (state.config.moviePilotEnabled && state.moviePilot?.eligible && !record.illustrationToken);
     let painted = existingRecords.filter((record) => !needsRefresh(record)).length;
     const pending = existingRecords
       .map((record, index) => (needsRefresh(record) ? index : null))
       .filter((index) => index !== null);
     let cursor = 0;
-    const characterReferences = await collectStoryCharacterReferences(story);
+    let lockDowngradedCount = 0;
     const lockLabel = characterReferences.length
       ? ` · Visual Character Lock (${characterReferences.map((r) => r.name).join(", ")})`
       : "";
@@ -2258,9 +2261,17 @@ $("#illustrate-button").addEventListener("click", async () => {
           throw new Error(result.error || "We could not paint that chapter illustration.");
         }
         const rawBlob = await response.blob();
+        const appliedLockCount = Number(response.headers.get("X-Storybox-Character-Lock-Count") || "0");
+        if (characterReferences.length > 0 && appliedLockCount === 0) {
+          lockDowngradedCount += 1;
+        }
         const provenance = {
           model: response.headers.get("X-Storybox-Image-Model") || "",
           aspectRatio: response.headers.get("X-Storybox-Image-Aspect-Ratio") || "16:9",
+          endpoint: response.headers.get("X-Storybox-Image-Endpoint") || "images",
+          characterLockCount: appliedLockCount,
+          referenceHashes: (response.headers.get("X-Storybox-Reference-Hashes") || "").split(",").filter(Boolean),
+          referenceSignature: currentRefSignature,
           storyDigest: response.headers.get("X-Storybox-Story-Digest") || "",
           illustrationToken: response.headers.get("X-Storybox-Illustration-Token") || "",
           movieKeyframeBlob: rawBlob,
@@ -2287,9 +2298,13 @@ $("#illustrate-button").addEventListener("click", async () => {
     await Promise.all(Array.from({ length: brushCount }, () => paintNext()));
     if (!isSameApprovedStory(state.currentStory, story)) return;
     await renderPreviewIllustrations(state.currentStory);
+    const downgradeNote =
+      lockDowngradedCount > 0
+        ? ` Note: ${lockDowngradedCount} scene(s) fell back to text-only painting because multimodal portrait lock was temporarily unavailable.`
+        : "";
     setStatus(
       status,
-      `All ${painted} watercolor scenes are ready. Review each scene, then approve the artwork.`
+      `All ${painted} watercolor scenes are ready. Review each scene, then approve the artwork.${downgradeNote}`
     );
   } catch (error) {
     controller.abort();
@@ -5019,6 +5034,17 @@ function clearPendingSequel() {
   renderSequelBanner();
 }
 
+function summarizeApprovedChapters(story) {
+  const chapters = Array.isArray(story?.chapters) ? story.chapters : [];
+  if (!chapters.length) return String(story?.summary || "").slice(0, 400);
+  const parts = chapters.map((ch) => {
+    const text = String(ch?.text || "").replace(/\s+/g, " ").trim();
+    const firstSentence = text.match(/^[^.!?]+[.!?]/)?.[0] || text.slice(0, 90);
+    return ch?.title ? `${ch.title}: ${firstSentence}` : firstSentence;
+  });
+  return parts.join(" ").slice(0, 400);
+}
+
 function startStorySequel(story) {
   if (!story) return;
   const nextPart = (Number(story.partNumber) || 1) + 1;
@@ -5028,14 +5054,15 @@ function startStorySequel(story) {
     partNumber: nextPart,
     parentStoryId: story.id,
     priorTitle: story.title || "",
-    priorSummary: story.summary || "",
+    priorSummary: summarizeApprovedChapters(story),
     priorVisualBible: story.visual_bible || "",
   };
   if (Array.isArray(story.characterIds) && story.characterIds.length) {
     const validIds = new Set(getAllCastableCharacters().map((c) => c.id));
     state.selectedCharacterIds = new Set(story.characterIds.filter((id) => validIds.has(id)).slice(0, MAX_SELECTED_CAST_CHARACTERS));
     renderCreateCastPicker();
-    renderCharactersList();
+    renderCharacterStage();
+    renderCharactersGallery();
   }
   if (story.nickname && $("#nickname")) $("#nickname").value = story.nickname;
   if ($("#interests") && !$("#interests").value.trim()) {
@@ -5051,6 +5078,7 @@ $("#clear-sequel-button")?.addEventListener("click", clearPendingSequel);
 
 const playlistState = {
   queueIds: [],
+  initialized: false,
   currentIndex: 0,
   playing: false,
   audio: null,
@@ -5203,8 +5231,19 @@ function renderPlaylistQueueList() {
   listEl.querySelectorAll("[data-playlist-remove]").forEach((btn) => {
     btn.addEventListener("click", () => {
       const id = btn.dataset.playlistRemove;
-      playlistState.queueIds = playlistState.queueIds.filter((q) => q !== id);
-      renderPlaylistQueueList();
+      const removedIdx = playlistState.queueIds.indexOf(id);
+      if (removedIdx === -1) return;
+      playlistState.queueIds.splice(removedIdx, 1);
+      if (removedIdx < playlistState.currentIndex) {
+        playlistState.currentIndex = Math.max(0, playlistState.currentIndex - 1);
+      } else if (removedIdx === playlistState.currentIndex) {
+        if (playlistState.audio) {
+          playlistState.audio.pause();
+        }
+        playlistState.playing = false;
+        playlistState.currentIndex = Math.min(playlistState.currentIndex, Math.max(0, playlistState.queueIds.length - 1));
+      }
+      updatePlaylistTransportUi();
       updateLibraryPlaylistButtons();
     });
   });
@@ -5218,11 +5257,20 @@ function updateLibraryPlaylistButtons() {
 }
 
 function toggleStoryInPlaylist(storyId, stories) {
-  if (playlistState.queueIds.includes(storyId)) {
-    playlistState.queueIds = playlistState.queueIds.filter((id) => id !== storyId);
+  const idx = playlistState.queueIds.indexOf(storyId);
+  if (idx !== -1) {
+    playlistState.queueIds.splice(idx, 1);
+    if (idx < playlistState.currentIndex) {
+      playlistState.currentIndex = Math.max(0, playlistState.currentIndex - 1);
+    } else if (idx === playlistState.currentIndex) {
+      if (playlistState.audio) playlistState.audio.pause();
+      playlistState.playing = false;
+      playlistState.currentIndex = Math.min(playlistState.currentIndex, Math.max(0, playlistState.queueIds.length - 1));
+    }
   } else {
     playlistState.queueIds.push(storyId);
   }
+  playlistState.initialized = true;
   syncBedtimePlaylistPanel(stories || getVisibleStories());
   updateLibraryPlaylistButtons();
 }
@@ -5236,21 +5284,25 @@ function syncBedtimePlaylistPanel(stories) {
     return;
   }
   panel.classList.remove("hidden");
-  if (!playlistState.queueIds.length) {
+  if (!playlistState.initialized) {
     playlistState.queueIds = audioStories.map((s) => s.id);
+    playlistState.initialized = true;
   } else {
     const available = new Set(audioStories.map((s) => s.id));
     playlistState.queueIds = playlistState.queueIds.filter((id) => available.has(id));
   }
   updatePlaylistTransportUi();
+  updateLibraryPlaylistButtons();
 }
 
 async function playPlaylistIndex(index) {
-  const stories = getVisibleStories();
   if (!playlistState.queueIds.length) {
-    playlistState.queueIds = stories.filter((s) => s.hasAudio).map((s) => s.id);
+    const metaEl = $("#playlist-meta");
+    if (metaEl) metaEl.textContent = "Your bedtime playlist is empty. Click '+ Bedtime playlist' on any audio story below to queue it.";
+    playlistState.playing = false;
+    updatePlaylistTransportUi();
+    return;
   }
-  if (!playlistState.queueIds.length) return;
   const clamped = ((index % playlistState.queueIds.length) + playlistState.queueIds.length) % playlistState.queueIds.length;
   playlistState.currentIndex = clamped;
   const storyId = playlistState.queueIds[clamped];

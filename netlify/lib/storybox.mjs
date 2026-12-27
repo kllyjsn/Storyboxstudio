@@ -678,6 +678,9 @@ function extractChatCompletionImage(data) {
 
 export async function openrouterIllustration(prompt, { characterReferences = [] } = {}) {
   const refs = sanitizeCharacterReferences(characterReferences);
+  const referenceHashes = refs.map((r) =>
+    crypto.createHash("sha256").update(r.image_data_url, "utf8").digest("hex").slice(0, 16)
+  );
   if (refs.length > 0) {
     const refNames = refs.map((r) => `- ${r.name}`).join("\n");
     const contentParts = [
@@ -711,7 +714,14 @@ export async function openrouterIllustration(prompt, { characterReferences = [] 
       if (mmResponse.ok) {
         const mmData = await mmResponse.json();
         const extracted = extractChatCompletionImage(mmData);
-        if (extracted) return extracted;
+        if (extracted) {
+          return {
+            ...extracted,
+            characterLockApplied: refs.length,
+            endpoint: "chat/completions",
+            referenceHashes,
+          };
+        }
       }
       console.warn("OpenRouter multimodal character-lock illustration fell back to text-only:", mmResponse.status);
     } catch (err) {
@@ -747,6 +757,9 @@ export async function openrouterIllustration(prompt, { characterReferences = [] 
   return {
     bytes: Buffer.from(b64, "base64"),
     mediaType,
+    characterLockApplied: 0,
+    endpoint: "images",
+    referenceHashes: [],
   };
 }
 
@@ -792,7 +805,8 @@ async function requestStructuredIllustrationReview({ name, system, content, sche
   throw new Error("The illustration safety review came back incomplete. Please try again.");
 }
 
-export async function moderateIllustrationPromptInput(prompt) {
+export async function moderateIllustrationPromptInput(prompt, characterReferences = []) {
+  const refs = sanitizeCharacterReferences(characterReferences);
   const schema = {
     type: "object",
     properties: {
@@ -805,11 +819,23 @@ export async function moderateIllustrationPromptInput(prompt) {
     required: ["allowed", "explicit_reference", "confidence", "matched_reference", "reason"],
     additionalProperties: false,
   };
+  const content = refs.length
+    ? [
+        {
+          type: "text",
+          text: `${cleanText(prompt, 3000)}\n\nAttached character reference names: ${refs.map((r) => r.name).join(", ")}. Review both the text and every attached character portrait to ensure child safety and no explicit protected franchise/celebrity likeness.`,
+        },
+        ...refs.map((r) => ({
+          type: "image_url",
+          image_url: { url: r.image_data_url },
+        })),
+      ]
+    : cleanText(prompt, 3000);
   const review = await requestStructuredIllustrationReview({
     name: "illustration_prompt_review",
     system:
-      "Review approved children's story text before image generation. Reject only an explicit, high-confidence reference to a named living artist, celebrity, recognizable copyrighted or franchise character, or protected branded visual style. Do not reject ordinary names, generic animals, generic fantasy ideas, paper lanterns, moon gardens, watercolor, or storybook style merely because a similar name or motif may exist elsewhere.",
-    content: cleanText(prompt, 3000),
+      "Review approved children's story text and any attached character reference portraits before image generation. Reject only unsafe content or an explicit, high-confidence reference to a named living artist, celebrity, recognizable copyrighted or franchise character, or protected branded visual style. Do not reject ordinary names, generic animals, generic fantasy ideas, paper lanterns, moon gardens, watercolor, or storybook style merely because a similar name or motif may exist elsewhere.",
+    content,
     schema,
   });
   const matchedReference = cleanText(review.matched_reference, 120);

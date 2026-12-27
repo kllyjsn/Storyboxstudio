@@ -78,10 +78,13 @@ export default async (req, context) => {
       spreadIndex,
       visualBible,
     });
-    const inputReview = await moderateIllustrationPromptInput(prompt);
+    const inputReview = await moderateIllustrationPromptInput(prompt, characterReferences);
     let bytes;
     let mediaType;
     let artifactReview;
+    let characterLockApplied = 0;
+    let imageEndpoint = "images";
+    let referenceHashes = [];
     for (let attempt = 0; attempt < 2; attempt += 1) {
       const renderPrompt =
         attempt === 0
@@ -94,6 +97,9 @@ Important: strictly no text, letters, signatures, or watermarks anywhere in the 
         artifactReview = await moderateIllustrationArtifact(renderPrompt, rendered.bytes, rendered.mediaType);
         bytes = rendered.bytes;
         mediaType = rendered.mediaType;
+        characterLockApplied = rendered.characterLockApplied || 0;
+        imageEndpoint = rendered.endpoint || "images";
+        referenceHashes = Array.isArray(rendered.referenceHashes) ? rendered.referenceHashes : [];
         break;
       } catch (renderErr) {
         if (attempt === 1 || String(renderErr?.message || "").includes("OPENROUTER_API_KEY")) {
@@ -120,7 +126,9 @@ Important: strictly no text, letters, signatures, or watermarks anywhere in the 
         "Cache-Control": "no-store",
         "X-Storybox-Image-Model": IMAGE_MODEL,
         "X-Storybox-Image-Aspect-Ratio": "16:9",
-        "X-Storybox-Character-Lock-Count": String(characterReferences.length),
+        "X-Storybox-Character-Lock-Count": String(characterLockApplied),
+        "X-Storybox-Image-Endpoint": imageEndpoint,
+        ...(referenceHashes.length ? { "X-Storybox-Reference-Hashes": referenceHashes.join(",") } : {}),
         "X-Storybox-Story-Digest": digest,
         ...(illustrationToken ? { "X-Storybox-Illustration-Token": illustrationToken } : {}),
         "X-Storybox-Image-Prompt": Buffer.from(prompt, "utf8").toString("base64url"),
