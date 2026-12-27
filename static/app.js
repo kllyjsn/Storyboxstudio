@@ -1012,17 +1012,21 @@ function renderApproval(message, loading = false) {
   const approved = story?.approved;
   $("#story-state").textContent = approved ? "Approved by parent" : "Draft · Ready for parent review";
   const approveButton = $("#approve-button");
+  const audioUnavailable = Boolean(state.config && state.config.audioEnabled === false);
+  const illustrationsUnavailable = state.config?.illustrationsEnabled !== true;
+  approveButton.textContent =
+    !audioUnavailable || !illustrationsUnavailable
+      ? "Approve story & create book"
+      : "Approve story";
   approveButton.classList.toggle("primary-button", !approved);
   approveButton.classList.toggle("secondary-button", Boolean(approved));
   approveButton.disabled = !story || state.generating || approved || state.approvingStory === story;
   $("#discard-draft-button").classList.toggle("hidden", !story || approved);
   $("#discard-draft-button").disabled = state.generating || Boolean(state.approvingStory);
-  const audioUnavailable = Boolean(state.config && state.config.audioEnabled === false);
   $("#narrate-button").disabled = !approved || audioUnavailable || state.generating || Boolean(state.approvingStory) || state.narratingStory?.id === story?.id;
   if (approved && audioUnavailable && !state.audioUrl) {
     setStatus($("#audio-status"), "Audio narration is not enabled on this preview yet.");
   }
-  const illustrationsUnavailable = state.config?.illustrationsEnabled !== true;
   $("#illustrate-button").disabled =
     !approved ||
     illustrationsUnavailable ||
