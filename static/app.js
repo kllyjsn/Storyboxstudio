@@ -1364,6 +1364,18 @@ $("#discard-draft-button").addEventListener("click", () => {
   $("#empty-preview").classList.remove("hidden");
 });
 
+$("#restore-draft-button").addEventListener("click", () => {
+  if (!$("#parent-confirm").checked) {
+    setStatus($("#form-status"), "Confirm that you are the parent or guardian before restoring the draft.");
+    return;
+  }
+  const draft = getDraft();
+  if (!draft) return;
+  renderStory(draft);
+  $("#restore-draft-button").classList.add("hidden");
+  setStatus($("#form-status"), "Unfinished draft restored for parent review.");
+});
+
 $("#approve-button").addEventListener("click", async () => {
   const story = state.currentStory;
   if (!story || story.approved || state.generating || state.approvingStory === story) return;
@@ -2072,6 +2084,7 @@ async function renderLibrary() {
     }
     const remaining = getStories().filter((item) => item.id !== button.dataset.deleteStory);
     localStorage.setItem("storybox-stories", JSON.stringify(remaining));
+    if (getDraft()?.id === button.dataset.deleteStory) localStorage.removeItem("storybox-draft");
     if (state.currentStory?.id === button.dataset.deleteStory) {
       state.currentStory = null;
       state.narratingStory = null;
@@ -2119,9 +2132,14 @@ async function initialize() {
   loadDevicePreferences();
   await loadConfig();
   await loadAccount();
-  const latestStory = getDraft() || getVisibleStories()[0];
+  const draft = getDraft();
+  const latestStory = (state.account ? draft : null) || getVisibleStories()[0];
   if (latestStory && !state.currentStory) {
     renderStory(latestStory);
+  }
+  if (draft && !state.account) {
+    $("#restore-draft-button").classList.remove("hidden");
+    setStatus($("#form-status"), "An unfinished draft is saved on this device. Confirm that you are the parent or guardian to restore it.");
   }
   if ($('.view[data-view="library"]').classList.contains("active")) {
     await renderLibrary();
