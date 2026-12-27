@@ -4704,7 +4704,6 @@ async function renderLibrary() {
           ${story.approved === true ? `<button class="secondary-button compact" data-write-sequel="${story.id}">Write Part ${nextPart}</button>` : ""}
           ${story.approved === true ? `<button class="secondary-button compact" data-print-book="${story.id}">Print / PDF</button>` : ""}
           ${story.hasAudio ? `<button class="text-button" data-toggle-playlist="${story.id}">${inPlaylist ? "In playlist" : "+ Bedtime playlist"}</button>` : ""}
-          <button class="text-button" data-open-story="${story.id}">Open story</button>
           <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
         </div>
       </div>
