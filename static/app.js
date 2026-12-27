@@ -59,6 +59,7 @@ const characterPortraitUrls = new Set();
 const castChipPortraitUrls = new Set();
 const storyCirclePortraitUrls = new Set();
 const libraryAudioUrls = new Set();
+const libraryCoverUrls = new Set();
 const storyFeedbackResponses = new Map();
 const previewIllustrationUrls = new Set();
 const modalIllustrationUrls = new Set();
@@ -4661,30 +4662,44 @@ function clearLibraryAudioUrls() {
   libraryAudioUrls.clear();
 }
 
+function clearLibraryCoverUrls() {
+  libraryCoverUrls.forEach((url) => URL.revokeObjectURL(url));
+  libraryCoverUrls.clear();
+}
+
 async function renderLibrary() {
   clearLibraryAudioUrls();
+  clearLibraryCoverUrls();
   const renderId = ++libraryRenderId;
   const stories = getVisibleStories();
   $("#empty-library").classList.toggle("hidden", stories.length > 0);
   $("#library-grid").innerHTML = stories.map((story, index) => {
     const nextPart = (Number(story.partNumber) || 1) + 1;
     const inPlaylist = playlistState.queueIds.includes(story.id);
+    const coverTone = (index % 4) + 1;
     return `
     <article class="library-card">
-      <small>${story.estimated_minutes || 5} minute story${story.partNumber ? `<span class="series-pill">Part ${story.partNumber}</span>` : ""}</small>
-      <h2>${escapeHtml(story.title)}</h2>
-      <p>${escapeHtml(story.summary)}</p>
-      ${story.hasAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
-      <div class="library-actions">
-        ${story.movieApproved === true ? `<button class="primary-button compact" data-watch-movie="${story.id}">Watch ${story.movieTargetMinutes ? `${story.movieTargetMinutes}-min ` : ""}movie</button>` : ""}
-        ${story.movieApproved === true ? `<button class="secondary-button compact" data-download-movie="${story.id}">Download</button>` : ""}
-        ${story.movieApproved === true ? `<button class="secondary-button compact" data-share-movie="${story.id}">Share</button>` : ""}
-        ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
-        ${story.approved === true ? `<button class="secondary-button compact" data-write-sequel="${story.id}">Write Part ${nextPart}</button>` : ""}
-        ${story.approved === true ? `<button class="secondary-button compact" data-print-book="${story.id}">Print / PDF</button>` : ""}
-        ${story.hasAudio ? `<button class="text-button" data-toggle-playlist="${story.id}">${inPlaylist ? "In playlist" : "+ Bedtime playlist"}</button>` : ""}
-        <button class="text-button" data-open-story="${story.id}">Open story</button>
-        <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
+      <button class="library-cover library-cover-tone-${coverTone}" id="library-cover-${index}" data-open-story="${story.id}" type="button" aria-label="Open ${escapeHtml(story.title)}">
+        <span class="library-cover-swash" aria-hidden="true"></span>
+        <span class="library-cover-kicker">A Storybox story</span>
+        <strong>${escapeHtml(story.title)}</strong>
+      </button>
+      <div class="library-card-body">
+        <small>${story.estimated_minutes || 5} minute story${story.partNumber ? `<span class="series-pill">Part ${story.partNumber}</span>` : ""}</small>
+        <h2>${escapeHtml(story.title)}</h2>
+        <p>${escapeHtml(story.summary)}</p>
+        ${story.hasAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
+        <div class="library-actions">
+          ${story.movieApproved === true ? `<button class="primary-button compact" data-watch-movie="${story.id}">Watch ${story.movieTargetMinutes ? `${story.movieTargetMinutes}-min ` : ""}movie</button>` : ""}
+          ${story.movieApproved === true ? `<button class="secondary-button compact" data-download-movie="${story.id}">Download</button>` : ""}
+          ${story.movieApproved === true ? `<button class="secondary-button compact" data-share-movie="${story.id}">Share</button>` : ""}
+          ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
+          ${story.approved === true ? `<button class="secondary-button compact" data-write-sequel="${story.id}">Write Part ${nextPart}</button>` : ""}
+          ${story.approved === true ? `<button class="secondary-button compact" data-print-book="${story.id}">Print / PDF</button>` : ""}
+          ${story.hasAudio ? `<button class="text-button" data-toggle-playlist="${story.id}">${inPlaylist ? "In playlist" : "+ Bedtime playlist"}</button>` : ""}
+          <button class="text-button" data-open-story="${story.id}">Open story</button>
+          <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
+        </div>
       </div>
     </article>
   `;
@@ -4783,6 +4798,24 @@ async function renderLibrary() {
     state.cloudStoryIds.delete(button.dataset.deleteStory);
     state.cloudStories.delete(button.dataset.deleteStory);
     renderLibrary();
+  }));
+
+  await Promise.all(stories.map(async (story, index) => {
+    if (story.illustrationsApproved !== true) return;
+    const cover = $(`#library-cover-${index}`);
+    try {
+      const { layout } = getStoryDisplaySpreads(story);
+      const blob = await getLocalIllustration(story.id, 0, layout);
+      if (renderId !== libraryRenderId || !cover || !blob) return;
+      const url = URL.createObjectURL(blob);
+      libraryCoverUrls.add(url);
+      cover.classList.add("has-art");
+      cover.innerHTML = `
+        <img src="${url}" alt="" loading="lazy">
+        <span class="library-cover-art-shade" aria-hidden="true"></span>
+        <span class="library-cover-art-title">${escapeHtml(story.title)}</span>
+      `;
+    } catch {}
   }));
 
   await Promise.all(stories.map(async (story, index) => {

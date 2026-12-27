@@ -852,15 +852,35 @@ button.illustration-thumb { cursor: pointer; }
 .cloud-library-panel { display: flex; align-items: center; justify-content: space-between; gap: 20px; margin-bottom: 22px; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--cream); }
 .cloud-library-panel p { margin: 4px 0 0; color: var(--ink-soft); font-size: 13px; }
 .cloud-library-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
-.library-card { padding: 22px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); }
+.library-card { display: flex; min-width: 0; overflow: hidden; flex-direction: column; border: 1px solid var(--line); border-radius: var(--radius); background: var(--surface); box-shadow: 0 10px 28px rgb(58 45 31 / 7%); }
+.library-cover { position: relative; display: flex; width: 100%; min-height: 220px; overflow: hidden; align-items: flex-end; justify-content: flex-start; padding: 26px; border: 0; border-bottom: 1px solid rgb(45 37 30 / 10%); background: #dce8e3; color: var(--ink); cursor: pointer; text-align: left; isolation: isolate; }
+.library-cover::before, .library-cover::after, .library-cover-swash { position: absolute; content: ""; border-radius: 999px; filter: blur(1px); opacity: .76; pointer-events: none; z-index: -1; }
+.library-cover::before { width: 210px; height: 150px; top: -46px; right: -28px; background: rgb(255 255 255 / 58%); transform: rotate(-18deg); }
+.library-cover::after { width: 164px; height: 112px; right: 24px; bottom: 16px; background: rgb(248 194 153 / 55%); transform: rotate(12deg); }
+.library-cover-swash { width: 200px; height: 132px; left: -52px; bottom: -42px; background: rgb(255 244 200 / 72%); transform: rotate(-8deg); }
+.library-cover-tone-2 { background: #eee1d4; }
+.library-cover-tone-2::after { background: rgb(191 213 208 / 70%); }
+.library-cover-tone-3 { background: #e6e0ef; }
+.library-cover-tone-3::after { background: rgb(247 202 172 / 60%); }
+.library-cover-tone-4 { background: #e9e6cf; }
+.library-cover-tone-4::after { background: rgb(185 211 217 / 68%); }
+.library-cover-kicker { position: absolute; top: 24px; left: 26px; color: rgb(45 37 30 / 68%); font-size: 10px; font-weight: 850; letter-spacing: .12em; text-transform: uppercase; }
+.library-cover strong { max-width: 88%; font-family: Georgia, serif; font-size: clamp(25px, 2.2vw, 33px); font-weight: 500; line-height: 1.08; text-wrap: balance; }
+.library-cover.has-art { min-height: 220px; padding: 0; background: var(--cream); }
+.library-cover.has-art img { position: absolute; width: 100%; height: 100%; inset: 0; object-fit: cover; transition: transform .35s ease; }
+.library-cover.has-art:hover img { transform: scale(1.025); }
+.library-cover-art-shade { position: absolute; inset: 35% 0 0; background: linear-gradient(transparent, rgb(28 22 17 / 78%)); }
+.library-cover-art-title { position: absolute; right: 24px; bottom: 22px; left: 24px; color: #fff; font-family: Georgia, serif; font-size: 27px; font-weight: 600; line-height: 1.1; text-shadow: 0 1px 12px rgb(0 0 0 / 30%); }
+.library-cover:focus-visible { outline: 3px solid var(--blue-deep); outline-offset: -5px; }
+.library-card-body { display: flex; flex: 1; flex-direction: column; padding: 20px 22px 22px; }
 .library-card h2 { margin-bottom: 7px; font-family: Georgia, serif; font-size: 24px; font-weight: 500; }
-.library-card p { color: var(--ink-soft); font-size: 13px; }
+.library-card p { display: -webkit-box; overflow: hidden; color: var(--ink-soft); font-size: 13px; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
 .library-card small { display: block; margin-bottom: 18px; color: var(--coral-dark); font-weight: 700; }
 .library-audio { display: grid; gap: 10px; margin: 18px 0; }
 .library-audio audio { width: 100%; min-width: 0; }
 .library-audio .button-link { width: fit-content; margin: 0; }
 .library-audio > span { color: var(--ink-soft); font-size: 12px; }
-.library-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.library-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: auto; padding-top: 14px; }
 .text-button { border: 0; padding: 6px 0; background: transparent; color: var(--blue-deep); cursor: pointer; font-size: 12px; font-weight: 750; }
 .text-button.danger { margin-left: auto; color: var(--coral-dark); }
 .empty-state { padding: 70px 20px; border: 1px dashed #bbb3a5; border-radius: var(--radius); text-align: center; }

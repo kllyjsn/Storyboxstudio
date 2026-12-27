@@ -1137,6 +1137,20 @@ test("Visual Character Lock, Story Series sequels, and cloud metadata sanitize s
   assert.equal(cloudStory.partNumber, 2);
 });
 
+test("My Stories renders playful visual covers with approved artwork and a title-card fallback", () => {
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
+
+  assert.match(app, /class="library-cover library-cover-tone-/);
+  assert.match(app, /A Storybox story/);
+  assert.match(app, /story\.illustrationsApproved !== true/);
+  assert.match(app, /getLocalIllustration\(story\.id, 0, layout\)/);
+  assert.match(app, /libraryCoverUrls\.add\(url\)/);
+  assert.match(app, /libraryCoverUrls\.forEach\(\(url\) => URL\.revokeObjectURL\(url\)\)/);
+  assert.match(css, /\.library-cover\.has-art img/);
+  assert.match(css, /\.library-cover-art-title/);
+});
+
 test("StoryboxBookReader splits read-along sentences cleanly, computes timings, and builds XSS-safe printable book HTML", async () => {
   await import("../static/book-reader.js");
   const reader = globalThis.StoryboxBookReader;
