@@ -5277,8 +5277,8 @@ function renderPlaylistQueueList() {
   listEl.innerHTML = validQueue
     .map(
       (story, idx) => `
-      <li class="playlist-queue-item${idx === playlistState.currentIndex ? " active" : ""}">
-        <button type="button" class="playlist-queue-title" data-playlist-jump="${idx}">
+      <li class="playlist-queue-item${idx === playlistState.currentIndex ? " active" : ""}"${idx === playlistState.currentIndex ? ' aria-current="true"' : ""}>
+        <button type="button" class="playlist-queue-title" data-playlist-jump="${idx}"${idx === playlistState.currentIndex ? ' aria-label="Currently playing: ' + escapeHtml(story.title) + '"' : ""}>
           ${idx + 1}. ${escapeHtml(story.title)} (${story.estimated_minutes || 5} min)
         </button>
         <button type="button" class="playlist-queue-remove" data-playlist-remove="${story.id}" aria-label="Remove ${escapeHtml(story.title)} from playlist">✕</button>
