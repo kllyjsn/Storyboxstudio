@@ -340,23 +340,33 @@ const saveLocalMovieClip = (storyId, spreadIndex, blob, provenance = null) =>
     )
   );
 
-const getLocalMovieClip = async (storyId, spreadIndex, expectedContentDigest = null) => {
+const getLocalMovieClipRecord = async (storyId, spreadIndex, expectedContentDigest = null) => {
   const record = await useMovieStore("readonly", (store) =>
     store.get(movieClipKey(storyId, spreadIndex))
   );
   if (!record) return null;
-  if (record instanceof Blob) return expectedContentDigest ? null : record;
+  if (record instanceof Blob) return expectedContentDigest ? null : { blob: record, bridged: false };
   if (!(record.blob instanceof Blob)) return null;
   if (expectedContentDigest && record.contentDigest !== expectedContentDigest) return null;
-  return record.blob;
+  return record;
 };
 
-async function getStoryMovieClips(storyId, count, expectedContentDigest = null) {
+const getLocalMovieClip = async (storyId, spreadIndex, expectedContentDigest = null) => {
+  const record = await getLocalMovieClipRecord(storyId, spreadIndex, expectedContentDigest);
+  return record?.blob || null;
+};
+
+async function getStoryMovieClipRecords(storyId, count, expectedContentDigest = null) {
   return Promise.all(
     Array.from({ length: count }, (_, index) =>
-      getLocalMovieClip(storyId, index, expectedContentDigest).catch(() => null)
+      getLocalMovieClipRecord(storyId, index, expectedContentDigest).catch(() => null)
     )
   );
+}
+
+async function getStoryMovieClips(storyId, count, expectedContentDigest = null) {
+  const records = await getStoryMovieClipRecords(storyId, count, expectedContentDigest);
+  return records.map((rec) => rec?.blob || null);
 }
 
 async function deleteLocalStoryMovieClips(storyId) {
@@ -1098,7 +1108,8 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const { spreads } = getStoryDisplaySpreads(story);
   const heroShots = getStoryMovieShots(story, spreads);
   const heroSet = new Set(heroShots);
-  const savedClips = await getStoryMovieClips(story.id, spreads.length, storyContentDigest(story));
+  const savedClipRecords = await getStoryMovieClipRecords(story.id, spreads.length, storyContentDigest(story));
+  const savedClips = savedClipRecords.map((rec) => rec?.blob || null);
   if (state.currentStory?.id !== story.id) return;
   resumePendingMovieJobs(story).catch(() => {});
 
@@ -1192,7 +1203,12 @@ async function renderMoviePilotStudio(story = state.currentStory) {
       pill.textContent = "Clip failed";
     } else if (hasClip) {
       pill.className = "movie-shot-pill ready";
-      pill.textContent = index < spreads.length - 1 ? "Scene bridge ready" : "Closing clip ready";
+      pill.textContent =
+        savedClipRecords[index]?.bridged === true
+          ? "Scene bridge ready"
+          : index < spreads.length - 1
+            ? "Animated clip ready"
+            : "Closing clip ready";
     } else if (isHero) {
       pill.className = "movie-shot-pill";
       pill.textContent =
@@ -2233,7 +2249,7 @@ $("#watch-storybook-button").addEventListener("click", (event) => {
 
 const activeMoviePolls = new Set();
 
-async function pollMovieJobToCompletion(story, spreadIndex, jobToken, directorNotes = "") {
+async function pollMovieJobToCompletion(story, spreadIndex, jobToken, directorNotes = "", bridged = false) {
   const key = `${story.id}:${spreadIndex}`;
   if (activeMoviePolls.has(key)) return null;
   activeMoviePolls.add(key);
@@ -2253,6 +2269,7 @@ async function pollMovieJobToCompletion(story, spreadIndex, jobToken, directorNo
           model: pollRes.headers.get("X-Storybox-Movie-Model") || "tbc/mischief-2",
           resolution: "768p",
           durationSeconds: state.moviePilot?.clipDurationSeconds || 5,
+          bridged: Boolean(bridged),
           directorNotes: directorNotes || null,
           costUsd: pollRes.headers.get("X-Storybox-Movie-Cost-Usd") || null,
           spreadIndex,
@@ -2300,7 +2317,7 @@ async function resumePendingMovieJobs(story) {
     const key = `${story.id}:${entry.spreadIndex}`;
     if (activeMoviePolls.has(key)) continue;
     setStatus($("#movie-status"), "Resuming an in-progress Mischief 2 clip from before reload…", true);
-    pollMovieJobToCompletion(story, entry.spreadIndex, entry.jobToken, entry.directorNotes || "")
+    pollMovieJobToCompletion(story, entry.spreadIndex, entry.jobToken, entry.directorNotes || "", Boolean(entry.bridged))
       .then(() => {
         if (state.currentStory?.id === story.id) {
           state.currentStory = saveStory({ ...state.currentStory, hasMovie: true, movieApproved: false });
@@ -2375,15 +2392,17 @@ async function animateSingleMovieClip(story, spreadIndex, layout, directorNotes 
   }
 
   const jobToken = submitData.job_token;
+  const isBridged = Boolean(submitData.bridged);
   writePendingMovieJob(story.id, spreadIndex, {
     storyId: story.id,
     spreadIndex,
     jobToken,
+    bridged: isBridged,
     directorNotes: directorNotes || "",
     contentDigest: storyContentDigest(story),
     savedAt: Date.now(),
   });
-  return pollMovieJobToCompletion(story, spreadIndex, jobToken, directorNotes);
+  return pollMovieJobToCompletion(story, spreadIndex, jobToken, directorNotes, isBridged);
 }
 
 async function runMovieClipBatch(story, targetIndices = null, { directorNotes = "" } = {}) {
@@ -2588,11 +2607,12 @@ async function exportApprovedMovieFile(story, statusEl) {
   const heroShots = getStoryMovieShots(story, spreads);
   const heroSet = new Set(heroShots);
   const digest = storyContentDigest(story);
-  const [clips, illustrations, audioBlob] = await Promise.all([
-    getStoryMovieClips(story.id, spreads.length, digest),
+  const [clipRecords, illustrations, audioBlob] = await Promise.all([
+    getStoryMovieClipRecords(story.id, spreads.length, digest),
     getStoryIllustrations(story.id, spreads.length, layout),
     story.hasAudio ? getStoryAudio(story.id).catch(() => null) : Promise.resolve(null),
   ]);
+  const clips = clipRecords.map((rec) => rec?.blob || null);
   if (story.hasAudio && !audioBlob) {
     throw new Error("Narration audio could not be loaded for this story. Please try again or re-create audio first.");
   }
@@ -2853,7 +2873,7 @@ async function exportApprovedMovieFile(story, statusEl) {
           }
         }
 
-        const prevHadBridge = sceneIdx > 0 && Boolean(clipVideos[sceneIdx - 1]);
+        const prevHadBridge = sceneIdx > 0 && Boolean(clipVideos[sceneIdx - 1] && clipRecords[sceneIdx - 1]?.bridged === true);
         const transitionSec = prevHadBridge ? BRIDGE_HANDOFF_SEC : cinema ? WASH_TRANSITION_SEC : CROSSFADE_SEC;
         if (sceneIdx > 0 && sceneElapsed < transitionSec) {
           const prevStart = starts[sceneIdx - 1] || 0;
