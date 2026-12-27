@@ -780,7 +780,7 @@ function setStatus(element, message, loading = false) {
 }
 
 const writingStages = [
-  ["Planning a safe original story…", "Building the characters, setting, and gentle story arc."],
+  ["Planning an original story…", "Building the characters, setting, and gentle story arc for your review."],
   ["Writing the opening…", "Giving the adventure a clear beginning."],
   ["Building the adventure…", "Connecting each chapter while keeping the cast consistent."],
   ["Finishing the draft…", "Bringing the story home for your review."],
