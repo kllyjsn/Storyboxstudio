@@ -1892,6 +1892,16 @@ footer a { color: #fff; text-decoration: none; }
   background: linear-gradient(135deg, #fffaf0, #f4ece0);
 }
 
+.workspace.story-circle-active {
+  grid-template-columns: minmax(0, 760px);
+  justify-content: center;
+}
+
+.workspace.story-circle-active > .preview-panel,
+.story-form.story-circle-active > :not(#story-circle-panel) {
+  display: none !important;
+}
+
 .story-circle-launcher h3 {
   margin: 2px 0 4px;
   font-family: Georgia, serif;

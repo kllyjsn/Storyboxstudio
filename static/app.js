@@ -5464,6 +5464,8 @@ function closeStoryCircle({ restoreFocus = true } = {}) {
   storyCircleState.open = false;
   stopStoryCircleSpeech();
   revokeUrlSet(storyCirclePortraitUrls);
+  $(".workspace")?.classList.remove("story-circle-active");
+  $("#story-form")?.classList.remove("story-circle-active");
   $("#story-circle-panel")?.classList.add("hidden");
   $("#story-circle-launcher")?.classList.remove("hidden");
   if (restoreFocus) $("#open-story-circle-btn")?.focus();
@@ -5482,6 +5484,9 @@ function openStoryCircle() {
   }
   storyCircleState.stepIndex = 0;
   storyCircleState.open = true;
+  if ($("#parent-confirm")) $("#parent-confirm").checked = false;
+  $(".workspace")?.classList.add("story-circle-active");
+  $("#story-form")?.classList.add("story-circle-active");
   $("#story-circle-launcher")?.classList.add("hidden");
   $("#story-circle-panel")?.classList.remove("hidden");
   const speakBtn = $("#story-circle-speak-btn");
