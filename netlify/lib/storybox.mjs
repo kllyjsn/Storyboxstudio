@@ -53,6 +53,44 @@ const OPENAI_STORY_SCHEMA = {
   additionalProperties: false,
 };
 
+const OPENAI_STORY_OUTLINE_SCHEMA = {
+  type: "object",
+  properties: {
+    title: { type: "string" },
+    summary: { type: "string" },
+    estimated_minutes: { type: "integer" },
+    parent_note: { type: "string" },
+    visual_bible: { type: "string" },
+    chapters: {
+      type: "array",
+      minItems: 4,
+      maxItems: 4,
+      items: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          beat: { type: "string" },
+        },
+        required: ["title", "beat"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["title", "summary", "estimated_minutes", "parent_note", "visual_bible", "chapters"],
+  additionalProperties: false,
+};
+
+const OPENAI_STORY_CHAPTER_SCHEMA = {
+  type: "object",
+  properties: {
+    title: { type: "string" },
+    text: { type: "string" },
+    review_note: { type: "string" },
+  },
+  required: ["title", "text", "review_note"],
+  additionalProperties: false,
+};
+
 const requestTimes = new Map();
 
 export function getOpenRouterKey() {
@@ -287,6 +325,40 @@ export function buildStoryPrompt({ nickname, age, interests, characters, lesson,
   ].join("\n");
 }
 
+export function buildStoryOutlinePrompt(profile) {
+  return [
+    buildStoryPrompt(profile),
+    "",
+    "Return a concise outline only, not chapter prose.",
+    "- Plan exactly 4 chapters.",
+    "- Each chapter beat must describe its key action, emotional turn, and continuity details in 1-2 sentences.",
+  ].join("\n");
+}
+
+export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords, profile, priorChapterText = "" }) {
+  const chapter = outline.chapters[chapterIndex];
+  return [
+    "Write one chapter of an original children's audio story using this parent-reviewed plan.",
+    `Child nickname: ${profile.nickname || "do not use a name"}`,
+    `Child age range: ${profile.age}. Match vocabulary, sentence length, and emotional complexity to this age.`,
+    `Family interests or setting: ${profile.interests}`,
+    `Original characters requested: ${profile.characters || "invent fitting original characters"}`,
+    `Gentle lesson: ${profile.lesson || "kindness, curiosity, or confidence"}`,
+    `Mood: ${profile.mood}`,
+    `Story title: ${outline.title}`,
+    `Story summary: ${outline.summary}`,
+    `Visual guide: ${outline.visual_bible}`,
+    `All chapter plans: ${outline.chapters.map((item, index) => `${index + 1}. ${item.title}: ${item.beat}`).join(" | ")}`,
+    `Write chapter ${chapterIndex + 1}: ${chapter.title}`,
+    `Chapter beat: ${chapter.beat}`,
+    priorChapterText ? `Previous chapter ending for continuity: ${priorChapterText}` : "",
+    `Target length: approximately ${targetWords} words.`,
+    "Use age-appropriate, warm language and natural narration. Keep conflict mild.",
+    "Do not add markdown, stage directions, lists, franchises, celebrities, living-author imitation, personal details, dangerous behavior, or secrets from trusted adults.",
+    "Return the planned chapter title, complete prose, and a brief review_note for any moment a parent may want to review. Use \"None\" when there is no such moment.",
+  ].filter(Boolean).join("\n");
+}
+
 function openrouterHeaders() {
   return {
     Authorization: `Bearer ${getOpenRouterKey()}`,
@@ -315,7 +387,7 @@ export function parseModelJsonObject(raw) {
   }
 }
 
-export async function openrouterStory(prompt) {
+async function openrouterStructuredJson(prompt, schema, name, maxTokens) {
   const response = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
     method: "POST",
     headers: openrouterHeaders(),
@@ -329,13 +401,14 @@ export async function openrouterStory(prompt) {
         { role: "user", content: prompt },
       ],
       temperature: 0.9,
-      max_tokens: 5000,
+      max_tokens: maxTokens,
+      reasoning: { effort: "minimal" },
       response_format: {
         type: "json_schema",
         json_schema: {
-          name: "childrens_story",
+          name,
           strict: true,
-          schema: OPENAI_STORY_SCHEMA,
+          schema,
         },
       },
     }),
@@ -349,7 +422,13 @@ export async function openrouterStory(prompt) {
   }
   const data = await response.json();
   const content = data?.choices?.[0]?.message?.content;
-  const story = parseModelJsonObject(content);
+  const result = parseModelJsonObject(content);
+  if (!result) throw new Error("The story came back incomplete. Please try again.");
+  return result;
+}
+
+export async function openrouterStory(prompt) {
+  const story = await openrouterStructuredJson(prompt, OPENAI_STORY_SCHEMA, "childrens_story", 5000);
   if (!story || !Array.isArray(story?.chapters) || story.chapters.length === 0) {
     throw new Error("The story came back incomplete. Please try again.");
   }
@@ -370,6 +449,46 @@ export async function openrouterStory(prompt) {
     title: cleanText(story.title, 100) || "Untitled Story",
     visual_bible: cleanText(story.visual_bible, 600),
     chapters: boundedChapters,
+  };
+}
+
+export async function openrouterStoryOutline(prompt) {
+  const outline = await openrouterStructuredJson(
+    prompt,
+    OPENAI_STORY_OUTLINE_SCHEMA,
+    "childrens_story_outline",
+    2500
+  );
+  const chapters = Array.isArray(outline.chapters)
+    ? outline.chapters.slice(0, 4).map((chapter) => ({
+        title: cleanText(chapter?.title, 100),
+        beat: cleanText(chapter?.beat, 800),
+      })).filter((chapter) => chapter.title && chapter.beat)
+    : [];
+  if (chapters.length !== 4) throw new Error("The story outline came back incomplete. Please try again.");
+  return {
+    title: cleanText(outline.title, 100) || "Untitled Story",
+    summary: cleanText(outline.summary, 1000),
+    estimated_minutes: Math.min(10, Math.max(3, Number(outline.estimated_minutes) || 5)),
+    parent_note: cleanText(outline.parent_note, 1000),
+    visual_bible: cleanText(outline.visual_bible, 600),
+    chapters,
+  };
+}
+
+export async function openrouterStoryChapter(prompt, expectedTitle) {
+  const chapter = await openrouterStructuredJson(
+    prompt,
+    OPENAI_STORY_CHAPTER_SCHEMA,
+    "childrens_story_chapter",
+    1800
+  );
+  const text = cleanText(chapter.text, 12000);
+  if (!text) throw new Error("That chapter came back incomplete. Please try again.");
+  return {
+    title: cleanText(chapter.title, 100) || expectedTitle,
+    text,
+    review_note: cleanText(chapter.review_note, 300),
   };
 }
 

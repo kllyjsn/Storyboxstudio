@@ -119,7 +119,7 @@
                 <label class="length-card"><input type="radio" name="minutes" value="3"><span><strong>3 min</strong><small>A quick tale</small></span></label>
                 <label class="length-card"><input type="radio" name="minutes" value="5" checked><span><strong>5 min</strong><small>Bedtime favorite</small></span></label>
                 <label class="length-card"><input type="radio" name="minutes" value="8"><span><strong>8 min</strong><small>A bigger journey</small></span></label>
-                <label class="length-card"><input type="radio" name="minutes" value="10"><span><strong>10 min</strong><small>Extra chapter</small></span></label>
+                <label class="length-card"><input type="radio" name="minutes" value="10"><span><strong>10 min</strong><small>A longer journey</small></span></label>
               </div>
             </fieldset>
           </div>
@@ -133,6 +133,7 @@
             <span>Create their story</span>
             <span aria-hidden="true">→</span>
           </button>
+          <button class="secondary-button hidden" type="button" id="restore-draft-button">Restore unfinished draft</button>
           <div class="creation-studio" id="creation-studio" hidden aria-hidden="true">
             <div class="watercolor-canvas" aria-hidden="true">
               <span class="paint-bloom bloom-coral"></span>
@@ -176,6 +177,7 @@
               <p id="parent-note"></p>
             </div>
             <button type="button" class="primary-button" id="approve-button">Approve story</button>
+            <button type="button" class="text-button danger" id="discard-draft-button">Discard draft</button>
             <div class="status" id="approval-status" role="status" aria-live="polite"></div>
             <div class="narration-box">
               <div>
@@ -256,7 +258,7 @@
       <div class="page-heading">
         <p class="eyebrow">Kept close</p>
         <h1>My stories</h1>
-        <p id="library-description">Approved stories are saved on this device. Sign in as a parent to use them across devices.</p>
+        <p id="library-description">Approved stories are saved on this device. Sign in as a parent to keep approved stories and audio across devices.</p>
       </div>
       <div class="cloud-library-panel hidden" id="cloud-library-panel">
         <div>

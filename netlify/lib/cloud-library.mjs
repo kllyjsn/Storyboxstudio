@@ -35,6 +35,19 @@ export function sanitizeCloudStory(value, trusted = {}) {
     if (!chapterTitle || !text) throw new Error("Every chapter needs a title and text.");
     return { title: chapterTitle, text };
   });
+  const chapterAudioStarts =
+    Array.isArray(value.chapterAudioStarts) &&
+    value.chapterAudioStarts.length === chapters.length &&
+    value.chapterAudioStarts.every(
+      (sec, idx, arr) =>
+        typeof sec === "number" &&
+        Number.isFinite(sec) &&
+        sec >= 0 &&
+        sec <= 3600 &&
+        (idx === 0 || sec >= arr[idx - 1])
+    )
+      ? value.chapterAudioStarts.map((sec) => Math.round(sec * 1000) / 1000)
+      : undefined;
   return {
     id: value.id,
     title,
@@ -47,6 +60,7 @@ export function sanitizeCloudStory(value, trusted = {}) {
     approved: trusted.approved === true,
     approvalToken: null,
     hasAudio: trusted.hasAudio === true,
+    ...(chapterAudioStarts ? { chapterAudioStarts } : {}),
     createdAt: cleanString(value.createdAt, 40) || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
@@ -170,7 +184,7 @@ export async function deleteCloudAudio(userId, storyId) {
 
 export async function saveCloudAudioPart(userId, storyId, part, total, data) {
   if (!validStoryId(storyId)) throw new Error("A valid story is required.");
-  if (!Number.isInteger(part) || part < 0 || part >= total || total < 1 || total > 10) {
+  if (!Number.isInteger(part) || part < 0 || part >= total || total < 1 || total > 16) {
     throw new Error("Invalid audio upload.");
   }
   if (data.byteLength > 3 * 1024 * 1024) throw new Error("Audio upload part is too large.");
@@ -178,7 +192,7 @@ export async function saveCloudAudioPart(userId, storyId, part, total, data) {
 }
 
 export async function finishCloudAudioUpload(userId, storyId, total) {
-  if (!validStoryId(storyId) || !Number.isInteger(total) || total < 1 || total > 10) {
+  if (!validStoryId(storyId) || !Number.isInteger(total) || total < 1 || total > 16) {
     throw new Error("Invalid audio upload.");
   }
   const store = audioStore();
@@ -189,7 +203,7 @@ export async function finishCloudAudioUpload(userId, storyId, total) {
   );
   if (parts.some((part) => !part)) throw new Error("Audio upload is incomplete.");
   const totalBytes = parts.reduce((sum, part) => sum + part.byteLength, 0);
-  if (totalBytes > 30 * 1024 * 1024) throw new Error("Audio upload is too large.");
+  if (totalBytes > 48 * 1024 * 1024) throw new Error("Audio upload is too large.");
   const merged = new Uint8Array(totalBytes);
   let offset = 0;
   parts.forEach((part) => {

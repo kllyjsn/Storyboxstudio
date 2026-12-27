@@ -17,7 +17,7 @@ export default async (req, context) => {
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
-  if (!(await checkRateLimit(req, context))) {
+  if (!(await checkRateLimit(req, context, { bucketName: "narrate", max: 36 }))) {
     return jsonResponse({ error: "You have reached the hourly audio limit. Try again later." }, 429);
   }
 
@@ -60,15 +60,29 @@ export default async (req, context) => {
     );
   }
 
+  const hasChapterIndex = body.chapter_index !== undefined && body.chapter_index !== null;
+  const chapterIndex = hasChapterIndex ? Number(body.chapter_index) : null;
+  if (hasChapterIndex) {
+    if (!Number.isInteger(chapterIndex) || chapterIndex < 0 || chapterIndex >= normalized.chapters.length) {
+      return jsonResponse({ error: "Choose a valid chapter to narrate." }, 400);
+    }
+  }
+
   try {
-    const transcript = normalized.chapters
+    const chaptersToNarrate = hasChapterIndex
+      ? [normalized.chapters[chapterIndex]]
+      : normalized.chapters;
+    const transcript = chaptersToNarrate
       .filter((chapter) => chapter.text)
       .map((chapter) => `${chapter.title}. ${chapter.text}`)
       .join("\n\n");
+    if (!transcript.trim()) {
+      return jsonResponse({ error: "That chapter has no text to narrate." }, 400);
+    }
     const audio = await openrouterAudio(transcript, voice);
     let cloudSaved = false;
     let auth = null;
-    if (validStoryId(body.story_id)) {
+    if (!hasChapterIndex && validStoryId(body.story_id)) {
       auth = await requireUser(req);
       if (!auth.error) {
         try {
@@ -107,7 +121,7 @@ export const config = {
   rateLimit: {
     action: "rate_limit",
     aggregateBy: ["domain", "ip"],
-    windowLimit: 12,
+    windowLimit: 36,
     windowSize: 3600,
   },
 };

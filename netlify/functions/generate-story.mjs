@@ -1,6 +1,8 @@
 import {
   ALLOWED_AGES,
   ALLOWED_LENGTHS,
+  buildStoryChapterPrompt,
+  buildStoryOutlinePrompt,
   buildStoryPrompt,
   checkRateLimit,
   cleanText,
@@ -8,14 +10,27 @@ import {
   getOpenRouterKey,
   jsonResponse,
   openrouterStory,
+  openrouterStoryChapter,
+  openrouterStoryOutline,
   parseJsonBody,
+  issueApprovalToken,
+  storyDigest,
+  verifyApprovalToken,
 } from "../lib/storybox.mjs";
+
+function outlineDigest(outline) {
+  return storyDigest(
+    `${outline.title}\n${outline.summary}`,
+    outline.chapters.map((chapter) => ({ title: chapter.title, text: chapter.beat })),
+    outline.visual_bible
+  );
+}
 
 export default async (req, context) => {
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
-  if (!(await checkRateLimit(req, context))) {
+  if (!(await checkRateLimit(req, context, { bucketName: "generate", max: 36 }))) {
     return jsonResponse({ error: "You have reached the hourly story limit. Try again later." }, 429);
   }
 
@@ -64,6 +79,73 @@ export default async (req, context) => {
   });
 
   try {
+    if (body.stage === "outline") {
+      const outline = await openrouterStoryOutline(buildStoryOutlinePrompt({
+        nickname,
+        age,
+        interests,
+        characters,
+        lesson,
+        mood,
+        minutes,
+        targetWords: ALLOWED_LENGTHS[minutes],
+      }));
+      const safeOutline = {
+        ...outline,
+        title: cleanText(outline.title, 100),
+        summary: cleanText(outline.summary, 1000),
+        visual_bible: cleanText(outline.visual_bible, 600),
+        chapters: outline.chapters.map((chapter) => ({
+          title: cleanText(chapter.title, 100),
+          beat: cleanText(chapter.beat, 800),
+        })),
+      };
+      return jsonResponse({
+        ...safeOutline,
+        outline_token: issueApprovalToken(outlineDigest(safeOutline), Math.floor(Date.now() / 1000)),
+      });
+    }
+    if (body.stage === "chapter") {
+      const outline = body.outline;
+      const chapterIndex = Number(body.chapter_index);
+      const chapters = Array.isArray(outline?.chapters)
+        ? outline.chapters.slice(0, 4).map((chapter) => ({
+            title: cleanText(chapter?.title, 100),
+            beat: cleanText(chapter?.beat, 800),
+          }))
+        : [];
+      if (
+        !outline ||
+        typeof outline !== "object" ||
+        chapters.length !== 4 ||
+        chapters.some((chapter) => !chapter.title || !chapter.beat) ||
+        !Number.isInteger(chapterIndex) ||
+        chapterIndex < 0 ||
+        chapterIndex >= chapters.length
+      ) {
+        return jsonResponse({ error: "The story plan is incomplete. Please create the story again." }, 400);
+      }
+      const safeOutline = {
+        title: cleanText(outline.title, 100),
+        summary: cleanText(outline.summary, 1000),
+        visual_bible: cleanText(outline.visual_bible, 600),
+        chapters,
+      };
+      if (!verifyApprovalToken(body.outline_token, outlineDigest(safeOutline))) {
+        return jsonResponse({ error: "That story plan is no longer valid. Please create the story again." }, 400);
+      }
+      const chapter = await openrouterStoryChapter(
+        buildStoryChapterPrompt({
+          outline: safeOutline,
+          chapterIndex,
+          targetWords: Math.round(ALLOWED_LENGTHS[minutes] / chapters.length),
+          profile: { nickname, age, interests, characters, lesson, mood },
+          priorChapterText: cleanText(body.prior_chapter_text, 1500),
+        }),
+        chapters[chapterIndex].title
+      );
+      return jsonResponse(chapter);
+    }
     const story = await openrouterStory(prompt);
     return jsonResponse(story);
   } catch (err) {
@@ -76,7 +158,7 @@ export const config = {
   rateLimit: {
     action: "rate_limit",
     aggregateBy: ["domain", "ip"],
-    windowLimit: 12,
+    windowLimit: 36,
     windowSize: 3600,
   },
 };

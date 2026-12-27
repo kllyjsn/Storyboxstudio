@@ -520,8 +520,21 @@ def narrate():
     if not verify_approval_token(approval_token, story_digest(story_title, story_chapters)):
         return jsonify({"error": "Story approval is invalid or expired. Please approve the story again."}), 403
 
+    has_chapter_index = "chapter_index" in body and body.get("chapter_index") is not None
+    chapter_index = None
+    if has_chapter_index:
+        raw_index = body.get("chapter_index")
+        if isinstance(raw_index, bool) or not isinstance(raw_index, int) or raw_index < 0 or raw_index >= len(chapters):
+            return jsonify({"error": "Choose a valid chapter to narrate."}), 400
+        chapter_index = raw_index
+
     try:
-        transcript = "\n\n".join(f"{chapter['title']}. {chapter['text']}" for chapter in chapters if chapter["text"])
+        chapters_to_narrate = [chapters[chapter_index]] if has_chapter_index else chapters
+        transcript = "\n\n".join(
+            f"{chapter['title']}. {chapter['text']}" for chapter in chapters_to_narrate if chapter["text"]
+        )
+        if not transcript.strip():
+            return jsonify({"error": "That chapter has no text to narrate."}), 400
         if OPENROUTER_API_KEY:
             audio = openrouter_audio(transcript, voice)
         elif GEMINI_API_KEY:
