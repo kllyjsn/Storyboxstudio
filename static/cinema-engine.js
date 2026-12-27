@@ -158,9 +158,83 @@
     return -(Math.cos(Math.PI * clamped) - 1) / 2;
   }
 
-  function drawLivingWatercolorFrame(ctx, width, height, source, progress, spreadIndex, alpha = 1) {
+  function computeWatercolorShotTransform(width, height, beatIndex, localProgress, spreadIndex, settleToFullFrame = false) {
+    const eased = easeInOutSine(localProgress);
+    const dir = (Math.abs(Number(spreadIndex) || 0) % 2 === 0) ? 1 : -1;
+    const focalX = ((Math.abs(Number(spreadIndex) || 0) % 3) - 1) * 0.032 * width;
+    const focalY = (((Math.abs(Number(spreadIndex) || 0) + 1) % 3) - 1) * 0.022 * height;
+
+    if (beatIndex === 0) {
+      return {
+        scale: 1.01 + eased * 0.07,
+        offsetX: (eased - 0.5) * -0.022 * dir * width,
+        offsetY: (eased - 0.5) * -0.012 * height,
+      };
+    }
+    if (beatIndex === 1) {
+      return {
+        scale: 1.15 + eased * 0.06,
+        offsetX: focalX + (eased - 0.5) * 0.028 * dir * width,
+        offsetY: focalY + Math.sin(eased * Math.PI) * -0.014 * height,
+      };
+    }
+    const endScale = settleToFullFrame ? 1.0 : 1.03;
+    const endFactor = settleToFullFrame ? (1 - eased) : 1;
+    return {
+      scale: 1.09 - eased * (1.09 - endScale),
+      offsetX: (0.5 - eased) * 0.026 * dir * width * endFactor,
+      offsetY: (eased - 0.5) * 0.016 * height * endFactor,
+    };
+  }
+
+  function drawTransformedSource(ctx, width, height, source, transform, alpha) {
     if (!ctx || !source || alpha <= 0) return;
-    const eased = easeInOutSine(progress);
+    const drawW = width * transform.scale;
+    const drawH = height * transform.scale;
+    const dx = (width - drawW) / 2 + transform.offsetX;
+    const dy = (height - drawH) / 2 + transform.offsetY;
+    ctx.save();
+    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+    ctx.drawImage(source, dx, dy, drawW, drawH);
+    ctx.restore();
+  }
+
+  function drawLivingWatercolorFrame(ctx, width, height, source, progress, spreadIndex, alpha = 1, options = {}) {
+    if (!ctx || !source || alpha <= 0) return;
+    const clampedProgress = Math.max(0, Math.min(1, Number(progress) || 0));
+    const durationSec = Number(options?.durationSec) || 0;
+    const settleToFullFrame = Boolean(options?.settleToFullFrame);
+
+    if (durationSec >= 12) {
+      const cuts = [0, 0.34, 0.68, 1];
+      const dissolveFrac = Math.min(0.08, 0.55 / Math.max(12, durationSec));
+      let beat = 0;
+      if (clampedProgress >= cuts[2]) beat = 2;
+      else if (clampedProgress >= cuts[1]) beat = 1;
+      const beatStart = cuts[beat];
+      const beatEnd = cuts[beat + 1];
+      const localProgress = (clampedProgress - beatStart) / Math.max(0.001, beatEnd - beatStart);
+      const currentTransform = computeWatercolorShotTransform(
+        width,
+        height,
+        beat,
+        localProgress,
+        spreadIndex,
+        settleToFullFrame && beat === 2
+      );
+
+      if (beat > 0 && clampedProgress - beatStart < dissolveFrac) {
+        const mix = easeInOutSine((clampedProgress - beatStart) / Math.max(0.001, dissolveFrac));
+        const prevTransform = computeWatercolorShotTransform(width, height, beat - 1, 1, spreadIndex, false);
+        drawTransformedSource(ctx, width, height, source, prevTransform, alpha * (1 - mix));
+        drawTransformedSource(ctx, width, height, source, currentTransform, alpha * mix);
+        return;
+      }
+      drawTransformedSource(ctx, width, height, source, currentTransform, alpha);
+      return;
+    }
+
+    const eased = easeInOutSine(clampedProgress);
     const move = Math.abs(Number(spreadIndex) || 0) % 4;
     let scale = 1.04;
     let offsetX = 0;
@@ -184,14 +258,42 @@
       offsetY = (eased - 0.5) * 0.018 * height;
     }
 
-    const drawW = width * scale;
-    const drawH = height * scale;
-    const dx = (width - drawW) / 2 + offsetX;
-    const dy = (height - drawH) / 2 + offsetY;
+    if (settleToFullFrame && clampedProgress > 0.65) {
+      const settle = easeInOutSine((clampedProgress - 0.65) / 0.35);
+      scale = scale + (1.0 - scale) * settle;
+      offsetX *= 1 - settle;
+      offsetY *= 1 - settle;
+    }
+
+    drawTransformedSource(ctx, width, height, source, { scale, offsetX, offsetY }, alpha);
+  }
+
+  function drawSceneTransition(ctx, width, height, drawPrev, drawNext, progress, spreadIndex = 0) {
+    const t = easeInOutSine(Math.max(0, Math.min(1, Number(progress) || 0)));
+    const dir = (Math.abs(Number(spreadIndex) || 0) % 2 === 0) ? 1 : -1;
+    const shift = Math.round(width * 0.028);
+
     ctx.save();
-    ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-    ctx.drawImage(source, dx, dy, drawW, drawH);
+    ctx.translate(-dir * shift * t, 0);
+    drawPrev(1 - t * 0.85);
     ctx.restore();
+
+    ctx.save();
+    ctx.translate(dir * shift * (1 - t), 0);
+    drawNext(t);
+    ctx.restore();
+
+    // Subtle warm watercolor-paper wash peaking at midpoint to bind the cut organically
+    const washAlpha = Math.sin(t * Math.PI) * 0.22;
+    if (washAlpha > 0.005) {
+      ctx.save();
+      const grad = ctx.createRadialGradient(width / 2, height / 2, width * 0.1, width / 2, height / 2, width * 0.72);
+      grad.addColorStop(0, `rgba(255, 246, 228, ${washAlpha.toFixed(3)})`);
+      grad.addColorStop(1, `rgba(244, 232, 208, ${(washAlpha * 0.65).toFixed(3)})`);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, width, height);
+      ctx.restore();
+    }
   }
 
   function wrapCanvasText(ctx, text, maxWidth) {
@@ -473,6 +575,7 @@
     createParticleField,
     drawAtmosphericParticles,
     drawLivingWatercolorFrame,
+    drawSceneTransition,
     drawTitleCard,
     drawEndCreditsCard,
     renderOfflineCinemaScoreBuffer,
