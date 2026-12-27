@@ -2581,6 +2581,7 @@ const exportedMovieCache = new Map();
 const latestExportedMovieByStoryId = new Map();
 let activeMovieExport = false;
 let activeMovieExportButton = null;
+let activeMovieExportStoryId = null;
 let cancelMovieExportRequested = false;
 
 function invalidateExportedMovieCache(storyId) {
@@ -2646,9 +2647,18 @@ function pickMovieExportMime() {
 }
 
 async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null) {
+  let audioCtx = prewarmedAudioCtx || null;
+  const closeUnusedAudioCtx = () => {
+    if (audioCtx) {
+      audioCtx.close().catch(() => {});
+      audioCtx = null;
+    }
+  };
   if (!story?.approved || story.movieApproved !== true) {
+    closeUnusedAudioCtx();
     throw new Error("Approve the movie before downloading or sharing it.");
   }
+  const scoreAtExportStart = Boolean(cinemaScorePreferred);
   const { layout, spreads } = getStoryDisplaySpreads(story);
   const heroShots = getStoryMovieShots(story, spreads);
   const heroSet = new Set(heroShots);
@@ -2660,22 +2670,25 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
   ]);
   const clips = clipRecords.map((rec) => rec?.blob || null);
   if (story.hasAudio && !audioBlob) {
+    closeUnusedAudioCtx();
     throw new Error("Narration audio could not be loaded for this story. Please try again or re-create audio first.");
   }
   if (!heroShots.length || heroShots.some((idx) => !clips[idx])) {
+    closeUnusedAudioCtx();
     throw new Error(
       "This movie's clips are saved on the device where you created them. Open this story on that device or re-animate missing scenes here first."
     );
   }
   const cacheKey = getExportedMovieCacheKey(story, heroShots, clips, audioBlob);
   if (exportedMovieCache.has(cacheKey)) {
+    closeUnusedAudioCtx();
     const cachedFile = exportedMovieCache.get(cacheKey);
     latestExportedMovieByStoryId.set(story.id, {
       file: cachedFile,
       storyDigest: digest,
       updatedAt: story.updatedAt || "",
       targetMinutes: getStoryMovieTargetMinutes(story),
-      scoreOn: Boolean(cinemaScorePreferred),
+      scoreOn: scoreAtExportStart,
     });
     return { file: cachedFile, fromCache: true };
   }
@@ -2683,6 +2696,7 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
   const mimeType = pickMovieExportMime();
   const canvas = document.createElement("canvas");
   if (!mimeType || typeof canvas.captureStream !== "function") {
+    closeUnusedAudioCtx();
     throw new Error("This browser cannot export a combined movie file yet. Try Safari 16+ or Chrome on desktop.");
   }
 
@@ -2696,7 +2710,6 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
     return u;
   };
 
-  let audioCtx = prewarmedAudioCtx || null;
   let audioSource = null;
   let scoreSource = null;
   let recorder = null;
@@ -2720,6 +2733,9 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
       if (audioCtx.state === "suspended") {
         await audioCtx.resume().catch(() => {});
       }
+      if (story.hasAudio && audioCtx.state !== "running") {
+        throw new Error("Browser paused audio during export. Tap Share or Download again to export with narration.");
+      }
       if (audioBlob) {
         decodedNarration = await audioCtx.decodeAudioData(await audioBlob.arrayBuffer());
         storyDurationSec = Math.max(1, decodedNarration.duration);
@@ -2735,7 +2751,7 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
         audioSource.buffer = decodedNarration;
         audioSource.connect(dest);
       }
-      if (cinema && cinemaScorePreferred) {
+      if (cinema && scoreAtExportStart) {
         try {
           const scoreStarts = starts.map((s) => INTRO_SEC + s);
           const scoreBuffer = await cinema.renderOfflineCinemaScoreBuffer(totalDurationSec, mood, scoreStarts);
@@ -2812,6 +2828,10 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
         return vid;
       })
     );
+
+    if (heroShots.some((idx) => !clipVideos[idx] || clipVideos[idx].readyState < 2)) {
+      throw new Error("One or more animated clips could not load for export on this browser. Please try again.");
+    }
 
     const chunks = [];
     try {
@@ -3014,7 +3034,7 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
       storyDigest: digest,
       updatedAt: story.updatedAt || "",
       targetMinutes: getStoryMovieTargetMinutes(story),
-      scoreOn: Boolean(cinemaScorePreferred),
+      scoreOn: scoreAtExportStart,
     });
     return { file, fromCache: false };
   } finally {
@@ -3054,7 +3074,12 @@ async function downloadOrShareApprovedMovie(
 ) {
   if (!story) return;
   if (activeMovieExport) {
-    if (!buttonEl || buttonEl === activeMovieExportButton) {
+    const canCancel =
+      !buttonEl ||
+      buttonEl === activeMovieExportButton ||
+      !activeMovieExportButton?.isConnected ||
+      story.id === activeMovieExportStoryId;
+    if (canCancel) {
       cancelMovieExportRequested = true;
       setStatus(statusEl, "Cancelling movie export…");
     } else {
@@ -3114,6 +3139,7 @@ async function downloadOrShareApprovedMovie(
 
   activeMovieExport = true;
   activeMovieExportButton = buttonEl;
+  activeMovieExportStoryId = story.id;
   cancelMovieExportRequested = false;
   const originalButtonLabel = buttonEl ? buttonEl.textContent : "";
   if (buttonEl) buttonEl.textContent = "Preparing… (Cancel)";
@@ -3150,6 +3176,7 @@ async function downloadOrShareApprovedMovie(
   } finally {
     activeMovieExport = false;
     activeMovieExportButton = null;
+    activeMovieExportStoryId = null;
     cancelMovieExportRequested = false;
     if (buttonEl) {
       buttonEl.textContent = readyToTapShare ? "Tap to share movie" : originalButtonLabel;
