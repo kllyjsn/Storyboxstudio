@@ -2324,56 +2324,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   }
 }
 
-.pwa-install-banner {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
-  margin-bottom: 18px;
-  padding: 16px 20px;
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  background: var(--cream-deep);
-}
-
-.pwa-install-banner strong {
-  display: block;
-  margin-top: 2px;
-  font-family: Georgia, serif;
-  font-size: 18px;
-  font-weight: 600;
-  color: var(--ink);
-}
-
-.pwa-install-banner p {
-  margin: 4px 0 0;
-  font-size: 13px;
-  color: var(--ink-soft);
-}
-
-.pwa-ios-hint {
-  color: var(--ink) !important;
-}
-
-.pwa-install-actions {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.pwa-install-actions button {
-  min-height: 44px;
-}
-
-@media (max-width: 620px) {
-  .pwa-install-banner {
-    flex-direction: column;
-    align-items: stretch;
-  }
-}
-
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   .storybook-image { animation: none !important; transition: none !important; }
