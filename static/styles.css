@@ -736,7 +736,7 @@ button.illustration-thumb { cursor: pointer; }
 .library-audio audio { width: 100%; min-width: 0; }
 .library-audio .button-link { width: fit-content; margin: 0; }
 .library-audio > span { color: var(--ink-soft); font-size: 12px; }
-.library-actions { display: flex; gap: 8px; }
+.library-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .text-button { border: 0; padding: 6px 0; background: transparent; color: var(--blue-deep); cursor: pointer; font-size: 12px; font-weight: 750; }
 .text-button.danger { margin-left: auto; color: var(--coral-dark); }
 .empty-state { padding: 70px 20px; border: 1px dashed #bbb3a5; border-radius: var(--radius); text-align: center; }

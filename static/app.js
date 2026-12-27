@@ -394,7 +394,8 @@ function defaultMovieHeroShots(spreads) {
       chosen.push(index);
     }
   });
-  const targetCount = Math.max(1, Math.min(spreads.length, Math.round(spreads.length * 0.4)));
+  const maxDefault = state.moviePilot?.unlimited ? spreads.length : Math.max(1, state.moviePilot?.maxClips || 4);
+  const targetCount = Math.max(1, Math.min(spreads.length, maxDefault, Math.round(spreads.length * 0.4)));
   return chosen.slice(0, targetCount);
 }
 
@@ -2379,17 +2380,40 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
   const video = $("#storybook-video");
   const fallback = $("#storybook-fallback");
   const url = urls[clamped];
+  const showWatercolorFallback = () => {
+    if (video) {
+      video.pause();
+      video.classList.add("hidden");
+    }
+    if (url) {
+      fallback.classList.add("hidden");
+      img.classList.remove("hidden");
+      if (img.src !== url) {
+        img.src = url;
+        img.alt = `Scene ${clamped + 1}: ${spread.chapterTitle} watercolor illustration`;
+      }
+      img.className = `storybook-image motion-${clamped % 4}${modalState.playing ? "" : " paused"}`;
+    }
+  };
   if (movieUrl && video) {
     fallback.classList.add("hidden");
     img.classList.add("hidden");
     video.classList.remove("hidden");
+    video.onerror = () => {
+      if (modalState && modalState.index === clamped) showWatercolorFallback();
+    };
     if (video.src !== movieUrl) {
       video.src = movieUrl;
       video.currentTime = 0;
       video.load();
     }
-    if (modalState.playing) video.play().catch(() => {});
-    else video.pause();
+    if (modalState.playing) {
+      video.play().catch(() => {
+        if (modalState && modalState.index === clamped && video.error) showWatercolorFallback();
+      });
+    } else {
+      video.pause();
+    }
   } else if (url) {
     if (video) {
       video.pause();
