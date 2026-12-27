@@ -2001,7 +2001,9 @@ $("#story-form").addEventListener("submit", async (event) => {
       body: JSON.stringify({ ...payload, stage: payload.minutes === 3 ? undefined : "outline" }),
     });
     if (!outlineResponse.ok) {
-      throw new Error(await readErrorMessage(outlineResponse, "We could not plan that story."));
+      const err = new Error(await readErrorMessage(outlineResponse, "We could not plan that story."));
+      err.status = outlineResponse.status;
+      throw err;
     }
     const outline = await outlineResponse.json();
     showWritingStage(1);
@@ -2035,7 +2037,9 @@ $("#story-form").addEventListener("submit", async (event) => {
           }),
         });
         if (!chapterResponse.ok) {
-          throw new Error(await readErrorMessage(chapterResponse, `We could not write chapter ${chapterIndex + 1}.`));
+          const err = new Error(await readErrorMessage(chapterResponse, `We could not write chapter ${chapterIndex + 1}.`));
+          err.status = chapterResponse.status;
+          throw err;
         }
         const chapter = await chapterResponse.json();
         chapters.push({ title: chapter.title, text: chapter.text });
@@ -2139,6 +2143,14 @@ $("#story-form").addEventListener("submit", async (event) => {
     if (window.innerWidth < 900) $("#preview-panel").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     setStatus(status, error.message);
+    const rateLimited = error?.status === 429;
+    $("#retry-generation").hidden = rateLimited;
+    const recoveryCopy = $("#generation-recovery p");
+    if (recoveryCopy) {
+      recoveryCopy.textContent = rateLimited
+        ? "This browser reached the hourly story limit. Your details are still saved here—try again a little later or adjust them first."
+        : "Try again now, or adjust the story ingredients first.";
+    }
     $("#generation-recovery").hidden = false;
     trackPilotEvent("generation_failed");
   } finally {
