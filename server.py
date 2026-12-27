@@ -404,7 +404,7 @@ def generate_story():
     nickname = clean_text(body.get("nickname"), 32)
     age = clean_text(body.get("age"), 8)
     interests = clean_text(body.get("interests"), 240)
-    characters = clean_text(body.get("characters"), 180)
+    characters = clean_text(body.get("characters"), 480)
     lesson = clean_text(body.get("lesson"), 180)
     mood = clean_text(body.get("mood"), 40) or "gentle adventure"
     try:

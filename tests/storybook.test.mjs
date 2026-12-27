@@ -167,6 +167,10 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   assert.ok(ALLOWED_PILOT_EVENTS.has("create_opened"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_submitted"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("seven_day_return"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("onboarding_recipe_used"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("generation_failed"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_feedback_positive"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_feedback_negative"));
 
   const crossOrigin = await pilotMetrics(
     new Request("https://storybox.example/api/pilot-metrics", {
@@ -303,6 +307,9 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   assert.equal(dashboard.conversions.visitToStory, 50);
   assert.equal(dashboard.conversions.visitToApproval, 50);
 
+  await recordMetricEvent(memStore, "story_feedback_positive", visitorA, day);
+  assert.equal((await readDashboardData(memStore, day)).totals.story_feedback_positive, 1);
+
   // Server-side visitor markers must be domain-separated per event and per day
   const markerKeys = [...blobs.keys()].filter((k) => k.startsWith("unique/landing_visit/") || k.startsWith("unique/story_created/") || k.startsWith("daily-unique/"));
   const markerHashes = markerKeys.map((k) => k.split("/").pop());
@@ -315,6 +322,27 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
     },
   };
   await assert.rejects(() => readDashboardData(brokenStore, day));
+});
+
+test("first-story onboarding, recovery, feedback, and accessibility controls are present", () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
+
+  assert.match(html, /class="skip-link"/);
+  assert.match(html, /data-story-spark="moon"/);
+  assert.match(html, /id="generation-progress" role="progressbar"/);
+  assert.match(html, /id="generation-recovery"/);
+  assert.match(html, /data-story-feedback="positive"/);
+  assert.match(app, /function applyFirstStorySpark/);
+  assert.match(app, /trackPilotEvent\("generation_failed"\)/);
+  assert.match(app, /JSON\.stringify\(\{\s*event:\s*`story_feedback_\$\{feedback\}`\s*\}\)/);
+  assert.doesNotMatch(
+    app,
+    /startWritingStudio\(\);\s*if \(state\.currentStory\) invalidateApproval/
+  );
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+  assert.match(css, /button:focus-visible/);
 });
 
 test("buildStorySpreads splits chapters into 2-3 balanced scenes capped at 12", () => {
@@ -1167,4 +1195,49 @@ test("StoryboxBookReader splits read-along sentences cleanly, computes timings, 
   );
   assert.ok(longHtml.includes("(continued)"));
   assert.ok(longHtml.includes("Page 3 of 4"));
+});
+
+test("StoryboxStoryCircle defines 4 spoken-friendly steps, builds bounded parent-review drafts, and enforces parent consent gate", async () => {
+  await import("../static/story-circle.js");
+  const sc = globalThis.StoryboxStoryCircle;
+  assert.equal(sc.STORY_CIRCLE_STEPS.length, 4);
+  assert.equal(sc.STORY_CIRCLE_PLACES.length, 4);
+  assert.equal(sc.STORY_CIRCLE_QUESTS.length, 4);
+  assert.equal(sc.STORY_CIRCLE_MOODS.length, 3);
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_circle_opened"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_circle_completed"));
+
+  const draft = sc.buildStoryCircleDraft({
+    selectedCharacters: [
+      { id: "starter-pippa", name: "Pippa" },
+      { id: "starter-bramble", name: "Bramble" },
+      { id: "c3", name: "Barnaby" },
+      { id: "c4", name: "Milo" },
+      { id: "c5", name: "Clover" },
+    ],
+    placeId: "pond",
+    questId: "bedtime",
+    moodValue: "cozy and sleepy",
+    maxCharacters: 4,
+  });
+  assert.equal(draft.characterIds.length, 4);
+  assert.equal(draft.mood, "cozy and sleepy");
+  assert.ok(draft.interests.length > 20 && draft.interests.length <= 240);
+  assert.ok(draft.lesson.length > 5 && draft.lesson.length <= 180);
+  assert.equal(draft.summaryLines.length, 4);
+  assert.match(draft.summaryLines[0].value, /Pippa \(Custom\), Bramble \(Custom\)/);
+  assert.equal(draft.summaryLines[1].value, "Firefly Lantern Pond");
+
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  assert.match(html, /id="story-circle-panel"/);
+  assert.match(html, /id="story-circle-speak-btn"/);
+  assert.match(html, /id="story-circle-apply-btn"/);
+  assert.match(html, /<script src="\/story-circle\.js" defer><\/script>/);
+  const applyStart = app.indexOf("async function applyStoryCircleToForm()");
+  const applyEnd = app.indexOf('$("#open-story-circle-btn")', applyStart);
+  assert.ok(applyStart > 0 && applyEnd > applyStart);
+  const applyFn = app.slice(applyStart, applyEnd);
+  assert.doesNotMatch(applyFn, /parent-confirm.*checked\s*=\s*true/);
+  assert.match(applyFn, /parent-confirm.*checked\s*=\s*false/);
 });
