@@ -559,8 +559,12 @@ def render_card_video(out_mp4: Path, title: str, subtitle: str, duration_sec: fl
     font_reg = find_font(bold=False)
     font_b = f":fontfile={font_bold}" if font_bold else ""
     font_r = f":fontfile={font_reg}" if font_reg else ""
-    t_esc = escape_drawtext(title)
-    s_esc = escape_drawtext(subtitle)
+    title_txt = out_mp4.with_suffix(".title.txt")
+    subtitle_txt = out_mp4.with_suffix(".subtitle.txt")
+    title_txt.write_text(str(title), encoding="utf-8")
+    subtitle_txt.write_text(str(subtitle), encoding="utf-8")
+    title_tf = escape_drawtext(str(title_txt.resolve()))
+    subtitle_tf = escape_drawtext(str(subtitle_txt.resolve()))
     fade_out_st = max(0.2, duration_sec - 0.7)
 
     if backdrop_png and backdrop_png.exists():
@@ -568,8 +572,8 @@ def render_card_video(out_mp4: Path, title: str, subtitle: str, duration_sec: fl
             f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},"
             "gblur=sigma=14,eq=brightness=-0.18:saturation=0.85,"
             f"drawbox=x=0:y=0:w=iw:h=ih:color=#181d26@0.52:t=fill,"
-            f"drawtext=text='{t_esc}'{font_b}:fontcolor=#fff8ec:fontsize=74:x=(w-text_w)/2:y=(h-text_h)/2-36,"
-            f"drawtext=text='{s_esc}'{font_r}:fontcolor=#e7d7bf:fontsize=34:x=(w-text_w)/2:y=(h-text_h)/2+54,"
+            f"drawtext=textfile='{title_tf}':expansion=none{font_b}:fontcolor=#fff8ec:fontsize=74:x=(w-text_w)/2:y=(h-text_h)/2-36,"
+            f"drawtext=textfile='{subtitle_tf}':expansion=none{font_r}:fontcolor=#e7d7bf:fontsize=34:x=(w-text_w)/2:y=(h-text_h)/2+54,"
             f"fade=t=in:st=0:d=0.65,fade=t=out:st={fade_out_st:.2f}:d=0.65"
         )
         cmd = [
@@ -597,8 +601,8 @@ def render_card_video(out_mp4: Path, title: str, subtitle: str, duration_sec: fl
         ]
     else:
         vf = (
-            f"drawtext=text='{t_esc}'{font_b}:fontcolor=#2d241e:fontsize=74:x=(w-text_w)/2:y=(h-text_h)/2-36,"
-            f"drawtext=text='{s_esc}'{font_r}:fontcolor=#6b5848:fontsize=34:x=(w-text_w)/2:y=(h-text_h)/2+54,"
+            f"drawtext=textfile='{title_tf}':expansion=none{font_b}:fontcolor=#2d241e:fontsize=74:x=(w-text_w)/2:y=(h-text_h)/2-36,"
+            f"drawtext=textfile='{subtitle_tf}':expansion=none{font_r}:fontcolor=#6b5848:fontsize=34:x=(w-text_w)/2:y=(h-text_h)/2+54,"
             f"fade=t=in:st=0:d=0.65,fade=t=out:st={fade_out_st:.2f}:d=0.65"
         )
         cmd = [
@@ -620,7 +624,11 @@ def render_card_video(out_mp4: Path, title: str, subtitle: str, duration_sec: fl
             "19",
             str(out_mp4),
         ]
-    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    finally:
+        title_txt.unlink(missing_ok=True)
+        subtitle_txt.unlink(missing_ok=True)
 
 
 def render_watercolor_beat_segment(png_path: Path, out_mp4: Path, duration_sec: float, camera_move: str, settle_for_bridge: bool) -> None:
