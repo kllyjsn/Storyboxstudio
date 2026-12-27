@@ -4219,7 +4219,7 @@ async function renderCharactersGallery() {
     deleteBtn.textContent = "Delete";
     deleteBtn.addEventListener("click", async () => {
       if (!window.confirm(`Delete ${character.name} from your characters?`)) return;
-      if (state.account && character.synced) {
+      if (state.account) {
         try {
           const response = await fetch(`/api/characters?id=${encodeURIComponent(character.id)}`, {
             method: "DELETE",
@@ -4350,6 +4350,25 @@ $("#character-form")?.addEventListener("submit", async (event) => {
   const outfit = ($("#character-outfit")?.value || "").trim().slice(0, 160);
   const palette = ($("#character-palette")?.value || "").trim().slice(0, 120);
   const personality = ($("#character-personality")?.value || "").trim().slice(0, 160);
+  const piiFields = [name, appearance, outfit, palette, personality];
+  const hasBlockedIdentifier = piiFields.some(
+    (field) =>
+      field &&
+      (/([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|https?:\/\/\S+|\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b)/i.test(field) ||
+        /\b\d{2,5}\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+(?:\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+){0,2}\s+(?:street|st\.?|avenue|ave\.?|road|rd\.?|lane|ln\.?|drive|dr\.?|boulevard|blvd\.?|court|ct\.?|way)\b/i.test(
+          field
+        ) ||
+        /\b[A-Za-z][A-Za-z'.-]{1,24}(?:\s+[A-Za-z][A-Za-z'.-]{1,24}){0,2}\s+(?:elementary school|middle school|high school|preschool(?!-age)|pre-school(?!-age)|daycare|montessori|academy)\b/i.test(
+          field
+        ))
+  );
+  if (hasBlockedIdentifier) {
+    setStatus(
+      statusEl,
+      "Use only a first name or nickname and visual details — remove emails, phone numbers, links, home addresses, or school names."
+    );
+    return;
+  }
   const hasExistingPortrait = Boolean(existing && existing.hasPortrait && !state.characterPortraitRemoved);
   const visualChanged = Boolean(
     existing &&
@@ -4396,6 +4415,9 @@ $("#character-form")?.addEventListener("submit", async (event) => {
       if (response.ok) {
         character.synced = true;
         cloudNote = " and synced to your parent account";
+      } else if (response.status >= 400 && response.status < 500) {
+        setStatus(statusEl, await readErrorMessage(response, "Please check your character details and try again."));
+        return;
       }
     } catch {
       // Unsynced local copy is retained in localStorage

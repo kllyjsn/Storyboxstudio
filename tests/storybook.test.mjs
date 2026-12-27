@@ -853,6 +853,12 @@ test("Characters library sanitizes inputs, builds original portrait prompts, and
       }),
     /addresses/i
   );
+  const preschoolHero = sanitizeCharacter({
+    id: "char-luna-1",
+    name: "Luna",
+    appearance: "Preschool-age girl with freckles and curly hair",
+  });
+  assert.equal(preschoolHero.name, "Luna");
   const shortCastLongExtra = composeCharactersPromptSummary(
     [pippa],
     "a tiny silver clockwork mouse who collects fallen autumn leaves by the quiet creek"

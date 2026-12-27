@@ -30,18 +30,20 @@ const CHARACTER_PII_PATTERN =
 const CHARACTER_ADDRESS_PATTERN =
   /\b\d{2,5}\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+(?:\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+){0,2}\s+(?:street|st\.?|avenue|ave\.?|road|rd\.?|lane|ln\.?|drive|dr\.?|boulevard|blvd\.?|court|ct\.?|way)\b/i;
 const CHARACTER_SCHOOL_PATTERN =
-  /\b[A-Za-z][A-Za-z'.-]{1,24}(?:\s+[A-Za-z][A-Za-z'.-]{1,24}){0,2}\s+(?:elementary school|middle school|high school|preschool|pre-school|daycare|montessori|academy)\b/i;
+  /\b[A-Za-z][A-Za-z'.-]{1,24}(?:\s+[A-Za-z][A-Za-z'.-]{1,24}){0,2}\s+(?:elementary school|middle school|high school|preschool(?!-age)|pre-school(?!-age)|daycare|montessori|academy)\b/i;
 
 function assertNoChildIdentifiers(fields) {
-  const combined = fields.filter(Boolean).join(" ");
-  if (
-    CHARACTER_PII_PATTERN.test(combined) ||
-    CHARACTER_ADDRESS_PATTERN.test(combined) ||
-    CHARACTER_SCHOOL_PATTERN.test(combined)
-  ) {
-    throw new Error(
-      "Use only a first name or nickname and visual details — remove emails, phone numbers, links, home addresses, or school names."
-    );
+  for (const field of fields) {
+    if (!field) continue;
+    if (
+      CHARACTER_PII_PATTERN.test(field) ||
+      CHARACTER_ADDRESS_PATTERN.test(field) ||
+      CHARACTER_SCHOOL_PATTERN.test(field)
+    ) {
+      throw new Error(
+        "Use only a first name or nickname and visual details — remove emails, phone numbers, links, home addresses, or school names."
+      );
+    }
   }
 }
 
