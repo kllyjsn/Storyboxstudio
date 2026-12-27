@@ -645,13 +645,54 @@ function stitchWavBuffers(buffers, pauseSeconds = 0.75) {
   };
 }
 
+function getAnonymousFunnelIdentity() {
+  try {
+    let visitorId = localStorage.getItem("storybox-anonymous-visitor");
+    let firstSeen = localStorage.getItem("storybox-first-seen");
+    if (!visitorId) {
+      visitorId = crypto.randomUUID();
+      localStorage.setItem("storybox-anonymous-visitor", visitorId);
+    }
+    if (!firstSeen) {
+      firstSeen = new Date().toISOString();
+      localStorage.setItem("storybox-first-seen", firstSeen);
+    }
+    return { visitorId, firstSeen };
+  } catch {
+    return { visitorId: "", firstSeen: "" };
+  }
+}
+
 function trackPilotEvent(eventName) {
+  const { visitorId } = getAnonymousFunnelIdentity();
   return fetch("/api/pilot-metrics", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ event: eventName }),
+    body: JSON.stringify({ event: eventName, visitor_id: visitorId }),
     keepalive: true,
   }).catch(() => null);
+}
+
+function trackFunnelVisit() {
+  const { firstSeen } = getAnonymousFunnelIdentity();
+  trackPilotEvent("landing_visit");
+  if (firstSeen && Date.now() - Date.parse(firstSeen) >= 7 * 24 * 60 * 60 * 1000) {
+    trackPilotEvent("seven_day_return");
+  }
+}
+
+function observeCreateFormVisit() {
+  const form = $("#story-form");
+  if (!form || typeof IntersectionObserver !== "function") return;
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      trackPilotEvent("create_opened");
+      observer.disconnect();
+    },
+    { threshold: 0.2 }
+  );
+  observer.observe(form);
 }
 
 function escapeHtml(value) {
@@ -675,6 +716,7 @@ function showView(name) {
   }
   if (name === "library") renderLibrary();
   if (name === "factory") loadYouTubeFactoryCatalog();
+  if (name === "create") trackPilotEvent("create_opened");
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -986,6 +1028,7 @@ function renderApproval(message, loading = false) {
     state.generating ||
     Boolean(state.approvingStory) ||
     state.illustratingStory?.id === story?.id;
+  $("#print-book-button")?.classList.toggle("hidden", !approved);
   if (approved && illustrationsUnavailable && !story?.hasIllustrations) {
     setStatus($("#illustration-status"), "Story illustrations are not enabled on this preview yet.");
   }
@@ -1854,6 +1897,7 @@ $("#story-form").addEventListener("submit", async (event) => {
   ) {
     return;
   }
+  trackPilotEvent("story_submitted");
   button.disabled = true;
   state.generating = true;
   startWritingStudio();
@@ -2375,6 +2419,14 @@ $("#approve-illustrations-button").addEventListener("click", async () => {
     $("#illustration-status"),
     "Chapter artwork approved. Watch the animated storybook when you’re ready."
   );
+});
+
+$("#print-book-button")?.addEventListener("click", (event) => {
+  if (!state.currentStory || state.currentStory.approved !== true) return;
+  printStorybookPdf(state.currentStory, {
+    statusEl: $("#illustration-status"),
+    buttonEl: event.currentTarget,
+  });
 });
 
 $("#watch-storybook-button").addEventListener("click", (event) => {
@@ -3382,6 +3434,283 @@ function stopStorybookAutoAdvance() {
 
 let modalCinemaScore = null;
 let cinemaScorePreferred = true;
+let readAlongPreferred = true;
+let readAlongNoAudioTimer = null;
+
+function stopReadAlongNoAudioTimer() {
+  if (readAlongNoAudioTimer) {
+    window.clearInterval(readAlongNoAudioTimer);
+    readAlongNoAudioTimer = null;
+  }
+}
+
+async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {}) {
+  const reader = globalThis.StoryboxBookReader;
+  if (!story || !reader) return;
+  if (story.approved !== true) {
+    if (statusEl) setStatus(statusEl, "Approve this story before printing a keepsake picture book.");
+    return;
+  }
+  const originalLabel = buttonEl?.textContent || "";
+  if (buttonEl) {
+    buttonEl.disabled = true;
+    buttonEl.textContent = "Preparing PDF…";
+  }
+  if (statusEl) setStatus(statusEl, "Formatting your printable watercolor picture book…", true);
+  try {
+    const { layout, spreads } = getStoryDisplaySpreads(story);
+    const includeArt = story.illustrationsApproved === true;
+    const blobs = includeArt ? await getStoryIllustrations(story.id, spreads.length, layout) : [];
+    let missingArtCount = 0;
+    const dataUrls = await Promise.all(
+      spreads.map(async (_, idx) => {
+        const blob = blobs[idx];
+        if (!blob) {
+          if (includeArt) missingArtCount += 1;
+          return "";
+        }
+        try {
+          return await blobToDataUrl(blob);
+        } catch {
+          if (includeArt) missingArtCount += 1;
+          return "";
+        }
+      })
+    );
+    const html = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
+      stylesheetHref: "/print-book.css",
+    });
+    const missingArtNote =
+      includeArt && missingArtCount > 0
+        ? ` Note: ${missingArtCount} of ${spreads.length} approved watercolor illustrations are saved on another device and were omitted.`
+        : !includeArt
+          ? " Text-only edition (watercolor illustrations are saved per device — approve artwork on this device to include it in the PDF)."
+          : "";
+    if (
+      includeArt &&
+      missingArtCount > 0 &&
+      !window.confirm(
+        `${missingArtCount} of ${spreads.length} approved watercolor illustrations are not on this device. Continue with an incomplete picture book?`
+      )
+    ) {
+      if (statusEl) setStatus(statusEl, "Printing canceled. Open this story on the device where its artwork was created.");
+      return;
+    }
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "1px";
+    iframe.style.height = "1px";
+    iframe.style.opacity = "0";
+    iframe.style.pointerEvents = "none";
+    iframe.style.border = "0";
+    document.body.append(iframe);
+
+    const cleanup = () => {
+      if (iframe.parentNode) iframe.remove();
+    };
+    const triggerPrint = async () => {
+      try {
+        const win = iframe.contentWindow;
+        if (!win) throw new Error("Print frame unavailable");
+        win.addEventListener("afterprint", cleanup, { once: true });
+        win.focus();
+        win.print();
+        window.setTimeout(cleanup, 60000);
+        if (statusEl) {
+          setStatus(
+            statusEl,
+            `Print / Save as PDF dialog opened. Choose 'Save as PDF' to keep a digital picture book.${missingArtNote}`
+          );
+        }
+      } catch {
+        cleanup();
+        let fallbackHtml = html;
+        try {
+          const cssRes = await fetch("/print-book.css");
+          if (cssRes.ok) {
+            const cssText = await cssRes.text();
+            fallbackHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, { inlineCss: cssText });
+          } else {
+            fallbackHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
+              stylesheetHref: new URL("/print-book.css", window.location.origin).href,
+            });
+          }
+        } catch {
+          fallbackHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
+            stylesheetHref: new URL("/print-book.css", window.location.origin).href,
+          });
+        }
+        const bookBlob = new Blob([fallbackHtml], { type: "text/html;charset=utf-8" });
+        const url = URL.createObjectURL(bookBlob);
+        const tab = window.open(url, "_blank", "noopener");
+        if (!tab) {
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = `${(story.title || "storybox-book").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.html`;
+          link.click();
+        }
+        window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+        if (statusEl) {
+          setStatus(
+            statusEl,
+            `Opened your printable picture book — use your browser's Print → Save as PDF.${missingArtNote}`
+          );
+        }
+      }
+    };
+
+    iframe.onload = () => {
+      const imgs = [...(iframe.contentDocument?.images || [])];
+      Promise.all(
+        imgs.map((img) =>
+          img.complete
+            ? Promise.resolve()
+            : new Promise((res) => {
+                img.addEventListener("load", res, { once: true });
+                img.addEventListener("error", res, { once: true });
+                window.setTimeout(res, 1500);
+              })
+        )
+      ).then(() => window.setTimeout(triggerPrint, 80));
+    };
+    iframe.srcdoc = html;
+  } catch (err) {
+    if (statusEl) setStatus(statusEl, err?.message || "Could not prepare printable book.");
+  } finally {
+    if (buttonEl) {
+      buttonEl.disabled = false;
+      buttonEl.textContent = originalLabel || "Print / PDF book";
+    }
+  }
+}
+
+function getModalSpreadWindow(index) {
+  if (!modalState) return { start: 0, end: 10 };
+  if (modalState.hasAudio) {
+    const audio = $("#storybook-audio");
+    if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+      const starts = spreadStartTimes(modalState.spreads, audio.duration, modalState.story?.chapterAudioStarts);
+      const start = starts[index] || 0;
+      const end = starts[index + 1] ?? audio.duration;
+      return { start, end: Math.max(start + 0.5, end) };
+    }
+  }
+  const stepSec = (modalState.autoAdvanceStepMs || 10000) / 1000;
+  return { start: 0, end: stepSec };
+}
+
+function applyReadAlongHighlightIndex(activeIdx) {
+  const container = $("#storybook-caption-text");
+  if (!container) return;
+  const spans = container.querySelectorAll(".read-along-sentence");
+  spans.forEach((span, idx) => {
+    span.classList.toggle("active", idx === activeIdx);
+    span.classList.toggle("spoken", activeIdx >= 0 && idx < activeIdx);
+  });
+}
+
+function getSpreadNarrationLeadIn(spread, index) {
+  if (!modalState?.hasAudio || !spread) return "";
+  const prev = index > 0 ? modalState.spreads?.[index - 1] : null;
+  const isFirstOfChapter = !prev || prev.chapterIndex !== spread.chapterIndex;
+  if (!isFirstOfChapter) return "";
+  const title = String(spread.chapterTitle || "").trim();
+  if (!title) return "";
+  return /[.!?]$/.test(title) ? title : `${title}.`;
+}
+
+function updateReadAlongFromAudio() {
+  if (!modalState || !readAlongPreferred || !modalState.hasAudio) return;
+  const reader = globalThis.StoryboxBookReader;
+  if (!reader || !modalState.sentenceTimings?.length) return;
+  const audio = $("#storybook-audio");
+  if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+  const spread = modalState.spreads?.[modalState.index];
+  const { start, end } = getModalSpreadWindow(modalState.index);
+  const timings = reader.computeSentenceTimings(modalState.currentSentences || [], start, end, {
+    leadInText: getSpreadNarrationLeadIn(spread, modalState.index),
+  });
+  modalState.sentenceTimings = timings;
+  const activeIdx = reader.activeSentenceIndexAtTime(timings, audio.currentTime);
+  applyReadAlongHighlightIndex(activeIdx);
+}
+
+function startNoAudioReadAlong(index) {
+  stopReadAlongNoAudioTimer();
+  applyReadAlongHighlightIndex(-1);
+}
+
+function renderStorybookCaptionText(spread, index) {
+  const captionBox = $("#storybook-caption");
+  const textEl = $("#storybook-caption-text");
+  if (!textEl) return;
+  const reader = globalThis.StoryboxBookReader;
+  const rawText = spread?.text || "";
+  if (!readAlongPreferred || !reader) {
+    captionBox?.classList.remove("read-along-active");
+    textEl.textContent = rawText;
+    if (modalState) {
+      modalState.currentSentences = [];
+      modalState.sentenceTimings = [];
+    }
+    stopReadAlongNoAudioTimer();
+    return;
+  }
+  captionBox?.classList.add("read-along-active");
+  const sentences = reader.splitReadAlongSentences(rawText);
+  const { start, end } = getModalSpreadWindow(index);
+  const leadInText = getSpreadNarrationLeadIn(spread, index);
+  const timings = reader.computeSentenceTimings(sentences, start, end, { leadInText });
+  if (modalState) {
+    modalState.currentSentences = sentences;
+    modalState.sentenceTimings = timings;
+  }
+  const hadFocus = textEl.contains(document.activeElement);
+  textEl.innerHTML = "";
+  sentences.forEach((sentence, sIdx) => {
+    const el = document.createElement(modalState?.hasAudio ? "button" : "span");
+    if (modalState?.hasAudio) {
+      el.type = "button";
+      el.setAttribute("aria-label", `Read from: ${sentence}`);
+    }
+    el.className = `read-along-sentence${modalState?.hasAudio ? " clickable" : ""}`;
+    el.dataset.sentenceIndex = String(sIdx);
+    el.textContent = sentence;
+    if (modalState?.hasAudio) {
+      el.title = "Tap to hear from this sentence";
+      el.addEventListener("click", () => {
+        const audio = $("#storybook-audio");
+        if (!modalState || !audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+        const win = getModalSpreadWindow(modalState.index);
+        const curSpread = modalState.spreads?.[modalState.index];
+        const freshTimings = reader.computeSentenceTimings(modalState.currentSentences || [], win.start, win.end, {
+          leadInText: getSpreadNarrationLeadIn(curSpread, modalState.index),
+        });
+        const target = freshTimings[sIdx]?.start;
+        if (Number.isFinite(target)) {
+          audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), target + 0.02);
+          applyReadAlongHighlightIndex(sIdx);
+          audio.play()
+            .then(() => setStorybookPlaying(true))
+            .catch(() => setStatus($("#storybook-status"), "Playback could not start. Press Play to try again."));
+        }
+      });
+    }
+    textEl.append(el);
+    if (sIdx < sentences.length - 1) textEl.append(document.createTextNode(" "));
+  });
+  if (hadFocus && modalState?.hasAudio) {
+    textEl.querySelector(".read-along-sentence")?.focus({ preventScroll: true });
+  }
+  if (modalState?.hasAudio) {
+    updateReadAlongFromAudio();
+  } else if (modalState?.playing) {
+    startNoAudioReadAlong(index);
+  }
+}
 let modalFxRaf = 0;
 
 function stopModalCinemaFx() {
@@ -3528,7 +3857,7 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
     : "";
   $("#storybook-chapter-label").textContent = `Scene ${clamped + 1} of ${spreads.length} · Chapter ${spread.chapterIndex + 1}${bridgeBadge}`;
   $("#storybook-caption-title").textContent = spread.chapterTitle || `Chapter ${spread.chapterIndex + 1}`;
-  $("#storybook-caption-text").textContent = spread.text || "";
+  renderStorybookCaptionText(spread, clamped);
   $("#storybook-prev").disabled = clamped === 0;
   $("#storybook-next").disabled = clamped === spreads.length - 1;
 
@@ -3665,6 +3994,11 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
 
   $("#storybook-caption").classList.remove("hidden");
   $("#toggle-captions").textContent = "Hide text";
+  const readAlongBtn = $("#storybook-toggle-read-along");
+  if (readAlongBtn) {
+    readAlongBtn.textContent = readAlongPreferred ? "Read-Along: On" : "Read-Along: Off";
+    readAlongBtn.setAttribute("aria-pressed", readAlongPreferred ? "true" : "false");
+  }
   const showModalMovieExport = Boolean(modalState.preferMovie && story.movieApproved === true);
   $("#storybook-download-movie")?.classList.toggle("hidden", !showModalMovieExport);
   $("#storybook-share-movie")?.classList.toggle("hidden", !showModalMovieExport);
@@ -3709,6 +4043,7 @@ function setBackgroundInert(isInert) {
 
 function closeStorybookModal() {
   stopStorybookAutoAdvance();
+  stopReadAlongNoAudioTimer();
   stopModalCinemaFx();
   modalCinemaScore?.stop();
   modalCinemaScore = null;
@@ -3794,10 +4129,36 @@ $("#storybook-toggle-score")?.addEventListener("click", () => {
   if (modalState?.story?.id) invalidateExportedMovieCache(modalState.story.id);
 });
 
+$("#storybook-toggle-read-along")?.addEventListener("click", () => {
+  readAlongPreferred = !readAlongPreferred;
+  const btn = $("#storybook-toggle-read-along");
+  if (btn) {
+    btn.textContent = readAlongPreferred ? "Read-Along: On" : "Read-Along: Off";
+    btn.setAttribute("aria-pressed", readAlongPreferred ? "true" : "false");
+  }
+  if (readAlongPreferred) {
+    $("#storybook-caption")?.classList.remove("hidden");
+    $("#toggle-captions").textContent = "Hide text";
+  }
+  if (modalState) {
+    const spread = modalState.spreads[modalState.index];
+    renderStorybookCaptionText(spread, modalState.index);
+  }
+});
+
+$("#storybook-print-book")?.addEventListener("click", (event) => {
+  if (!modalState?.story) return;
+  printStorybookPdf(modalState.story, {
+    statusEl: $("#storybook-status"),
+    buttonEl: event.currentTarget,
+  });
+});
+
 $("#storybook-play").addEventListener("click", async () => {
   if (!modalState) return;
   if (modalState.playing) {
     stopStorybookAutoAdvance();
+    stopReadAlongNoAudioTimer();
     if (modalState.hasAudio) $("#storybook-audio").pause();
     setStorybookPlaying(false);
     return;
@@ -3824,6 +4185,7 @@ $("#storybook-play").addEventListener("click", async () => {
         : 10000;
     modalState.autoAdvanceStepMs = stepMs;
     scheduleNoAudioBridge();
+    startNoAudioReadAlong(modalState.index);
     modalTimer = window.setInterval(() => {
       if (!modalState || !modalState.playing) return;
       if (modalState.index < modalState.spreads.length - 1) {
@@ -3846,6 +4208,7 @@ $("#storybook-audio").addEventListener("timeupdate", () => {
     if (audio.currentTime + 0.04 >= starts[i]) active = i;
   }
   if (active !== modalState.index) renderStorybookChapter(active);
+  updateReadAlongFromAudio();
   if (modalState.preferMovie && modalState.movieUrls?.[active] && modalState.bridgeStartedForIndex !== active) {
     const spreadStart = starts[active] || 0;
     const spreadEnd = starts[active + 1] ?? audio.duration;
@@ -3918,6 +4281,7 @@ async function renderLibrary() {
         ${story.movieApproved === true ? `<button class="secondary-button compact" data-share-movie="${story.id}">Share</button>` : ""}
         ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
         ${story.approved === true ? `<button class="secondary-button compact" data-write-sequel="${story.id}">Write Part ${nextPart}</button>` : ""}
+        ${story.approved === true ? `<button class="secondary-button compact" data-print-book="${story.id}">Print / PDF</button>` : ""}
         ${story.hasAudio ? `<button class="text-button" data-toggle-playlist="${story.id}">${inPlaylist ? "In playlist" : "+ Bedtime playlist"}</button>` : ""}
         <button class="text-button" data-open-story="${story.id}">Open story</button>
         <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
@@ -3969,6 +4333,16 @@ async function renderLibrary() {
   $$("[data-watch-story]").forEach((button) => button.addEventListener("click", () => {
     const story = stories.find((item) => item.id === button.dataset.watchStory);
     if (story) openStorybookModal(story, 0, button, { preferMovie: false });
+  }));
+
+  $$("[data-print-book]").forEach((button) => button.addEventListener("click", () => {
+    const story = stories.find((item) => item.id === button.dataset.printBook);
+    if (story) {
+      printStorybookPdf(story, {
+        statusEl: $("#library-export-status"),
+        buttonEl: button,
+      });
+    }
   }));
 
   $$("[data-open-story]").forEach((button) => button.addEventListener("click", () => {
@@ -4051,6 +4425,7 @@ async function loadYouTubeFactoryCatalog() {
   const statusEl = $("#factory-status");
   const gridEl = $("#factory-episodes-grid");
   if (!state.youtubeFactoryAdmin || !statusEl || !gridEl) return;
+  loadAdminFunnelDashboard();
   if (state.youtubeFactoryCatalog) {
     renderYouTubeFactory(state.youtubeFactoryCatalog);
     return;
@@ -4067,6 +4442,58 @@ async function loadYouTubeFactoryCatalog() {
     renderYouTubeFactory(data);
   } catch (err) {
     statusEl.textContent = err.message || "Unable to load YouTube Factory.";
+  }
+}
+
+async function loadAdminFunnelDashboard() {
+  const grid = $("#admin-funnel-grid");
+  const dailyBody = $("#admin-funnel-daily");
+  const period = $("#admin-funnel-period");
+  if (!state.youtubeFactoryAdmin || !grid || !dailyBody) return;
+  grid.innerHTML = '<div class="admin-funnel-card">Loading conversion data…</div>';
+  try {
+    const response = await fetch("/api/pilot-metrics");
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Conversion data is unavailable.");
+    const unique = data.unique || {};
+    const conversions = data.conversions || {};
+    const cards = [
+      ["Unique visits", unique.landing_visit || 0],
+      ["Create opens", `${unique.create_opened || 0} · ${conversions.visitToCreateOpen || 0}%`],
+      ["Story submissions", `${unique.story_submitted || 0} · ${conversions.visitToSubmission || 0}%`],
+      ["Stories created", `${unique.story_created || 0} · ${conversions.visitToStory || 0}%`],
+      ["Stories approved", `${unique.story_approved || 0} · ${conversions.visitToApproval || 0}%`],
+      ["7-day returns", `${unique.seven_day_return || 0} · ${conversions.sevenDayReturn || 0}%`],
+    ];
+    grid.innerHTML = cards
+      .map(([label, value]) => `<div class="admin-funnel-card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(String(value))}</strong></div>`)
+      .join("");
+    const activeDays = (data.daily || [])
+      .filter((day) => Object.keys(day).some((key) => key.startsWith("unique_") && Number(day[key]) > 0))
+      .slice(-14)
+      .reverse();
+    dailyBody.innerHTML = activeDays.length
+      ? activeDays
+          .map(
+            (day) => `<tr>
+              <td>${escapeHtml(day.date)}</td>
+              <td>${Number(day.unique_landing_visit || 0)}</td>
+              <td>${Number(day.unique_create_opened || 0)}</td>
+              <td>${Number(day.unique_story_submitted || 0)}</td>
+              <td>${Number(day.unique_story_created || 0)}</td>
+              <td>${Number(day.unique_story_approved || 0)}</td>
+            </tr>`
+          )
+          .join("")
+      : '<tr><td colspan="6">No post-launch funnel data yet.</td></tr>';
+    if (period) {
+      period.textContent = data.trackingStartedAt
+        ? `Unique conversion tracking since ${new Date(data.trackingStartedAt).toLocaleDateString()}. Anonymous IDs are hashed server-side; no names or child data are collected.`
+        : "Privacy-safe unique visitor tracking starts when this update is deployed.";
+    }
+  } catch (err) {
+    grid.innerHTML = `<div class="admin-funnel-card">${escapeHtml(err.message || "Conversion data is unavailable.")}</div>`;
+    dailyBody.innerHTML = "";
   }
 }
 
@@ -4976,6 +5403,8 @@ $("#character-form")?.addEventListener("submit", async (event) => {
 });
 
 async function initialize() {
+  trackFunnelVisit();
+  observeCreateFormVisit();
   loadDevicePreferences();
   await loadConfig();
   await loadAccount();
