@@ -6532,8 +6532,13 @@ function updatePlaylistTransportUi() {
   if (playBtn) playBtn.textContent = playlistState.playing ? "Pause" : "Play playlist";
   const prevBtn = $("#playlist-prev-btn");
   const nextBtn = $("#playlist-next-btn");
-  if (prevBtn) prevBtn.disabled = playlistState.queueIds.length <= 1;
-  if (nextBtn) nextBtn.disabled = playlistState.queueIds.length <= 1;
+  const canNavigate = playlistState.queueIds.length > 1;
+  if (prevBtn) prevBtn.disabled = !canNavigate;
+  if (nextBtn) nextBtn.disabled = !canNavigate;
+  if (activeMediaSessionSource === "playlist") {
+    setMediaSessionAction("previoustrack", canNavigate ? () => playPlaylistIndex(playlistState.currentIndex - 1) : null);
+    setMediaSessionAction("nexttrack", canNavigate ? () => playPlaylistIndex(playlistState.currentIndex + 1) : null);
+  }
   renderPlaylistQueueList();
 }
 
