@@ -1252,7 +1252,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     state.repeatSubmission = false;
     trackPilotEvent("story_created");
     if (wasRepeat) trackPilotEvent("story_repeated");
-    renderStory(story);
+    renderStory(saveStory(story));
     try {
       await savePreferences(storyPreferences, { cloud: false });
       setStatus(status, "Draft ready. Review every chapter, then approve the story.");
@@ -2031,6 +2031,10 @@ async function initialize() {
   loadDevicePreferences();
   await loadConfig();
   await loadAccount();
+  const latestStory = getStories()[0];
+  if (latestStory && !state.currentStory) {
+    renderStory(latestStory);
+  }
   if ($('.view[data-view="library"]').classList.contains("active")) {
     await renderLibrary();
   }
