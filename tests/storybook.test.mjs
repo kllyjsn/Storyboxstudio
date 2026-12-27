@@ -659,4 +659,61 @@ test("StoryboxCinema infers story moods and builds deterministic particle fields
   const particles = cinema.createParticleField("lullaby", 20);
   assert.equal(particles.length, 20);
   assert.ok(particles.every((p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1));
+
+  // Verify multi-shot living watercolor frame settles cleanly to full frame before a scene bridge
+  const drawCalls = [];
+  const fakeCtx = {
+    globalAlpha: 1,
+    save() {},
+    restore() {},
+    translate() {},
+    fillRect() {},
+    createRadialGradient() {
+      return { addColorStop() {} };
+    },
+    drawImage(_src, dx, dy, dw, dh) {
+      drawCalls.push({ dx, dy, dw, dh });
+    },
+  };
+  cinema.drawLivingWatercolorFrame(fakeCtx, 1280, 720, { mock: true }, 1, 0, 1, {
+    durationSec: 24,
+    settleToFullFrame: true,
+  });
+  assert.equal(drawCalls.length, 1);
+  assert.ok(Math.abs(drawCalls[0].dx) < 0.01 && Math.abs(drawCalls[0].dy) < 0.01);
+  assert.ok(Math.abs(drawCalls[0].dw - 1280) < 0.01 && Math.abs(drawCalls[0].dh - 720) < 0.01);
+
+  let prevAlpha = -1;
+  let nextAlpha = -1;
+  cinema.drawSceneTransition(
+    fakeCtx,
+    1280,
+    720,
+    (a) => {
+      prevAlpha = a;
+    },
+    (a) => {
+      nextAlpha = a;
+    },
+    0.5,
+    1
+  );
+  assert.ok(prevAlpha > 0 && prevAlpha < 1);
+  assert.ok(nextAlpha > 0 && nextAlpha < 1);
+});
+
+test("buildMovieClipPrompt generates non-looping scene-to-scene transition prompts when bridging", () => {
+  const bridgePrompt = buildMovieClipPrompt({
+    title: "Pippa and the Lantern",
+    chapters: [
+      { title: "Twilight Creek", text: "Pippa launched her paper boat onto the quiet creek." },
+      { title: "Willow Bridge", text: "Bramble waited under the mossy stone bridge with a lantern." },
+    ],
+    spreadIndex: 0,
+    visualBible: "Pippa in mustard sweater; Bramble with mossy scarf.",
+    bridgeToNextScene: true,
+  });
+  assert.match(bridgePrompt, /Transition smoothly over 5 seconds from Scene 1 \(Twilight Creek\) into Scene 2 \(Willow Bridge\)/);
+  assert.match(bridgePrompt, /without looping or sudden cuts/i);
+  assert.match(bridgePrompt, /Flowing naturally into the next scene: Bramble waited/);
 });

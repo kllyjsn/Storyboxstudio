@@ -1192,10 +1192,13 @@ async function renderMoviePilotStudio(story = state.currentStory) {
       pill.textContent = "Clip failed";
     } else if (hasClip) {
       pill.className = "movie-shot-pill ready";
-      pill.textContent = "Animated clip ready";
+      pill.textContent = index < spreads.length - 1 ? "Scene bridge ready" : "Closing clip ready";
     } else if (isHero) {
       pill.className = "movie-shot-pill";
-      pill.textContent = `Mischief 2 · ${pilot?.clipDurationSeconds || 5}s`;
+      pill.textContent =
+        index < spreads.length - 1
+          ? `Scene bridge · ${pilot?.clipDurationSeconds || 5}s`
+          : `Closing clip · ${pilot?.clipDurationSeconds || 5}s`;
     } else {
       pill.className = "movie-shot-pill pan";
       pill.textContent = "Watercolor pan";
@@ -2330,6 +2333,18 @@ async function animateSingleMovieClip(story, spreadIndex, layout, directorNotes 
     throw new Error(`Re-illustrate scene ${spreadIndex + 1} so Storybox can verify its watercolor artwork first.`);
   }
   const frameDataUrl = await blobToDataUrl(keyframeBlob);
+  const { spreads } = getStoryDisplaySpreads(story);
+  let nextFrameDataUrl = "";
+  let nextIllustrationToken = "";
+  if (spreadIndex + 1 < spreads.length) {
+    const nextRecord = await getLocalIllustrationRecord(story.id, spreadIndex + 1, layout);
+    const nextBlob =
+      nextRecord?.movieKeyframeBlob instanceof Blob ? nextRecord.movieKeyframeBlob : nextRecord?.blob;
+    if (nextBlob && nextRecord?.illustrationToken) {
+      nextFrameDataUrl = await blobToDataUrl(nextBlob);
+      nextIllustrationToken = nextRecord.illustrationToken;
+    }
+  }
   const submitRes = await fetch("/api/movie-clip", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -2341,6 +2356,12 @@ async function animateSingleMovieClip(story, spreadIndex, layout, directorNotes 
       approval_token: story.approvalToken,
       illustration_token: record.illustrationToken,
       frame_data_url: frameDataUrl,
+      ...(nextFrameDataUrl && nextIllustrationToken
+        ? {
+            next_frame_data_url: nextFrameDataUrl,
+            next_illustration_token: nextIllustrationToken,
+          }
+        : {}),
       ...(directorNotes ? { director_notes: directorNotes } : {}),
     }),
   });
@@ -2673,7 +2694,7 @@ async function exportApprovedMovieFile(story, statusEl) {
         if (!blob) return null;
         const vid = document.createElement("video");
         vid.muted = true;
-        vid.loop = true;
+        vid.loop = false;
         vid.playsInline = true;
         vid.src = makeUrl(blob);
         await new Promise((resolve) => {
@@ -2700,19 +2721,56 @@ async function exportApprovedMovieFile(story, statusEl) {
     if (scoreSource) scoreSource.start(audioStartAt);
     if (audioSource) audioSource.start(audioStartAt + INTRO_SEC);
     const startedAt = performance.now();
-    let activeVideoIdx = -1;
+    let activeSceneIdx = -1;
+    let startedBridgeIdx = -1;
+    const BRIDGE_DISSOLVE_SEC = 0.45;
+    const WASH_TRANSITION_SEC = 0.95;
+    const BRIDGE_HANDOFF_SEC = 0.35;
+    const getClipDuration = (vid) =>
+      vid && Number.isFinite(vid.duration) && vid.duration > 0.5
+        ? vid.duration
+        : state.moviePilot?.clipDurationSeconds || 5;
     const drawSceneVisual = (idx, sceneElapsed, sceneLength, alpha = 1) => {
       const vid = clipVideos[idx];
       const bmp = imageBitmaps[idx];
-      if (vid && vid.readyState >= 2) {
-        ctx.save();
-        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-        ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
-        ctx.restore();
+      const clipDur = getClipDuration(vid);
+      const hasBridgeVideo = Boolean(vid && vid.readyState >= 2);
+      const bridgeStart = hasBridgeVideo ? Math.max(0, sceneLength - clipDur) : sceneLength;
+      const inBridge = hasBridgeVideo && sceneElapsed >= bridgeStart;
+
+      if (inBridge) {
+        const bridgeElapsed = sceneElapsed - bridgeStart;
+        if (bridgeStart > 0.25 && bridgeElapsed < BRIDGE_DISSOLVE_SEC && bmp) {
+          const mix = Math.min(1, Math.max(0, bridgeElapsed / BRIDGE_DISSOLVE_SEC));
+          if (cinema) {
+            cinema.drawLivingWatercolorFrame(ctx, canvas.width, canvas.height, bmp, 1, idx, alpha * (1 - mix), {
+              durationSec: bridgeStart,
+              settleToFullFrame: true,
+            });
+          } else {
+            ctx.save();
+            ctx.globalAlpha = Math.max(0, Math.min(1, alpha * (1 - mix)));
+            ctx.drawImage(bmp, 0, 0, canvas.width, canvas.height);
+            ctx.restore();
+          }
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha * mix));
+          ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+          ctx.restore();
+        } else {
+          ctx.save();
+          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+          ctx.drawImage(vid, 0, 0, canvas.width, canvas.height);
+          ctx.restore();
+        }
       } else if (bmp) {
-        const progress = Math.min(1, Math.max(0, sceneElapsed / Math.max(1, sceneLength)));
+        const watercolorLen = hasBridgeVideo ? Math.max(1, bridgeStart) : Math.max(1, sceneLength);
+        const progress = Math.min(1, Math.max(0, sceneElapsed / watercolorLen));
         if (cinema) {
-          cinema.drawLivingWatercolorFrame(ctx, canvas.width, canvas.height, bmp, progress, idx, alpha);
+          cinema.drawLivingWatercolorFrame(ctx, canvas.width, canvas.height, bmp, progress, idx, alpha, {
+            durationSec: watercolorLen,
+            settleToFullFrame: hasBridgeVideo,
+          });
         } else {
           ctx.save();
           ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
@@ -2757,7 +2815,9 @@ async function exportApprovedMovieFile(story, statusEl) {
           const outroElapsed = elapsed - (INTRO_SEC + storyDurationSec);
           const fadeIn = Math.min(1, outroElapsed / 0.8);
           const lastIdx = spreads.length - 1;
-          drawSceneVisual(lastIdx, storyDurationSec, storyDurationSec, 1);
+          const lastStart = starts[lastIdx] || 0;
+          const lastLen = Math.max(1, storyDurationSec - lastStart);
+          drawSceneVisual(lastIdx, lastLen, lastLen, 1);
           cinema.drawEndCreditsCard(ctx, canvas.width, canvas.height, story, fadeIn, imageBitmaps[lastIdx]);
           cinema.drawAtmosphericParticles(ctx, canvas.width, canvas.height, particles, elapsed, mood);
           window.requestAnimationFrame(renderFrame);
@@ -2769,29 +2829,50 @@ async function exportApprovedMovieFile(story, statusEl) {
         for (let i = 0; i < starts.length; i += 1) {
           if (storyTime >= starts[i]) sceneIdx = i;
         }
-        if (sceneIdx !== activeVideoIdx) {
-          if (activeVideoIdx >= 0 && clipVideos[activeVideoIdx]) clipVideos[activeVideoIdx].pause();
-          activeVideoIdx = sceneIdx;
-          if (clipVideos[sceneIdx]) {
-            clipVideos[sceneIdx].currentTime = 0;
-            clipVideos[sceneIdx].play().catch(() => {});
-          }
-          if (statusEl) {
-            const pct = Math.min(99, Math.round((elapsed / totalDurationSec) * 100));
-            setStatus(statusEl, `Exporting movie (${pct}% · scene ${sceneIdx + 1} of ${spreads.length})…`, true);
-          }
-        }
         const sceneStart = starts[sceneIdx] || 0;
         const sceneEnd = starts[sceneIdx + 1] || storyDurationSec;
         const sceneElapsed = storyTime - sceneStart;
         const sceneLen = Math.max(1, sceneEnd - sceneStart);
 
-        if (sceneIdx > 0 && sceneElapsed < CROSSFADE_SEC) {
+        if (sceneIdx !== activeSceneIdx) {
+          if (activeSceneIdx >= 0 && clipVideos[activeSceneIdx]) clipVideos[activeSceneIdx].pause();
+          activeSceneIdx = sceneIdx;
+          if (statusEl) {
+            const pct = Math.min(99, Math.round((elapsed / totalDurationSec) * 100));
+            setStatus(statusEl, `Exporting movie (${pct}% · scene ${sceneIdx + 1} of ${spreads.length})…`, true);
+          }
+        }
+        const activeVid = clipVideos[sceneIdx];
+        if (activeVid) {
+          const clipDur = getClipDuration(activeVid);
+          const bridgeStart = Math.max(0, sceneLen - clipDur);
+          if (sceneElapsed >= bridgeStart && startedBridgeIdx !== sceneIdx) {
+            startedBridgeIdx = sceneIdx;
+            activeVid.currentTime = 0;
+            activeVid.play().catch(() => {});
+          }
+        }
+
+        const prevHadBridge = sceneIdx > 0 && Boolean(clipVideos[sceneIdx - 1]);
+        const transitionSec = prevHadBridge ? BRIDGE_HANDOFF_SEC : cinema ? WASH_TRANSITION_SEC : CROSSFADE_SEC;
+        if (sceneIdx > 0 && sceneElapsed < transitionSec) {
           const prevStart = starts[sceneIdx - 1] || 0;
           const prevLen = Math.max(1, sceneStart - prevStart);
-          const mix = Math.min(1, Math.max(0, sceneElapsed / CROSSFADE_SEC));
-          drawSceneVisual(sceneIdx - 1, prevLen, prevLen, 1);
-          drawSceneVisual(sceneIdx, sceneElapsed, sceneLen, mix);
+          const mix = Math.min(1, Math.max(0, sceneElapsed / transitionSec));
+          if (!prevHadBridge && cinema?.drawSceneTransition) {
+            cinema.drawSceneTransition(
+              ctx,
+              canvas.width,
+              canvas.height,
+              (a) => drawSceneVisual(sceneIdx - 1, prevLen, prevLen, a),
+              (a) => drawSceneVisual(sceneIdx, sceneElapsed, sceneLen, a),
+              mix,
+              sceneIdx
+            );
+          } else {
+            drawSceneVisual(sceneIdx - 1, prevLen, prevLen, 1);
+            drawSceneVisual(sceneIdx, sceneElapsed, sceneLen, mix);
+          }
         } else {
           drawSceneVisual(sceneIdx, sceneElapsed, sceneLen, 1);
         }
@@ -2954,10 +3035,16 @@ function spreadStartTimes(spreads, duration, chapterStarts = null) {
   });
 }
 
+let modalBridgeTimer = null;
+
 function stopStorybookAutoAdvance() {
   if (modalTimer) {
     clearInterval(modalTimer);
     modalTimer = null;
+  }
+  if (modalBridgeTimer) {
+    clearTimeout(modalBridgeTimer);
+    modalBridgeTimer = null;
   }
 }
 
@@ -3031,18 +3118,64 @@ function setStorybookPlaying(playing) {
   }
 }
 
+function activateModalBridgeVideo(clamped) {
+  if (!modalState || modalState.index !== clamped) return;
+  const movieUrl = modalState.preferMovie ? modalState.movieUrls?.[clamped] : null;
+  const video = $("#storybook-video");
+  const img = $("#storybook-image");
+  const fallback = $("#storybook-fallback");
+  if (!movieUrl || !video) return;
+  modalState.bridgeStartedForIndex = clamped;
+  video.loop = false;
+  video.onerror = () => {
+    if (modalState && modalState.index === clamped) {
+      video.pause();
+      video.classList.add("hidden");
+      if (modalState.urls?.[clamped]) img.classList.remove("hidden");
+    }
+  };
+  if (video.src !== movieUrl) {
+    video.src = movieUrl;
+    video.load();
+  } else if (video.error) {
+    return;
+  }
+  try {
+    video.currentTime = 0;
+  } catch {}
+  fallback.classList.add("hidden");
+  img.classList.add("hidden");
+  video.classList.remove("hidden");
+  if (modalState.playing) {
+    video.play().catch(() => {
+      if (modalState && modalState.index === clamped && video.error) {
+        video.classList.add("hidden");
+        if (modalState.urls?.[clamped]) img.classList.remove("hidden");
+      }
+    });
+  }
+}
+
 function renderStorybookChapter(index, { seekAudio = false } = {}) {
   if (!modalState) return;
   const { spreads, urls, movieUrls, preferMovie } = modalState;
   const prevIndex = modalState.index;
   const clamped = Math.max(0, Math.min(spreads.length - 1, index));
   modalState.index = clamped;
+  if (clamped !== prevIndex || seekAudio) {
+    modalState.bridgeStartedForIndex = -1;
+  }
   if (preferMovie && modalState.playing && clamped !== prevIndex) {
     modalCinemaScore?.playTransitionChime();
   }
   const spread = spreads[clamped];
   const movieUrl = preferMovie ? movieUrls?.[clamped] : null;
-  $("#storybook-chapter-label").textContent = `Scene ${clamped + 1} of ${spreads.length} · Chapter ${spread.chapterIndex + 1}${movieUrl ? " · Animated motion" : ""}`;
+  const bridgeBadge = movieUrl
+    ? clamped < spreads.length - 1
+      ? " · Animated scene bridge"
+      : " · Animated closing clip"
+    : "";
+  $("#storybook-chapter-label").textContent = `Scene ${clamped + 1} of ${spreads.length} · Chapter ${spread.chapterIndex + 1}${bridgeBadge}`;
   $("#storybook-caption-title").textContent = spread.chapterTitle || `Chapter ${spread.chapterIndex + 1}`;
   $("#storybook-caption-text").textContent = spread.text || "";
   $("#storybook-prev").disabled = clamped === 0;
@@ -3056,47 +3189,17 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
   const video = $("#storybook-video");
   const fallback = $("#storybook-fallback");
   const url = urls[clamped];
-  const showWatercolorFallback = () => {
-    if (video) {
-      video.pause();
-      video.classList.add("hidden");
-    }
-    if (url) {
-      fallback.classList.add("hidden");
-      img.classList.remove("hidden");
-      if (img.src !== url) {
-        img.src = url;
-        img.alt = `Scene ${clamped + 1}: ${spread.chapterTitle} watercolor illustration`;
-      }
-      img.className = `storybook-image motion-${clamped % 4}${modalState.playing ? "" : " paused"}`;
-    }
-  };
-  if (movieUrl && video) {
-    fallback.classList.add("hidden");
-    img.classList.add("hidden");
-    video.classList.remove("hidden");
-    video.onerror = () => {
-      if (modalState && modalState.index === clamped) showWatercolorFallback();
-    };
-    if (video.src !== movieUrl) {
-      video.src = movieUrl;
-      video.currentTime = 0;
-      video.load();
-    } else if (video.error) {
-      showWatercolorFallback();
-      return;
-    }
-    if (modalState.playing) {
-      video.play().catch(() => {
-        if (modalState && modalState.index === clamped && video.error) showWatercolorFallback();
-      });
-    } else {
-      video.pause();
-    }
+  if (movieUrl && video && !url) {
+    activateModalBridgeVideo(clamped);
   } else if (url) {
     if (video) {
       video.pause();
+      video.loop = false;
       video.classList.add("hidden");
+      if (movieUrl && video.src !== movieUrl) {
+        video.src = movieUrl;
+        video.load();
+      }
     }
     fallback.classList.add("hidden");
     img.classList.remove("hidden");
@@ -3366,10 +3469,28 @@ $("#storybook-play").addEventListener("click", async () => {
       modalState.preferMovie && targetMinutes > 0
         ? Math.max(10000, Math.round((targetMinutes * 60 * 1000) / Math.max(1, modalState.spreads.length)))
         : 10000;
+    const scheduleBridgeForCurrent = () => {
+      if (modalBridgeTimer) {
+        clearTimeout(modalBridgeTimer);
+        modalBridgeTimer = null;
+      }
+      if (!modalState || !modalState.playing || !modalState.preferMovie) return;
+      const idx = modalState.index;
+      if (!modalState.movieUrls?.[idx]) return;
+      const bridgeMs = (state.moviePilot?.clipDurationSeconds || 5) * 1000;
+      const delayMs = Math.max(0, stepMs - bridgeMs);
+      modalBridgeTimer = window.setTimeout(() => {
+        if (modalState && modalState.playing && modalState.index === idx) {
+          activateModalBridgeVideo(idx);
+        }
+      }, delayMs);
+    };
+    scheduleBridgeForCurrent();
     modalTimer = window.setInterval(() => {
       if (!modalState || !modalState.playing) return;
       if (modalState.index < modalState.spreads.length - 1) {
         renderStorybookChapter(modalState.index + 1);
+        scheduleBridgeForCurrent();
       } else {
         stopStorybookAutoAdvance();
         setStorybookPlaying(false);
@@ -3388,6 +3509,19 @@ $("#storybook-audio").addEventListener("timeupdate", () => {
     if (audio.currentTime + 0.04 >= starts[i]) active = i;
   }
   if (active !== modalState.index) renderStorybookChapter(active);
+  if (modalState.preferMovie && modalState.movieUrls?.[active] && modalState.bridgeStartedForIndex !== active) {
+    const spreadStart = starts[active] || 0;
+    const spreadEnd = starts[active + 1] ?? audio.duration;
+    const video = $("#storybook-video");
+    const clipDur =
+      video && Number.isFinite(video.duration) && video.duration > 0.5
+        ? video.duration
+        : state.moviePilot?.clipDurationSeconds || 5;
+    const bridgeTriggerAt = Math.max(spreadStart, spreadEnd - clipDur - 0.15);
+    if (audio.currentTime >= bridgeTriggerAt) {
+      activateModalBridgeVideo(active);
+    }
+  }
 });
 
 $("#storybook-audio").addEventListener("ended", () => {

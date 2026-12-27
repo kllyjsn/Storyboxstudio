@@ -309,22 +309,46 @@ export function sanitizeDirectorNotes(value) {
   return cleaned;
 }
 
-export function buildMovieClipPrompt({ title, chapters, spreadIndex, visualBible = "", directorNotes = "" }) {
+export function buildMovieClipPrompt({
+  title,
+  chapters,
+  spreadIndex,
+  visualBible = "",
+  directorNotes = "",
+  bridgeToNextScene = false,
+}) {
   const spreads = buildStorySpreads(chapters);
   const spread = spreads[spreadIndex];
   if (!spread) {
     throw new Error("Choose a valid scene to animate.");
   }
-  const passage = cleanText(spread.text, 420);
+  const nextSpread = bridgeToNextScene ? spreads[spreadIndex + 1] || null : null;
+  const passage = cleanText(spread.text, 380);
+  const nextPassage = nextSpread ? cleanText(nextSpread.text, 240) : "";
   const guide = cleanText(visualBible, 360);
   const notes = sanitizeDirectorNotes(directorNotes);
+  if (nextSpread) {
+    return [
+      "Gentle, calm 2D hand-painted cold-press watercolor picture-book film transition.",
+      `Story: ${cleanText(title, 120)}.`,
+      `Transition smoothly over 5 seconds from Scene ${spreadIndex + 1} (${cleanText(spread.chapterTitle, 100)}) into Scene ${spreadIndex + 2} (${cleanText(nextSpread.chapterTitle, 100)}) without looping or sudden cuts.`,
+      guide ? `Keep character appearance and palette consistent: ${guide}.` : "",
+      `Opening scene moment: ${passage}`,
+      `Flowing naturally into the next scene: ${nextPassage}`,
+      notes ? `Parent direction for this revision: ${notes}.` : "",
+      "Fluid continuous camera glide, natural character movement, warm painterly watercolor continuity, landing seamlessly on the exact composition of the next scene.",
+      "Strictly wholesome and child-safe. No text, letters, captions, logos, watermarks, sudden cuts, or scary imagery.",
+    ]
+      .filter(Boolean)
+      .join(" ");
+  }
   return [
     "Gentle, calm 2D hand-painted cold-press watercolor picture-book animation.",
     `Story: ${cleanText(title, 120)}. Scene: ${cleanText(spread.chapterTitle, 100)}.`,
     guide ? `Keep character appearance and palette consistent: ${guide}.` : "",
-    `Subtle natural 5-second storybook motion matching this peak moment: ${passage}`,
+    `One-shot natural 5-second storybook motion matching this moment (no looping): ${passage}`,
     notes ? `Parent direction for this revision: ${notes}.` : "",
-    "Steady framing, gentle camera drift, blinking eyes, soft breeze, warm painterly lighting, smooth loop-friendly calm ending.",
+    "Steady cinematic camera pull-back or drift, blinking eyes, soft breeze, warm painterly lighting, settling into a calm closing frame.",
     "Strictly wholesome and child-safe. No text, letters, captions, logos, watermarks, sudden cuts, or scary imagery.",
   ]
     .filter(Boolean)
@@ -499,8 +523,22 @@ function openrouterHeaders() {
   };
 }
 
-export async function submitOpenRouterMovieClip({ prompt, frameDataUrl }) {
+export async function submitOpenRouterMovieClip({ prompt, frameDataUrl, nextFrameDataUrl = "" }) {
   const baseUrl = getOpenRouterBaseUrl();
+  const frameImages = [
+    {
+      type: "image_url",
+      image_url: { url: frameDataUrl },
+      frame_type: "first_frame",
+    },
+  ];
+  if (nextFrameDataUrl) {
+    frameImages.push({
+      type: "image_url",
+      image_url: { url: nextFrameDataUrl },
+      frame_type: "last_frame",
+    });
+  }
   const response = await fetch(`${baseUrl}/videos`, {
     method: "POST",
     headers: openrouterHeaders(),
@@ -511,13 +549,7 @@ export async function submitOpenRouterMovieClip({ prompt, frameDataUrl }) {
       resolution: MOVIE_RESOLUTION,
       aspect_ratio: "16:9",
       generate_audio: false,
-      frame_images: [
-        {
-          type: "image_url",
-          image_url: { url: frameDataUrl },
-          frame_type: "first_frame",
-        },
-      ],
+      frame_images: frameImages,
     }),
   });
   const text = await response.text();
