@@ -1054,6 +1054,22 @@ function startApprovedStoryMedia(story) {
   if (createIllustrations) $("#illustrate-button").click();
 }
 
+async function restoreApprovedStoryMedia(story) {
+  if (!isSameApprovedStory(state.currentStory, story)) return;
+  if (story.hasAudio && !state.audioUrl) {
+    const blob = await getStoryAudio(story.id).catch(() => null);
+    if (blob && isSameApprovedStory(state.currentStory, story)) {
+      showAudio(blob, state.currentStory, "Saved audio is ready to play or download.");
+    }
+  }
+  if (story.hasIllustrations && isSameApprovedStory(state.currentStory, story)) {
+    const count = await renderPreviewIllustrations(state.currentStory).catch(() => 0);
+    if (count > 0 && isSameApprovedStory(state.currentStory, story)) {
+      setStatus($("#illustration-status"), `${count} watercolor scene${count === 1 ? "" : "s"} saved for this storybook.`);
+    }
+  }
+}
+
 function clearPreviewIllustrations() {
   previewIllustrationUrls.forEach((url) => URL.revokeObjectURL(url));
   previewIllustrationUrls.clear();
@@ -2176,7 +2192,10 @@ $("#approve-button").addEventListener("click", async () => {
   } finally {
     if (state.approvingStory === story) state.approvingStory = null;
     renderApproval();
-    if (approvedForAutomaticMedia) startApprovedStoryMedia(approvedForAutomaticMedia);
+    if (approvedForAutomaticMedia) {
+      await restoreApprovedStoryMedia(approvedForAutomaticMedia);
+      startApprovedStoryMedia(approvedForAutomaticMedia);
+    }
   }
 });
 
