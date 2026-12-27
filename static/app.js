@@ -1898,6 +1898,8 @@ $("#generate-another").addEventListener("click", () => {
     $("#parent-confirm").scrollIntoView({ behavior: "smooth", block: "center" });
     return;
   }
+  const firstStoryGuide = $("#first-story-guide");
+  if (firstStoryGuide) firstStoryGuide.hidden = true;
   state.repeatSubmission = true;
   $("#story-form").requestSubmit();
 });
@@ -2267,6 +2269,8 @@ $("#approve-button").addEventListener("click", async () => {
         hasSameStoryContent(story, savedStory) && savedStory.illustrationsApproved === true,
     };
     state.currentStory = saveStory(approvedStory);
+    const firstStoryGuide = $("#first-story-guide");
+    if (firstStoryGuide) firstStoryGuide.hidden = true;
     if (getDraft()?.id === approvedStory.id) localStorage.removeItem("storybox-draft");
     const approvedForSave = structuredClone(state.currentStory);
     trackPilotEvent("story_approved");
