@@ -54,6 +54,7 @@ const CHARACTERS_STORAGE_KEY = "storybox-characters-v1";
 const characterPortraitUrls = new Set();
 const castChipPortraitUrls = new Set();
 const libraryAudioUrls = new Set();
+const storyFeedbackResponses = new Map();
 const previewIllustrationUrls = new Set();
 const modalIllustrationUrls = new Set();
 const modalMovieUrls = new Set();
@@ -695,6 +696,52 @@ function observeCreateFormVisit() {
   observer.observe(form);
 }
 
+const firstStorySparks = {
+  moon: {
+    age: "4-5",
+    interests: "moonlight, helping animals, and finding the way home",
+    characters: "A small fox and a patient lantern owl",
+    lesson: "Asking for help is brave",
+    mood: "cozy and sleepy",
+  },
+  garden: {
+    age: "4-5",
+    interests: "secret gardens, tiny doors, and growing flowers",
+    characters: "A curious rabbit and a shy bumblebee",
+    lesson: "Friendship grows when we listen",
+    mood: "gentle adventure",
+  },
+  space: {
+    age: "6-7",
+    interests: "friendly robots, colorful planets, and collecting moon rocks",
+    characters: "A kind repair robot and a bold little comet",
+    lesson: "Mistakes can lead to discoveries",
+    mood: "silly and playful",
+  },
+};
+
+function applyFirstStorySpark(sparkName) {
+  const spark = firstStorySparks[sparkName];
+  if (!spark) return;
+  $("#age").value = spark.age;
+  $("#interests").value = spark.interests;
+  $("#characters").value = spark.characters;
+  $("#lesson").value = spark.lesson;
+  const mood = $(`input[name="mood"][value="${spark.mood}"]`);
+  const shortLength = $('input[name="minutes"][value="3"]');
+  if (mood) mood.checked = true;
+  if (shortLength) shortLength.checked = true;
+  $$("[data-story-spark]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.storySpark === sparkName));
+  });
+  setStatus(
+    $("#form-status"),
+    "Starting point ready. Add a nickname if you want, review the details, then confirm you are the parent or guardian."
+  );
+  trackPilotEvent("onboarding_recipe_used");
+  $("#nickname").focus({ preventScroll: true });
+}
+
 function escapeHtml(value) {
   return String(value)
     .replaceAll("&", "&amp;")
@@ -722,6 +769,10 @@ function showView(name) {
 
 $$("[data-view-link]").forEach((link) => link.addEventListener("click", () => showView(link.dataset.viewLink)));
 $$("[data-go-create]").forEach((button) => button.addEventListener("click", () => showView("create")));
+$$("[data-story-spark]").forEach((button) => {
+  button.setAttribute("aria-pressed", "false");
+  button.addEventListener("click", () => applyFirstStorySpark(button.dataset.storySpark));
+});
 
 function setStatus(element, message, loading = false) {
   element.textContent = message;
@@ -729,19 +780,22 @@ function setStatus(element, message, loading = false) {
 }
 
 const writingStages = [
-  ["The watercolor studio is open…", "Your request is with the storyteller while colors drift across the page."],
-  ["Imagining gentle possibilities…", "The animated canvas keeps the wait playful; it is not a provider progress meter."],
-  ["Keeping the paper moving…", "Story generation is still running in the background."],
-  ["Still creating your original draft…", "Longer requests can take a little more time. The page will update when the draft returns."],
+  ["Planning a safe original story…", "Building the characters, setting, and gentle story arc."],
+  ["Writing the opening…", "Giving the adventure a clear beginning."],
+  ["Building the adventure…", "Connecting each chapter while keeping the cast consistent."],
+  ["Finishing the draft…", "Bringing the story home for your review."],
 ];
 
-function showWritingStage(index) {
-  const stage = writingStages[Math.min(index, writingStages.length - 1)];
+function showWritingStage(index, complete = false) {
+  const safeIndex = Math.min(index, writingStages.length - 1);
+  const stage = writingStages[safeIndex];
   $("#creation-studio-title").textContent = stage[0];
   $("#creation-studio-detail").textContent = stage[1];
   $$("#creation-studio .studio-steps span").forEach((step, stepIndex) => {
-    step.classList.toggle("active", stepIndex === index);
+    step.classList.toggle("active", complete || stepIndex < safeIndex);
+    step.classList.toggle("current", !complete && stepIndex === safeIndex);
   });
+  $("#generation-progress")?.setAttribute("aria-valuenow", String(complete ? writingStages.length : safeIndex));
   setStatus($("#form-status"), `${stage[0]} ${stage[1]}`, true);
 }
 
@@ -750,12 +804,9 @@ function startWritingStudio() {
   const studio = $("#creation-studio");
   studio.hidden = false;
   studio.setAttribute("aria-hidden", "false");
-  let index = 0;
-  showWritingStage(index);
-  writingStudioTimer = window.setInterval(() => {
-    index = Math.min(index + 1, writingStages.length - 1);
-    showWritingStage(index);
-  }, 3800);
+  $("#story-form").setAttribute("aria-busy", "true");
+  $("#generation-recovery").hidden = true;
+  showWritingStage(0);
   $("#generate-button span:first-child").textContent = "Creating your story…";
 }
 
@@ -766,6 +817,7 @@ function stopWritingStudio() {
   }
   $("#creation-studio").hidden = true;
   $("#creation-studio").setAttribute("aria-hidden", "true");
+  $("#story-form").setAttribute("aria-busy", "false");
   $("#generate-button span:first-child").textContent = "Create their story";
 }
 
@@ -1006,6 +1058,45 @@ function isSameApprovedStory(left, right) {
     && left.approvalToken === right.approvalToken;
 }
 
+function feedbackStorageKey(storyId) {
+  return `storybox-feedback-${storyId}`;
+}
+
+function getStoryFeedback(storyId) {
+  if (storyFeedbackResponses.has(storyId)) return storyFeedbackResponses.get(storyId);
+  try {
+    return localStorage.getItem(feedbackStorageKey(storyId)) || "";
+  } catch {
+    return "";
+  }
+}
+
+function updateFirstStorySteps(story = state.currentStory) {
+  const activeStep = story?.approved ? "keep" : story ? "review" : "spark";
+  $$("[data-first-story-step]").forEach((step) => {
+    const active = step.dataset.firstStoryStep === activeStep;
+    step.classList.toggle("active", active);
+    if (active) step.setAttribute("aria-current", "step");
+    else step.removeAttribute("aria-current");
+  });
+}
+
+function renderStoryFeedback(story = state.currentStory) {
+  const panel = $("#story-feedback");
+  if (!panel) return;
+  const visible = Boolean(story?.approved);
+  panel.classList.toggle("hidden", !visible);
+  if (!visible) return;
+  const feedback = getStoryFeedback(story.id);
+  $$("#story-feedback [data-story-feedback]").forEach((button) => {
+    button.hidden = Boolean(feedback);
+  });
+  setStatus(
+    $("#story-feedback-status"),
+    feedback ? "Thank you. Your anonymous feedback was recorded." : ""
+  );
+}
+
 function renderApproval(message, loading = false) {
   const story = state.currentStory;
   const approved = story?.approved;
@@ -1033,6 +1124,8 @@ function renderApproval(message, loading = false) {
     setStatus($("#illustration-status"), "Story illustrations are not enabled on this preview yet.");
   }
   if (message !== undefined) setStatus($("#approval-status"), message, loading);
+  updateFirstStorySteps(story);
+  renderStoryFeedback(story);
   renderMoviePilotStudio(story).catch(() => {});
 }
 
@@ -1901,7 +1994,6 @@ $("#story-form").addEventListener("submit", async (event) => {
   button.disabled = true;
   state.generating = true;
   startWritingStudio();
-  if (state.currentStory) invalidateApproval("Approve the draft before saving or creating audio.");
 
   try {
     setStatus(status, "Planning the story…", true);
@@ -1914,6 +2006,7 @@ $("#story-form").addEventListener("submit", async (event) => {
       throw new Error(await readErrorMessage(outlineResponse, "We could not plan that story."));
     }
     const outline = await outlineResponse.json();
+    showWritingStage(1);
     let result;
     const completeChapters =
       Array.isArray(outline.chapters) &&
@@ -1921,6 +2014,7 @@ $("#story-form").addEventListener("submit", async (event) => {
       outline.chapters.every((chapter) => String(chapter?.text || "").trim());
     if (completeChapters) {
       result = outline;
+      showWritingStage(3, true);
     } else {
       if (!Array.isArray(outline.chapters) || outline.chapters.length !== 4) {
         throw new Error("The story plan came back incomplete. Please try again.");
@@ -1928,6 +2022,7 @@ $("#story-form").addEventListener("submit", async (event) => {
       const chapters = [];
       const reviewNotes = [];
       for (let chapterIndex = 0; chapterIndex < outline.chapters.length; chapterIndex += 1) {
+        showWritingStage(chapterIndex < 2 ? 1 : chapterIndex < 3 ? 2 : 3);
         setStatus(status, `Writing chapter ${chapterIndex + 1} of ${outline.chapters.length}…`, true);
         const chapterResponse = await fetch("/api/generate-story", {
           method: "POST",
@@ -1950,6 +2045,7 @@ $("#story-form").addEventListener("submit", async (event) => {
           reviewNotes.push(chapter.review_note.trim().slice(0, 180));
         }
       }
+      showWritingStage(3, true);
       result = {
         ...outline,
         chapters,
@@ -2045,6 +2141,8 @@ $("#story-form").addEventListener("submit", async (event) => {
     if (window.innerWidth < 900) $("#preview-panel").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     setStatus(status, error.message);
+    $("#generation-recovery").hidden = false;
+    trackPilotEvent("generation_failed");
   } finally {
     state.generating = false;
     state.repeatSubmission = false;
@@ -2052,6 +2150,16 @@ $("#story-form").addEventListener("submit", async (event) => {
     stopWritingStudio();
     renderApproval();
   }
+});
+
+$("#retry-generation").addEventListener("click", () => {
+  $("#generation-recovery").hidden = true;
+  $("#story-form").requestSubmit();
+});
+
+$("#edit-generation-details").addEventListener("click", () => {
+  $("#generation-recovery").hidden = true;
+  $("#interests").focus();
 });
 
 $("#discard-draft-button").addEventListener("click", () => {
@@ -2157,6 +2265,22 @@ $("#approve-button").addEventListener("click", async () => {
     if (state.approvingStory === story) state.approvingStory = null;
     renderApproval();
   }
+});
+
+$$("[data-story-feedback]").forEach((button) => {
+  button.addEventListener("click", () => {
+    const story = state.currentStory;
+    const feedback = button.dataset.storyFeedback;
+    if (!story?.approved || !["positive", "negative"].includes(feedback) || getStoryFeedback(story.id)) {
+      return;
+    }
+    try {
+      localStorage.setItem(feedbackStorageKey(story.id), feedback);
+    } catch {}
+    storyFeedbackResponses.set(story.id, feedback);
+    trackPilotEvent(`story_feedback_${feedback}`);
+    renderStoryFeedback(story);
+  });
 });
 
 $("#narrate-button").addEventListener("click", async () => {
@@ -4456,6 +4580,7 @@ async function loadAdminFunnelDashboard() {
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "Conversion data is unavailable.");
     const unique = data.unique || {};
+    const totals = data.totals || {};
     const conversions = data.conversions || {};
     const cards = [
       ["Unique visits", unique.landing_visit || 0],
@@ -4464,6 +4589,7 @@ async function loadAdminFunnelDashboard() {
       ["Stories created", `${unique.story_created || 0} · ${conversions.visitToStory || 0}%`],
       ["Stories approved", `${unique.story_approved || 0} · ${conversions.visitToApproval || 0}%`],
       ["7-day returns", `${unique.seven_day_return || 0} · ${conversions.sevenDayReturn || 0}%`],
+      ["Story feedback", `${totals.story_feedback_positive || 0} loved · ${totals.story_feedback_negative || 0} needs work`],
     ];
     grid.innerHTML = cards
       .map(([label, value]) => `<div class="admin-funnel-card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(String(value))}</strong></div>`)
@@ -5419,6 +5545,8 @@ async function initialize() {
       renderStory(latestStory);
     }
   }
+  const firstStoryGuide = $("#first-story-guide");
+  if (firstStoryGuide && getVisibleStories().length > 0) firstStoryGuide.hidden = true;
   if ($('.view[data-view="library"]').classList.contains("active")) {
     await renderLibrary();
   }
