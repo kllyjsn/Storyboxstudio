@@ -262,6 +262,31 @@ class StoryboxServerTests(unittest.TestCase):
         self.assertEqual(response.data, b"mock WAV")
         piper_audio.assert_called_once_with("Hello. A cloud waved.")
 
+    @patch.object(server, "piper_audio", return_value=b"mock WAV")
+    @patch.object(server, "OPENROUTER_API_KEY", "")
+    @patch.object(server, "GEMINI_API_KEY", "")
+    def test_narration_filters_single_chapter_when_chapter_index_provided(self, piper_audio):
+        two_chapter_story = {
+            "title": "The Lantern Boat",
+            "chapters": [
+                {"title": "Chapter 1", "text": "First chapter text."},
+                {"title": "Chapter 2", "text": "Second chapter text."},
+            ],
+        }
+        approval = self.client.post("/api/approve-story", json={**two_chapter_story, "parent_confirmed": True})
+        token = approval.get_json()["approval_token"]
+
+        bad = self.client.post(
+            "/api/narrate", json={**two_chapter_story, "voice": "Kore", "approval_token": token, "chapter_index": 2}
+        )
+        self.assertEqual(bad.status_code, 400)
+
+        good = self.client.post(
+            "/api/narrate", json={**two_chapter_story, "voice": "Kore", "approval_token": token, "chapter_index": 1}
+        )
+        self.assertEqual(good.status_code, 200)
+        piper_audio.assert_called_once_with("Chapter 2. Second chapter text.")
+
 
 if __name__ == "__main__":
     unittest.main()
