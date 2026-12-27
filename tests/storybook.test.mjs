@@ -1148,6 +1148,7 @@ test("My Stories renders playful visual covers with approved artwork and a title
   assert.match(app, /hash = \(hash \* 31 \+ character\.codePointAt\(0\)\) >>> 0/);
   assert.match(app, /story\.illustrationsApproved !== true/);
   assert.match(app, /getLocalIllustration\(story\.id, 0, layout\)/);
+  assert.match(app, /await artwork\.decode\(\)/);
   assert.match(app, /Artwork couldn’t be opened/);
   assert.match(app, /Promise\.all\(\[coverLoads, audioLoads\]\)/);
   assert.match(app, /libraryCoverUrls\.add\(url\)/);
@@ -1161,6 +1162,7 @@ test("My Stories renders playful visual covers with approved artwork and a title
   assert.match(css, /-webkit-line-clamp: unset/);
   assert.match(css, /-webkit-line-clamp: 6/);
   assert.match(css, /\.library-card h2 \{[^}]*overflow-wrap: anywhere/);
+  assert.match(css, /\.library-cover\.has-art img \{ object-fit: contain/);
 });
 
 test("StoryboxBookReader splits read-along sentences cleanly, computes timings, and builds XSS-safe printable book HTML", async () => {
