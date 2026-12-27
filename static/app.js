@@ -4667,6 +4667,13 @@ function clearLibraryCoverUrls() {
   libraryCoverUrls.clear();
 }
 
+function getLibraryCoverTone(story) {
+  const seed = String(story?.id || story?.title || "storybox");
+  let hash = 0;
+  for (const character of seed) hash = (hash * 31 + character.codePointAt(0)) >>> 0;
+  return (hash % 4) + 1;
+}
+
 async function renderLibrary() {
   clearLibraryAudioUrls();
   clearLibraryCoverUrls();
@@ -4676,7 +4683,7 @@ async function renderLibrary() {
   $("#library-grid").innerHTML = stories.map((story, index) => {
     const nextPart = (Number(story.partNumber) || 1) + 1;
     const inPlaylist = playlistState.queueIds.includes(story.id);
-    const coverTone = (index % 4) + 1;
+    const coverTone = getLibraryCoverTone(story);
     return `
     <article class="library-card">
       <button class="library-cover library-cover-tone-${coverTone}" id="library-cover-${index}" data-open-story="${story.id}" type="button" aria-label="Open ${escapeHtml(story.title)}">
