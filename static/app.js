@@ -6841,14 +6841,16 @@ function syncMediaSession({
   updateMediaSessionPosition(source, audio);
 }
 
-function wireElementMediaSession(audio, source, getMeta) {
+function wireElementMediaSession(audio, source, getMeta, { onPlay = null, onPause = null } = {}) {
   if (!audio) return;
   audio.addEventListener("play", () => {
     const meta = getMeta();
     syncMediaSession({ source, title: meta.title, album: meta.album, audio });
+    if (onPlay) onPlay();
   });
   audio.addEventListener("pause", () => {
     setMediaSessionPlaybackState(source, "paused");
+    if (onPause && !audio.ended) onPause();
   });
   audio.addEventListener("ended", () => {
     setMediaSessionPlaybackState(source, "none");
@@ -6866,10 +6868,22 @@ wireElementMediaSession($("#audio-player"), "create", () => ({
   album: "Storybox Narration",
 }));
 
-wireElementMediaSession($("#storybook-audio"), "modal", () => ({
-  title: modalState?.story?.title || "Storybox Storybook",
-  album: "Animated Storybook",
-}));
+wireElementMediaSession(
+  $("#storybook-audio"),
+  "modal",
+  () => ({
+    title: modalState?.story?.title || "Storybox Storybook",
+    album: "Animated Storybook",
+  }),
+  {
+    onPlay: () => {
+      if (modalState && !modalState.playing) setStorybookPlaying(true);
+    },
+    onPause: () => {
+      if (modalState && modalState.playing) setStorybookPlaying(false);
+    },
+  }
+);
 
 function isStandalonePwa() {
   return (
