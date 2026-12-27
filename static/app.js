@@ -590,6 +590,15 @@ function getDraft() {
   }
 }
 
+function persistDraftEdits() {
+  if (!state.currentStory || state.currentStory.approved) return;
+  try {
+    saveDraft(state.currentStory);
+  } catch {
+    setStatus($("#approval-status"), "Changes are visible, but this browser could not save them for later.");
+  }
+}
+
 function saveStory(story) {
   const savedStory = { ...story, updatedAt: new Date().toISOString() };
   if (story._cloudOnly === true) {
@@ -869,6 +878,7 @@ function renderStory(story) {
   $("#visual-bible").oninput = (event) => {
     state.currentStory.visual_bible = event.target.value;
     invalidateApproval(editedStoryMessage);
+    persistDraftEdits();
   };
   $("#chapter-list").innerHTML = story.chapters.map((chapter, index) => `
     <article class="chapter open">
@@ -896,10 +906,12 @@ function renderStory(story) {
       state.currentStory.chapters[index].title = title.value;
       heading.textContent = `${index + 1}. ${title.value || "Untitled chapter"}`;
       invalidateApproval(editedStoryMessage);
+      persistDraftEdits();
     });
     text.addEventListener("input", () => {
       state.currentStory.chapters[index].text = text.value;
       invalidateApproval(editedStoryMessage);
+      persistDraftEdits();
     });
     button.addEventListener("click", () => {
       const chapter = button.closest(".chapter");
@@ -933,6 +945,7 @@ function renderStory(story) {
 $("#story-title").addEventListener("input", (event) => {
   state.currentStory.title = event.target.value;
   invalidateApproval(editedStoryMessage);
+  persistDraftEdits();
 });
 
 async function loadConfig() {
@@ -1286,13 +1299,13 @@ $("#story-form").addEventListener("submit", async (event) => {
         const chapter = await chapterResponse.json();
         chapters.push({ title: chapter.title, text: chapter.text });
         if (chapter.review_note && !/^none[.!]?$/i.test(chapter.review_note.trim())) {
-          reviewNotes.push(chapter.review_note.trim());
+          reviewNotes.push(chapter.review_note.trim().slice(0, 180));
         }
       }
       result = {
         ...outline,
         chapters,
-        parent_note: [outline.parent_note, ...reviewNotes].filter(Boolean).join(" ").slice(0, 1000),
+        parent_note: [String(outline.parent_note || "").slice(0, 250), ...reviewNotes].filter(Boolean).join(" "),
       };
     }
     const storyPreferences = preferencePayload(form);
