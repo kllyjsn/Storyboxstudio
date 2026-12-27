@@ -50,6 +50,84 @@ export function hashVisitorId(visitorId) {
   return createHash("sha256").update(visitorId).digest("hex");
 }
 
+async function incrementCounterKey(store, key, eventName, transform = null) {
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const existing = await store.getWithMetadata(key, { type: "json" });
+    let next = incrementCount(existing?.data || null, eventName);
+    if (transform) next = transform(next, existing?.data || null);
+    const writeOptions = existing?.etag ? { onlyIfMatch: existing.etag } : { onlyIfNew: true };
+    const result = await store.setJSON(key, next, writeOptions);
+    if (result?.modified !== false) return next;
+  }
+  throw new Error(`Concurrent update conflict for ${key}`);
+}
+
+export async function readDashboardData(store, now = new Date()) {
+  const dates = Array.from({ length: 30 }, (_, offset) => {
+    const date = new Date(now.getTime());
+    date.setUTCDate(date.getUTCDate() - offset);
+    return date.toISOString().slice(0, 10);
+  });
+  const [totals, uniqueTotals, ...days] = await Promise.all([
+    store.get("totals", { type: "json" }),
+    store.get("unique/totals", { type: "json" }),
+    ...dates.map((date) => store.get(`day/${date}`, { type: "json" })),
+  ]);
+  const unique = uniqueTotals || {};
+  const visits = Number(unique.landing_visit || 0);
+  return {
+    trackingStartedAt: uniqueTotals?.trackingStartedAt || null,
+    totals: totals || {},
+    unique,
+    conversions: {
+      visitToCreateOpen: conversionRate(Number(unique.create_opened || 0), visits),
+      visitToSubmission: conversionRate(Number(unique.story_submitted || 0), visits),
+      visitToStory: conversionRate(Number(unique.story_created || 0), visits),
+      visitToApproval: conversionRate(Number(unique.story_approved || 0), visits),
+      sevenDayReturn: conversionRate(Number(unique.seven_day_return || 0), visits),
+    },
+    daily: dates.map((date, index) => ({ date, ...(days[index] || {}) })).reverse(),
+  };
+}
+
+export async function recordMetricEvent(store, eventName, visitorId = "", now = new Date()) {
+  const date = now.toISOString().slice(0, 10);
+  const dayKey = `day/${date}`;
+  await Promise.all([
+    incrementCounterKey(store, "totals", eventName),
+    incrementCounterKey(store, dayKey, eventName),
+  ]);
+
+  if (FUNNEL_EVENTS.includes(eventName) && /^[a-f0-9-]{16,80}$/i.test(visitorId)) {
+    const visitorHash = hashVisitorId(visitorId);
+    const markerKey = `unique/${eventName}/${visitorHash}`;
+    const dailyMarkerKey = `daily-unique/${date}/${eventName}/${visitorHash}`;
+    const [lifetimeMark, dailyMark] = await Promise.all([
+      store.set(markerKey, now.toISOString(), { onlyIfNew: true }),
+      store.set(dailyMarkerKey, now.toISOString(), { onlyIfNew: true }),
+    ]);
+    if (lifetimeMark?.modified) {
+      try {
+        await incrementCounterKey(store, "unique/totals", eventName, (next, prev) => ({
+          ...next,
+          trackingStartedAt: prev?.trackingStartedAt || now.toISOString(),
+        }));
+      } catch (err) {
+        await store.delete(markerKey).catch(() => {});
+        throw err;
+      }
+    }
+    if (dailyMark?.modified) {
+      try {
+        await incrementCounterKey(store, dayKey, `unique_${eventName}`);
+      } catch (err) {
+        await store.delete(dailyMarkerKey).catch(() => {});
+        throw err;
+      }
+    }
+  }
+}
+
 async function readAdminDashboard(req) {
   if (!authEnabled()) return jsonResponse({ error: "Parent authentication is required." }, 503);
   const auth = await requireUser(req);
@@ -57,35 +135,16 @@ async function readAdminDashboard(req) {
   if (!isYouTubeFactoryAdmin(auth.user)) {
     return withRefreshedSession(jsonResponse({ error: "Admin access required." }, 403), auth);
   }
-  const store = getStore(METRICS_STORE, { consistency: "strong" });
-  const dates = Array.from({ length: 30 }, (_, offset) => {
-    const date = new Date();
-    date.setUTCDate(date.getUTCDate() - offset);
-    return date.toISOString().slice(0, 10);
-  });
-  const [totals, uniqueTotals, ...days] = await Promise.all([
-    store.get("totals", { type: "json" }).catch(() => null),
-    store.get("unique/totals", { type: "json" }).catch(() => null),
-    ...dates.map((date) => store.get(`day/${date}`, { type: "json" }).catch(() => null)),
-  ]);
-  const unique = uniqueTotals || {};
-  const visits = Number(unique.landing_visit || 0);
-  return withRefreshedSession(
-    jsonResponse({
-      trackingStartedAt: uniqueTotals?.trackingStartedAt || null,
-      totals: totals || {},
-      unique,
-      conversions: {
-        visitToCreateOpen: conversionRate(Number(unique.create_opened || 0), visits),
-        visitToSubmission: conversionRate(Number(unique.story_submitted || 0), visits),
-        visitToStory: conversionRate(Number(unique.story_created || 0), visits),
-        visitToApproval: conversionRate(Number(unique.story_approved || 0), visits),
-        sevenDayReturn: conversionRate(Number(unique.seven_day_return || 0), visits),
-      },
-      daily: dates.map((date, index) => ({ date, ...(days[index] || {}) })).reverse(),
-    }),
-    auth
-  );
+  try {
+    const store = getStore(METRICS_STORE, { consistency: "strong" });
+    const dashboard = await readDashboardData(store);
+    return withRefreshedSession(jsonResponse(dashboard), auth);
+  } catch {
+    return withRefreshedSession(
+      jsonResponse({ error: "Conversion metrics storage is temporarily unavailable." }, 503),
+      auth
+    );
+  }
 }
 
 export default async (req, context) => {
@@ -111,35 +170,7 @@ export default async (req, context) => {
   let counted = true;
   try {
     const store = getStore(METRICS_STORE, { consistency: "strong" });
-    const now = new Date();
-    const date = now.toISOString().slice(0, 10);
-    const dayKey = `day/${date}`;
-    const [totals, daily] = await Promise.all([
-      store.get("totals", { type: "json" }).catch(() => null),
-      store.get(dayKey, { type: "json" }).catch(() => null),
-    ]);
-    let nextDaily = incrementCount(daily, eventName);
-    await store.setJSON("totals", incrementCount(totals, eventName));
-
-    if (FUNNEL_EVENTS.includes(eventName) && /^[a-f0-9-]{16,80}$/i.test(visitorId)) {
-      const visitorHash = hashVisitorId(visitorId);
-      const markerKey = `unique/${eventName}/${visitorHash}`;
-      const dailyMarkerKey = `daily-unique/${date}/${eventName}/${visitorHash}`;
-      const [lifetimeMark, dailyMark] = await Promise.all([
-        store.set(markerKey, now.toISOString(), { onlyIfNew: true }),
-        store.set(dailyMarkerKey, now.toISOString(), { onlyIfNew: true }),
-      ]);
-      if (lifetimeMark?.modified) {
-        const uniqueTotals = await store.get("unique/totals", { type: "json" }).catch(() => null);
-        const nextUnique = incrementCount(uniqueTotals, eventName);
-        nextUnique.trackingStartedAt = uniqueTotals?.trackingStartedAt || now.toISOString();
-        await store.setJSON("unique/totals", nextUnique);
-      }
-      if (dailyMark?.modified) {
-        nextDaily = incrementCount(nextDaily, `unique_${eventName}`);
-      }
-    }
-    await store.setJSON(dayKey, nextDaily);
+    await recordMetricEvent(store, eventName, visitorId);
   } catch {
     counted = false;
   }

@@ -33,6 +33,8 @@ import pilotMetrics, {
   ALLOWED_PILOT_EVENTS,
   conversionRate,
   hashVisitorId,
+  readDashboardData,
+  recordMetricEvent,
 } from "../netlify/functions/pilot-metrics.mjs";
 
 test("buildIllustrationPrompt uses only parent-approved story text and child-safe rules", () => {
@@ -214,6 +216,70 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
     if (prevCookieSecret === undefined) delete process.env.WORKOS_COOKIE_PASSWORD;
     else process.env.WORKOS_COOKIE_PASSWORD = prevCookieSecret;
   }
+
+  // Real-data funnel recording, CAS concurrency, rollback on write failure, and dashboard read
+  const blobs = new Map();
+  let version = 0;
+  let failKeyOnce = null;
+  const memStore = {
+    async get(key) {
+      return blobs.has(key) ? structuredClone(blobs.get(key).data) : null;
+    },
+    async getWithMetadata(key) {
+      if (!blobs.has(key)) return null;
+      const entry = blobs.get(key);
+      return { data: structuredClone(entry.data), etag: entry.etag, metadata: {} };
+    },
+    async set(key, value, opts = {}) {
+      if (opts.onlyIfNew && blobs.has(key)) return { modified: false };
+      if (opts.onlyIfMatch && blobs.get(key)?.etag !== opts.onlyIfMatch) return { modified: false };
+      const etag = `v${++version}`;
+      blobs.set(key, { data: value, etag });
+      return { modified: true, etag };
+    },
+    async setJSON(key, value, opts = {}) {
+      if (failKeyOnce === key) {
+        failKeyOnce = null;
+        throw new Error("Simulated write outage");
+      }
+      return this.set(key, structuredClone(value), opts);
+    },
+    async delete(key) {
+      blobs.delete(key);
+    },
+  };
+
+  const day = new Date("2026-12-27T12:00:00.000Z");
+  const visitorA = "550e8400-e29b-41d4-a716-446655440001";
+  const visitorB = "550e8400-e29b-41d4-a716-446655440002";
+  await Promise.all([
+    recordMetricEvent(memStore, "landing_visit", visitorA, day),
+    recordMetricEvent(memStore, "landing_visit", visitorB, day),
+  ]);
+  // Repeat visit from visitorA should increment totals but not unique visits
+  await recordMetricEvent(memStore, "landing_visit", visitorA, day);
+  await recordMetricEvent(memStore, "story_created", visitorA, day);
+
+  // If unique/totals write fails after marking visitorB, rollback lets retry succeed
+  failKeyOnce = "unique/totals";
+  await assert.rejects(() => recordMetricEvent(memStore, "story_approved", visitorB, day));
+  await recordMetricEvent(memStore, "story_approved", visitorB, day);
+
+  const dashboard = await readDashboardData(memStore, day);
+  assert.equal(dashboard.totals.landing_visit, 3);
+  assert.equal(dashboard.unique.landing_visit, 2);
+  assert.equal(dashboard.unique.story_created, 1);
+  assert.equal(dashboard.unique.story_approved, 1);
+  assert.equal(dashboard.conversions.visitToStory, 50);
+  assert.equal(dashboard.conversions.visitToApproval, 50);
+
+  // Storage read failure must reject instead of returning empty funnel data
+  const brokenStore = {
+    async get() {
+      throw new Error("Blob store unavailable");
+    },
+  };
+  await assert.rejects(() => readDashboardData(brokenStore, day));
 });
 
 test("buildStorySpreads splits chapters into 2-3 balanced scenes capped at 12", () => {
