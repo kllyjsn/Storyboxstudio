@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildIllustrationPrompt,
+  buildStorySpreads,
   issueApprovalToken,
   parseModelJsonObject,
   storyDigest,
@@ -147,4 +148,78 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   assert.equal(duplicateVote.status, 200);
   const dupBody = await duplicateVote.json();
   assert.equal(dupBody.alreadyCounted, true);
+});
+
+test("buildStorySpreads splits chapters into 2-3 balanced scenes capped at 12", () => {
+  const chapters = [
+    {
+      title: "Morning Gate",
+      text: "Pippa tied her yellow scarf tight. Bramble barked softly by the gate. They stepped onto the dewy trail together. The oak trees glowed in early sunlight.",
+    },
+    {
+      title: "Stream Crossing",
+      text: "A silver stream wound between mossy stones. Pippa folded a tiny red paper boat. Bramble splashed happily near the shallow edge. The boat sailed under a fern bridge.",
+    },
+    {
+      title: "Lantern Glade",
+      text: "Fireflies drifted across a quiet glade. A sleepy owl blinked from an oak branch. Pippa shared an apple slice with Bramble. Warm amber light filled the twilight.",
+    },
+    {
+      title: "Cozy Home",
+      text: "They walked back along the garden path. The kitchen window shone like a lantern. Pippa tucked her boots neatly by the door. Bramble curled up on the quilt.",
+    },
+  ];
+  const spreads = buildStorySpreads(chapters);
+  assert.ok(spreads.length >= 8 && spreads.length <= 12);
+  assert.equal(spreads[0].index, 0);
+  assert.equal(spreads[0].total, spreads.length);
+  assert.equal(spreads[spreads.length - 1].chapterIndex, 3);
+  assert.ok(spreads.every((spread) => spread.text.length > 0));
+
+  const prompt = buildIllustrationPrompt({
+    title: "Pippa's Walk",
+    chapters,
+    spreadIndex: 2,
+    visualBible: "Pippa wears a yellow scarf beside Bramble.",
+  });
+  assert.match(prompt, /Scene 3 of/);
+  assert.match(prompt, /Stream Crossing/);
+});
+
+test("illustrate-chapter validates spread_index bounds", async () => {
+  const chapters = [
+    { title: "One", text: "First sentence. Second sentence." },
+    { title: "Two", text: "Third sentence. Fourth sentence." },
+  ];
+  const token = issueApprovalToken(
+    storyDigest("Spread Test", chapters),
+    Math.floor(Date.now() / 1000)
+  );
+  const badSpread = await illustrateChapter(
+    new Request("https://storybox.example/api/illustrate-chapter", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Spread Test",
+        chapters,
+        spread_index: 99,
+        approval_token: token,
+      }),
+    }),
+    { ip: "127.0.0.1" }
+  );
+  assert.equal(badSpread.status, 400);
+});
+
+test("buildStorySpreads handles quoted dialogue and title abbreviations without mid-name breaks", () => {
+  const chapters = [
+    {
+      title: "Tea with Mr. Badger",
+      text: '"Look at that glow!" said Pippa. Mr. Badger smiled warmly by the door. "Shall we follow the lantern?" he asked. Together they stepped into the garden.',
+    },
+  ];
+  const spreads = buildStorySpreads(chapters);
+  assert.equal(spreads.length, 2);
+  assert.ok(!spreads[0].text.endsWith("Mr."));
+  assert.match(spreads[0].text, /Mr\. Badger/);
 });
