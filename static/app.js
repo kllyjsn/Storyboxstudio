@@ -1371,23 +1371,29 @@ $("#narrate-button").addEventListener("click", async () => {
       }
       return;
     }
-    const storyWithAudio = { ...state.currentStory, hasAudio: true, chapterAudioStarts: chapterStarts };
-    state.currentStory = saveStory(storyWithAudio);
+    const storyWithAudio = saveStory({
+      ...state.currentStory,
+      hasAudio: true,
+      chapterAudioStarts: chapterStarts,
+    });
+    state.currentStory = storyWithAudio;
     let message = "Ready to listen. Play it here or from My stories, or download the WAV.";
     if (state.account) {
       try {
         setStatus(status, "Saving narration to your private family library…", true);
-        if (!state.cloudStoryIds.has(story.id)) {
-          await saveCloudStory({ ...state.currentStory, hasAudio: false });
+        if (!state.cloudStoryIds.has(storyWithAudio.id)) {
+          await saveCloudStory({ ...storyWithAudio, hasAudio: false });
         }
-        await uploadCloudAudio(state.currentStory, blob);
-        await saveCloudStory(state.currentStory);
-        state.cloudStoryIds.add(story.id);
+        await uploadCloudAudio(storyWithAudio, blob);
+        await saveCloudStory(storyWithAudio);
+        state.cloudStoryIds.add(storyWithAudio.id);
       } catch {
         message = "Ready to listen and saved on this device, but the family library could not be updated.";
       }
     }
-    showAudio(blob, storyWithAudio, message);
+    if (isSameApprovedStory(state.currentStory, story)) {
+      showAudio(blob, storyWithAudio, message);
+    }
   } catch (error) {
     if (state.currentStory?.id === story.id) setStatus(status, error.message);
   } finally {
