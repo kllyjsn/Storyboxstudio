@@ -5118,13 +5118,15 @@ function startStorySequel(story) {
     priorSummary: summarizeApprovedChapters(story),
     priorVisualBible: story.visual_bible || "",
   };
-  if (Array.isArray(story.characterIds) && story.characterIds.length) {
-    const validIds = new Set(getAllCastableCharacters().map((c) => c.id));
-    state.selectedCharacterIds = new Set(story.characterIds.filter((id) => validIds.has(id)).slice(0, MAX_SELECTED_CAST_CHARACTERS));
-    renderCreateCastPicker();
-    renderCharacterStage();
-    renderCharactersGallery();
-  }
+  const validIds = new Set(getAllCastableCharacters().map((c) => c.id));
+  state.selectedCharacterIds = new Set(
+    Array.isArray(story.characterIds)
+      ? story.characterIds.filter((id) => validIds.has(id)).slice(0, MAX_SELECTED_CAST_CHARACTERS)
+      : []
+  );
+  renderCreateCastPicker();
+  renderCharacterStage();
+  renderCharactersGallery();
   if (story.nickname && $("#nickname")) $("#nickname").value = story.nickname;
   if ($("#interests") && !$("#interests").value.trim()) {
     $("#interests").value = `A brand-new Part ${nextPart} adventure continuing after "${story.title}"`;
