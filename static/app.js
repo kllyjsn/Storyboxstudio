@@ -2141,13 +2141,14 @@ async function initialize() {
   await loadConfig();
   await loadAccount();
   const draft = getDraft();
-  const latestStory = draft ? (state.account ? draft : null) : getVisibleStories()[0];
-  if (latestStory && !state.currentStory) {
-    renderStory(latestStory);
-  }
-  if (draft && !state.account) {
+  if (draft) {
     $("#restore-draft-button").classList.remove("hidden");
     setStatus($("#form-status"), "An unfinished draft is saved on this device. Confirm that you are the parent or guardian to restore it.");
+  } else {
+    const latestStory = getVisibleStories()[0];
+    if (latestStory && !state.currentStory) {
+      renderStory(latestStory);
+    }
   }
   if ($('.view[data-view="library"]').classList.contains("active")) {
     await renderLibrary();
