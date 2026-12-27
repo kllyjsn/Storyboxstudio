@@ -4743,6 +4743,10 @@ async function renderLibrary() {
         <audio controls preload="metadata" src="${url}" aria-label="Play ${escapeHtml(story.title)}"></audio>
         <a class="secondary-button compact button-link" href="${url}" download="${escapeHtml(filename)}.wav">Download WAV</a>
       `;
+      wireElementMediaSession(container.querySelector("audio"), "library", () => ({
+        title: story.title || "Storybox Story",
+        album: "My Stories",
+      }));
     } catch {
       if (container) container.textContent = "Saved audio could not be opened on this device.";
     }
