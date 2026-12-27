@@ -39,7 +39,7 @@ RATE_LIMIT_WINDOW = 60 * 60
 RATE_LIMIT_MAX = int(os.environ.get("RATE_LIMIT_MAX", "12"))
 request_times: dict[str, deque] = defaultdict(deque)
 
-ALLOWED_AGES = {"2-3", "4-5", "6-7", "8-10"}
+ALLOWED_AGES = {"1-2", "2-3", "4-5", "6-7", "8-10"}
 ALLOWED_LENGTHS = {3: 390, 5: 650, 8: 1040, 10: 1300}
 ALLOWED_VOICES = {
     "Charon": "Gentle British Storyteller",
