@@ -210,3 +210,16 @@ test("illustrate-chapter validates spread_index bounds", async () => {
   );
   assert.equal(badSpread.status, 400);
 });
+
+test("buildStorySpreads handles quoted dialogue and title abbreviations without mid-name breaks", () => {
+  const chapters = [
+    {
+      title: "Tea with Mr. Badger",
+      text: '"Look at that glow!" said Pippa. Mr. Badger smiled warmly by the door. "Shall we follow the lantern?" he asked. Together they stepped into the garden.',
+    },
+  ];
+  const spreads = buildStorySpreads(chapters);
+  assert.equal(spreads.length, 2);
+  assert.ok(!spreads[0].text.endsWith("Mr."));
+  assert.match(spreads[0].text, /Mr\. Badger/);
+});

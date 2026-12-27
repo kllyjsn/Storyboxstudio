@@ -392,7 +392,20 @@ export function buildStorySpreads(chapters) {
   chapters.forEach((chapter, chapterIndex) => {
     const chapterTitle = cleanText(chapter?.title, 100) || `Chapter ${chapterIndex + 1}`;
     const text = cleanText(chapter?.text, 12000);
-    const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+    const splitSentences = (raw) => {
+      const parts = [];
+      let current = "";
+      for (const token of raw.split(/\s+/).filter(Boolean)) {
+        current = current ? `${current} ${token}` : token;
+        if (/[.!?]["”’'\])]*$/.test(token) && !/^(Mr|Mrs|Ms|Dr|Prof|St|Sr|Jr)\.$/i.test(token)) {
+          parts.push(current);
+          current = "";
+        }
+      }
+      if (current) parts.push(current);
+      return parts;
+    };
+    const sentences = splitSentences(text);
     const parts = Math.max(1, Math.min(desiredPerChapter[chapterIndex], sentences.length || 1));
     const segments = [];
     if (parts === 1 || sentences.length <= 1) {
@@ -455,7 +468,7 @@ export function buildIllustrationPrompt({
   const opening = chapters[0] || chapter;
   const safeOpening = cleanText(opening.text, 280);
   const safeChapterTitle = cleanText(spread ? spread.chapterTitle : chapter.title, 100);
-  const safeExcerpt = cleanText(spread ? spread.text : chapter.text, 500);
+  const safeExcerpt = cleanText(spread ? spread.text : chapter.text, 1200);
   const safeVisualBible = cleanText(visualBible, 600);
   const continuity = safeVisualBible
     ? `Parent-approved visual continuity guide: ${safeVisualBible}`

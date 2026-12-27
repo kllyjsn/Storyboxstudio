@@ -91,24 +91,44 @@ async function useIllustrationStore(mode, operation) {
   });
 }
 
-const illustrationKey = (storyId, index) => `${storyId}:${index}`;
+const illustrationKey = (storyId, index, layout = "spreads") =>
+  layout === "chapters" ? `${storyId}:${index}` : `${storyId}:spread:${index}`;
 
-const saveLocalIllustration = (storyId, index, blob, provenance = null) =>
+const saveLocalIllustration = (storyId, index, blob, provenance = null, layout = "spreads") =>
   useIllustrationStore("readwrite", (store) =>
     store.put(
       provenance ? { blob, ...provenance } : blob,
-      illustrationKey(storyId, index)
+      illustrationKey(storyId, index, layout)
     )
   );
 
-const getLocalIllustration = async (storyId, index) => {
+const getLocalIllustration = async (storyId, index, layout = "spreads") => {
   const record = await useIllustrationStore("readonly", (store) =>
-    store.get(illustrationKey(storyId, index))
+    store.get(illustrationKey(storyId, index, layout))
   );
   if (!record) return null;
   if (record instanceof Blob) return record;
   return record.blob instanceof Blob ? record.blob : null;
 };
+
+function getStoryDisplaySpreads(story) {
+  if (!story?.chapters?.length) return { layout: "spreads", spreads: [] };
+  if (story.hasIllustrations && story.illustrationLayout !== "spreads") {
+    return {
+      layout: "chapters",
+      spreads: story.chapters.map((chapter, index) => ({
+        index,
+        total: story.chapters.length,
+        chapterIndex: index,
+        chapterTitle: chapter.title || `Chapter ${index + 1}`,
+        sceneInChapter: 0,
+        scenesInChapter: 1,
+        text: chapter.text || "",
+      })),
+    };
+  }
+  return { layout: "spreads", spreads: buildStorySpreads(story.chapters) };
+}
 
 function buildStorySpreads(chapters) {
   if (!Array.isArray(chapters) || chapters.length === 0) return [];
@@ -130,7 +150,20 @@ function buildStorySpreads(chapters) {
   chapters.forEach((chapter, chapterIndex) => {
     const chapterTitle = clean(chapter?.title, 100) || `Chapter ${chapterIndex + 1}`;
     const text = clean(chapter?.text, 12000);
-    const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+    const splitSentences = (raw) => {
+      const parts = [];
+      let current = "";
+      for (const token of raw.split(/\s+/).filter(Boolean)) {
+        current = current ? `${current} ${token}` : token;
+        if (/[.!?]["”’'\])]*$/.test(token) && !/^(Mr|Mrs|Ms|Dr|Prof|St|Sr|Jr)\.$/i.test(token)) {
+          parts.push(current);
+          current = "";
+        }
+      }
+      if (current) parts.push(current);
+      return parts;
+    };
+    const sentences = splitSentences(text);
     const parts = Math.max(1, Math.min(desiredPerChapter[chapterIndex], sentences.length || 1));
     const segments = [];
     if (parts === 1 || sentences.length <= 1) {
@@ -174,9 +207,9 @@ function buildStorySpreads(chapters) {
   return spreads.map((spread) => ({ ...spread, total: spreads.length }));
 }
 
-async function getStoryIllustrations(storyId, count) {
+async function getStoryIllustrations(storyId, count, layout = "spreads") {
   const results = await Promise.all(
-    Array.from({ length: count }, (_, index) => getLocalIllustration(storyId, index).catch(() => null))
+    Array.from({ length: count }, (_, index) => getLocalIllustration(storyId, index, layout).catch(() => null))
   );
   return results;
 }
@@ -560,17 +593,19 @@ async function renderPreviewIllustrations(story) {
   previewIllustrationUrls.clear();
   const strip = $("#illustration-strip");
   strip.innerHTML = "";
-  const spreads = buildStorySpreads(story?.chapters || []);
+  const painting = state.illustratingStory?.id === story?.id;
+  const { layout, spreads } = painting
+    ? { layout: "spreads", spreads: buildStorySpreads(story?.chapters || []) }
+    : getStoryDisplaySpreads(story);
   if (!story || !spreads.length) {
     strip.classList.add("hidden");
     $("#approve-illustrations-button").classList.add("hidden");
     $("#watch-storybook-button").classList.add("hidden");
     return 0;
   }
-  const blobs = await getStoryIllustrations(story.id, spreads.length);
+  const blobs = await getStoryIllustrations(story.id, spreads.length, layout);
   if (renderId !== previewIllustrationRenderId || state.currentStory?.id !== story.id) return 0;
   const paintedCount = blobs.filter(Boolean).length;
-  const painting = state.illustratingStory?.id === story.id;
   if (!paintedCount && !painting) {
     strip.classList.add("hidden");
     $("#approve-illustrations-button").classList.add("hidden");
@@ -606,7 +641,10 @@ async function renderPreviewIllustrations(story) {
     img.alt = `Scene ${index + 1}: ${spread.chapterTitle} watercolor illustration`;
     const label = document.createElement("span");
     label.textContent = `${index + 1}. Ch. ${spread.chapterIndex + 1} · ${spread.chapterTitle}`;
-    tile.append(img, label);
+    const excerpt = document.createElement("small");
+    excerpt.className = "illustration-excerpt";
+    excerpt.textContent = spread.text.length > 105 ? `${spread.text.slice(0, 102).trim()}…` : spread.text;
+    tile.append(img, label, excerpt);
     strip.append(tile);
   });
   strip.classList.remove("hidden");
@@ -827,6 +865,7 @@ async function mergeCloudStories(cloudStories, cloudOwner) {
         approvalToken: cloudStory.approvalToken || (sameContent ? localStory.approvalToken : null),
         hasAudio: cloudStory.hasAudio === true || (sameContent && localStory?.hasAudio === true),
         hasIllustrations: sameContent && localStory?.hasIllustrations === true,
+        illustrationLayout: sameContent ? localStory?.illustrationLayout : undefined,
         illustrationsApproved: sameContent && localStory?.illustrationsApproved === true,
       });
     }
@@ -1104,6 +1143,7 @@ $("#approve-button").addEventListener("click", async () => {
       approvalToken: result.approval_token,
       hasAudio: hasSameStoryContent(story, savedStory) && savedStory.hasAudio === true,
       hasIllustrations: hasSameStoryContent(story, savedStory) && savedStory.hasIllustrations === true,
+      illustrationLayout: hasSameStoryContent(story, savedStory) ? savedStory.illustrationLayout : undefined,
       illustrationsApproved:
         hasSameStoryContent(story, savedStory) && savedStory.illustrationsApproved === true,
     };
@@ -1287,10 +1327,11 @@ $("#illustrate-button").addEventListener("click", async () => {
         const rawBlob = await response.blob();
         const storedBlob = await compressIllustrationBlob(rawBlob);
         if (!isSameApprovedStory(state.currentStory, story)) return;
-        await saveLocalIllustration(story.id, index, storedBlob, provenance);
+        await saveLocalIllustration(story.id, index, storedBlob, provenance, "spreads");
         state.currentStory = saveStory({
           ...state.currentStory,
           hasIllustrations: true,
+          illustrationLayout: "spreads",
           illustrationsApproved: false,
         });
         painted += 1;
@@ -1323,8 +1364,8 @@ $("#illustrate-button").addEventListener("click", async () => {
 $("#approve-illustrations-button").addEventListener("click", async () => {
   const story = state.currentStory;
   if (!story?.approved || !story.hasIllustrations) return;
-  const spreads = buildStorySpreads(story.chapters);
-  const illustrations = await getStoryIllustrations(story.id, spreads.length);
+  const { layout, spreads } = getStoryDisplaySpreads(story);
+  const illustrations = await getStoryIllustrations(story.id, spreads.length, layout);
   if (illustrations.some((blob) => !blob)) {
     setStatus(
       $("#illustration-status"),
@@ -1428,8 +1469,8 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
 async function openStorybookModal(story, startIndex = 0, triggerElement = null) {
   closeStorybookModal();
   modalTrigger = triggerElement;
-  const spreads = buildStorySpreads(story.chapters);
-  const blobs = await getStoryIllustrations(story.id, spreads.length);
+  const { layout, spreads } = getStoryDisplaySpreads(story);
+  const blobs = await getStoryIllustrations(story.id, spreads.length, layout);
   const urls = blobs.map((blob) => {
     if (!blob) return null;
     const url = URL.createObjectURL(blob);
