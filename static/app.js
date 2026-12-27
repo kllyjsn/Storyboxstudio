@@ -6734,6 +6734,7 @@ $("#playlist-sleep-timer")?.addEventListener("change", (event) => {
 
 const PWA_INSTALL_DISMISSED_KEY = "storybox-pwa-banner-dismissed";
 let activeMediaSessionSource = null;
+let activeMediaSessionAudio = null;
 let deferredPwaInstallPrompt = null;
 
 function setMediaSessionAction(action, handler) {
@@ -6782,6 +6783,7 @@ function setMediaSessionPlaybackState(source, playbackState) {
 function clearMediaSession(source = null) {
   if (source && activeMediaSessionSource && activeMediaSessionSource !== source) return;
   activeMediaSessionSource = null;
+  activeMediaSessionAudio = null;
   if (typeof navigator === "undefined" || !("mediaSession" in navigator)) return;
   try {
     navigator.mediaSession.playbackState = "none";
@@ -6802,7 +6804,13 @@ function syncMediaSession({
   onNext = null,
 }) {
   if (typeof navigator === "undefined" || !("mediaSession" in navigator) || !audio) return;
+  if (activeMediaSessionAudio && activeMediaSessionAudio !== audio && !activeMediaSessionAudio.paused) {
+    try {
+      activeMediaSessionAudio.pause();
+    } catch {}
+  }
   activeMediaSessionSource = source;
+  activeMediaSessionAudio = audio;
   try {
     if (typeof MediaMetadata === "function") {
       navigator.mediaSession.metadata = new MediaMetadata({
