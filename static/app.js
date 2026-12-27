@@ -1343,7 +1343,8 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
     const audio = $("#storybook-audio");
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
       const starts = chapterStartTimes(story.chapters, audio.duration);
-      audio.currentTime = starts[clamped] || 0;
+      const target = clamped === 0 ? 0 : Math.min(Math.max(0, audio.duration - 0.05), (starts[clamped] || 0) + 0.05);
+      audio.currentTime = target;
     }
   }
 
@@ -1419,7 +1420,8 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null) 
     const seekToStart = () => {
       if (!modalState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
       const starts = chapterStartTimes(story.chapters, audio.duration);
-      audio.currentTime = starts[modalState.index] || 0;
+      const target = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
+      audio.currentTime = target;
     };
     if (audio.readyState >= 1) seekToStart();
     else audio.addEventListener("loadedmetadata", seekToStart, { once: true });
@@ -1518,7 +1520,7 @@ $("#storybook-play").addEventListener("click", async () => {
     const audio = $("#storybook-audio");
     if (audio.currentTime === 0 && modalState.index > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
       const starts = chapterStartTimes(modalState.story.chapters, audio.duration);
-      audio.currentTime = starts[modalState.index] || 0;
+      audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
     }
     try {
       await audio.play();
@@ -1544,11 +1546,11 @@ $("#storybook-play").addEventListener("click", async () => {
 $("#storybook-audio").addEventListener("timeupdate", () => {
   if (!modalState || !modalState.hasAudio) return;
   const audio = $("#storybook-audio");
-  if (!Number.isFinite(audio.duration) || audio.duration <= 0) return;
+  if (audio.paused || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
   const starts = chapterStartTimes(modalState.story.chapters, audio.duration);
   let active = 0;
   for (let i = 0; i < starts.length; i += 1) {
-    if (audio.currentTime >= starts[i]) active = i;
+    if (audio.currentTime + 0.04 >= starts[i]) active = i;
   }
   if (active !== modalState.index) renderStorybookChapter(active);
 });
