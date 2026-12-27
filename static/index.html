@@ -16,9 +16,11 @@
   <meta name="twitter:description" content="Turn your family's ideas into original watercolor picture books, warm narrated audio, and animated shorts. Parent-controlled and private.">
   <meta name="twitter:image" content="https://storybox-studio.netlify.app/art/storybox-preview-poster.jpg">
   <title>Storybox Studio — Original Stories, Picture Books &amp; Audio for Kids</title>
+  <link rel="icon" href="/art/characters/lumi.webp" type="image/webp">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
   <header class="site-header">
     <a class="brand" href="/" aria-label="Storybox Studio home">
       <span class="brand-mark" aria-hidden="true">
@@ -43,7 +45,7 @@
     </div>
   </header>
 
-  <main>
+  <main id="main-content" tabindex="-1">
     <section class="view active" data-view="create">
       <div class="hero">
         <div class="hero-copy">
@@ -96,6 +98,32 @@
               <p>A few details are plenty. Use a nickname, not a full name.</p>
             </div>
           </div>
+          <section class="first-story-guide" id="first-story-guide" aria-labelledby="first-story-guide-title">
+            <ol class="first-story-steps" aria-label="First story steps">
+              <li class="active" data-first-story-step="spark"><span>1</span>Pick a spark</li>
+              <li data-first-story-step="review"><span>2</span>Review the draft</li>
+              <li data-first-story-step="keep"><span>3</span>Approve and keep</li>
+            </ol>
+            <div class="first-story-guide-copy">
+              <p class="eyebrow">New here? Start in seconds</p>
+              <h3 id="first-story-guide-title">Choose a story spark</h3>
+              <p>We will fill in a safe starting point. Change anything before creating it.</p>
+            </div>
+            <div class="story-spark-grid">
+              <button type="button" class="story-spark" data-story-spark="moon">
+                <strong>Moonlight rescue</strong>
+                <span>A cozy animal adventure</span>
+              </button>
+              <button type="button" class="story-spark" data-story-spark="garden">
+                <strong>Secret garden</strong>
+                <span>A gentle friendship tale</span>
+              </button>
+              <button type="button" class="story-spark" data-story-spark="space">
+                <strong>Kind robot</strong>
+                <span>A playful space story</span>
+              </button>
+            </div>
+          </section>
           <div class="saved-preferences-panel" id="saved-preferences-panel" hidden>
             <div>
               <strong>Ready for another story?</strong>
@@ -187,9 +215,17 @@
             <div class="creation-studio-copy">
               <strong id="creation-studio-title">Mixing story colors…</strong>
               <p id="creation-studio-detail">Turning your family setup into an original story world.</p>
-              <div class="studio-steps" aria-hidden="true">
-                <span class="active"></span><span></span><span></span><span></span>
+              <div class="studio-steps" id="generation-progress" role="progressbar" aria-label="Story creation progress" aria-valuemin="0" aria-valuemax="4" aria-valuenow="0">
+                <span class="current"></span><span></span><span></span><span></span>
               </div>
+            </div>
+          </div>
+          <div class="generation-recovery" id="generation-recovery" hidden>
+            <strong>Your details are still here.</strong>
+            <p>Try again now, or adjust the story ingredients first.</p>
+            <div>
+              <button type="button" class="secondary-button compact" id="retry-generation">Try again</button>
+              <button type="button" class="text-button" id="edit-generation-details">Edit details</button>
             </div>
           </div>
           <p class="form-note">Story generation can make mistakes. Parent review is always required.</p>
@@ -220,6 +256,15 @@
             <button type="button" class="primary-button" id="approve-button">Approve story</button>
             <button type="button" class="text-button danger" id="discard-draft-button">Discard draft</button>
             <div class="status" id="approval-status" role="status" aria-live="polite"></div>
+            <section class="story-feedback hidden" id="story-feedback" aria-labelledby="story-feedback-title">
+              <strong id="story-feedback-title">How did this story turn out?</strong>
+              <p>One anonymous tap helps improve Storybox. No story text is sent.</p>
+              <div class="story-feedback-actions">
+                <button type="button" class="secondary-button compact" data-story-feedback="positive">Loved it</button>
+                <button type="button" class="text-button" data-story-feedback="negative">Needs work</button>
+              </div>
+              <p class="status" id="story-feedback-status" role="status" aria-live="polite"></p>
+            </section>
             <div class="narration-box">
               <div>
                 <h3>Choose a narrator</h3>
