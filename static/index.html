@@ -3,8 +3,19 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Create original, narrated stories for the audio player your child already loves.">
-  <title>Storybox Studio</title>
+  <meta name="description" content="Create original bedtime stories, watercolor picture books, narrated audio, and animated shorts for your kids—private and parent-approved.">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="Storybox Studio">
+  <meta property="og:url" content="https://storybox-studio.netlify.app/">
+  <meta property="og:title" content="Storybox Studio — Original Stories, Picture Books &amp; Audio for Kids">
+  <meta property="og:description" content="Turn your family's ideas into original watercolor picture books, warm narrated audio, and animated shorts. Parent-controlled and private.">
+  <meta property="og:image" content="https://storybox-studio.netlify.app/art/storybox-preview-poster.jpg">
+  <meta property="og:image:alt" content="Watercolor storybook world from Storybox Studio">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="Storybox Studio — Original Stories, Picture Books &amp; Audio for Kids">
+  <meta name="twitter:description" content="Turn your family's ideas into original watercolor picture books, warm narrated audio, and animated shorts. Parent-controlled and private.">
+  <meta name="twitter:image" content="https://storybox-studio.netlify.app/art/storybox-preview-poster.jpg">
+  <title>Storybox Studio — Original Stories, Picture Books &amp; Audio for Kids</title>
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -91,6 +102,13 @@
               <p>Your family setup is filled in. Make a fresh story, or change any detail below first.</p>
             </div>
             <button class="secondary-button compact" id="generate-another" type="button">Make another story</button>
+          </div>
+          <div class="sequel-banner hidden" id="sequel-banner" role="status" aria-live="polite">
+            <div>
+              <strong id="sequel-banner-title">Writing Part 2</strong>
+              <p id="sequel-banner-detail">Carrying over your cast, visual watercolor guide, and what happened in Part 1.</p>
+            </div>
+            <button class="text-button" id="clear-sequel-button" type="button">Start fresh instead</button>
           </div>
 
           <div class="form-grid">
@@ -425,6 +443,36 @@
         </div>
       </div>
       <div class="status" id="library-export-status" role="status" aria-live="polite"></div>
+      <div class="bedtime-playlist-panel hidden" id="bedtime-playlist-panel" aria-label="Bedtime audio playlist">
+        <div class="bedtime-playlist-header">
+          <div>
+            <span class="bedtime-eyebrow">Bedtime &amp; car rides</span>
+            <h2 id="playlist-now-playing">Bedtime Audio Playlist</h2>
+            <p id="playlist-meta">Play your family's narrated stories back-to-back with a gentle fade-out sleep timer.</p>
+          </div>
+          <div class="bedtime-timer-group">
+            <label for="playlist-sleep-timer">Sleep timer</label>
+            <select id="playlist-sleep-timer">
+              <option value="off">Off</option>
+              <option value="end_of_story">End of this story</option>
+              <option value="15">15 minutes</option>
+              <option value="30">30 minutes</option>
+              <option value="45">45 minutes</option>
+            </select>
+            <span class="playlist-countdown hidden" id="playlist-countdown" role="status" aria-live="polite"></span>
+          </div>
+        </div>
+        <div class="playlist-controls">
+          <button type="button" class="secondary-button compact" id="playlist-prev-btn">Prev</button>
+          <button type="button" class="primary-button compact" id="playlist-play-btn">Play playlist</button>
+          <button type="button" class="secondary-button compact" id="playlist-next-btn">Next</button>
+          <div class="playlist-progress-wrap">
+            <input type="range" id="playlist-seek" min="0" max="100" value="0" aria-label="Playlist track position">
+            <span id="playlist-time-label">0:00 / 0:00</span>
+          </div>
+        </div>
+        <ol class="playlist-queue" id="playlist-queue"></ol>
+      </div>
       <div id="library-grid" class="library-grid"></div>
       <div id="empty-library" class="empty-state">
         <h2>No saved stories yet</h2>

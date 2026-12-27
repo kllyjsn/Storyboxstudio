@@ -14,6 +14,7 @@ const state = {
   youtubeFactoryCatalog: null,
   pendingFactoryVisualBible: "",
   pendingFactoryPresetSignature: "",
+  pendingSequel: null,
   characters: [],
   selectedCharacterIds: new Set(),
   pendingCharacterPortraitBlob: null,
@@ -1823,6 +1824,7 @@ $("#story-form").addEventListener("submit", async (event) => {
   const selectedCharacters = getSelectedCastCharacters();
   const castPromptSummary = composeSelectedCharactersPrompt(selectedCharacters, form.get("characters"));
   const castVisualBible = composeSelectedCharactersVisualBible(selectedCharacters);
+  const activeSequel = state.pendingSequel;
   const payload = {
     nickname: form.get("nickname"),
     age: form.get("age"),
@@ -1832,6 +1834,17 @@ $("#story-form").addEventListener("submit", async (event) => {
     mood: form.get("mood"),
     minutes: Number(form.get("minutes")),
     parent_confirmed: $("#parent-confirm").checked,
+    ...(activeSequel
+      ? {
+          series_context: {
+            series_title: activeSequel.seriesTitle,
+            part_number: activeSequel.partNumber,
+            prior_title: activeSequel.priorTitle,
+            prior_summary: activeSequel.priorSummary,
+            prior_visual_bible: activeSequel.priorVisualBible,
+          },
+        }
+      : {}),
   };
   const pendingDraft = getDraft();
   if (
@@ -1906,10 +1919,19 @@ $("#story-form").addEventListener("submit", async (event) => {
         state.pendingFactoryPresetSignature &&
         state.pendingFactoryPresetSignature === currentFactoryPresetSignature()
           ? state.pendingFactoryVisualBible
-          : [castVisualBible, result.visual_bible].filter(Boolean).join(" ").slice(0, 600),
+          : [castVisualBible, result.visual_bible || activeSequel?.priorVisualBible].filter(Boolean).join(" ").slice(0, 600),
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       nickname: payload.nickname || "",
+      characterIds: selectedCharacters.map((c) => c.id).slice(0, MAX_SELECTED_CAST_CHARACTERS),
+      ...(activeSequel
+        ? {
+            seriesId: activeSequel.seriesId,
+            seriesTitle: activeSequel.seriesTitle,
+            partNumber: activeSequel.partNumber,
+            parentStoryId: activeSequel.parentStoryId,
+          }
+        : {}),
       approved: false,
       approvalToken: null,
       hasIllustrations: false,
@@ -1917,6 +1939,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     };
     state.pendingFactoryVisualBible = "";
     state.pendingFactoryPresetSignature = "";
+    clearPendingSequel();
     const wasRepeat = state.repeatSubmission;
     state.repeatSubmission = false;
     trackPilotEvent("story_created");
@@ -2197,6 +2220,10 @@ $("#illustrate-button").addEventListener("click", async () => {
       .map((record, index) => (needsRefresh(record) ? index : null))
       .filter((index) => index !== null);
     let cursor = 0;
+    const characterReferences = await collectStoryCharacterReferences(story);
+    const lockLabel = characterReferences.length
+      ? ` · Visual Character Lock (${characterReferences.map((r) => r.name).join(", ")})`
+      : "";
 
     const paintNext = async () => {
       while (cursor < pending.length) {
@@ -2205,7 +2232,7 @@ $("#illustrate-button").addEventListener("click", async () => {
         if (!isSameApprovedStory(state.currentStory, story)) return;
         setStatus(
           status,
-          `Two watercolor brushes are working · ${painted} of ${spreads.length} scenes ready…`,
+          `Two watercolor brushes are working · ${painted} of ${spreads.length} scenes ready${lockLabel}…`,
           true
         );
         const response = await fetch("/api/illustrate-chapter", {
@@ -2218,6 +2245,7 @@ $("#illustrate-button").addEventListener("click", async () => {
             visual_bible: story.visual_bible || "",
             spread_index: index,
             approval_token: story.approvalToken,
+            ...(characterReferences.length ? { character_references: characterReferences } : {}),
           }),
         });
         if (!response.ok) {
@@ -3824,9 +3852,12 @@ async function renderLibrary() {
   const renderId = ++libraryRenderId;
   const stories = getVisibleStories();
   $("#empty-library").classList.toggle("hidden", stories.length > 0);
-  $("#library-grid").innerHTML = stories.map((story, index) => `
+  $("#library-grid").innerHTML = stories.map((story, index) => {
+    const nextPart = (Number(story.partNumber) || 1) + 1;
+    const inPlaylist = playlistState.queueIds.includes(story.id);
+    return `
     <article class="library-card">
-      <small>${story.estimated_minutes || 5} minute story</small>
+      <small>${story.estimated_minutes || 5} minute story${story.partNumber ? `<span class="series-pill">Part ${story.partNumber}</span>` : ""}</small>
       <h2>${escapeHtml(story.title)}</h2>
       <p>${escapeHtml(story.summary)}</p>
       ${story.hasAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
@@ -3835,11 +3866,27 @@ async function renderLibrary() {
         ${story.movieApproved === true ? `<button class="secondary-button compact" data-download-movie="${story.id}">Download</button>` : ""}
         ${story.movieApproved === true ? `<button class="secondary-button compact" data-share-movie="${story.id}">Share</button>` : ""}
         ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
+        ${story.approved === true ? `<button class="secondary-button compact" data-write-sequel="${story.id}">Write Part ${nextPart}</button>` : ""}
+        ${story.hasAudio ? `<button class="text-button" data-toggle-playlist="${story.id}">${inPlaylist ? "In playlist" : "+ Bedtime playlist"}</button>` : ""}
         <button class="text-button" data-open-story="${story.id}">Open story</button>
         <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
       </div>
     </article>
-  `).join("");
+  `;
+  }).join("");
+
+  $$("[data-write-sequel]").forEach((button) => button.addEventListener("click", () => {
+    const story = stories.find((item) => item.id === button.dataset.writeSequel);
+    if (story) startStorySequel(story);
+  }));
+
+  $$("[data-toggle-playlist]").forEach((button) => button.addEventListener("click", () => {
+    const storyId = button.dataset.togglePlaylist;
+    if (!storyId) return;
+    toggleStoryInPlaylist(storyId, stories);
+  }));
+
+  syncBedtimePlaylistPanel(stories);
 
   $$("[data-watch-movie]").forEach((button) => button.addEventListener("click", () => {
     const story = stories.find((item) => item.id === button.dataset.watchMovie);
@@ -4894,5 +4941,379 @@ async function initialize() {
       "Parent sign-in did not finish. Please try Parent sign in again.";
   }
 }
+
+/* Visual Character Lock, Story Series Sequels & Bedtime Audio Playlist */
+async function resizeBlobToPortraitDataUrl(blob, maxDim = 384) {
+  if (!blob) return "";
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const scale = Math.min(1, maxDim / Math.max(bitmap.width || 1, bitmap.height || 1));
+    const width = Math.max(64, Math.round(bitmap.width * scale));
+    const height = Math.max(64, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close?.();
+    const webpUrl = canvas.toDataURL("image/webp", 0.82);
+    if (/^data:image\/(png|jpeg|webp);base64,/.test(webpUrl)) return webpUrl;
+    return canvas.toDataURL("image/jpeg", 0.84);
+  } catch {
+    return "";
+  }
+}
+
+async function collectStoryCharacterReferences(story) {
+  const allChars = getAllCastableCharacters();
+  const ids = Array.isArray(story?.characterIds) && story.characterIds.length
+    ? story.characterIds
+    : [...state.selectedCharacterIds];
+  if (!ids.length) return [];
+  const chosen = ids
+    .map((id) => allChars.find((c) => c.id === id))
+    .filter(Boolean)
+    .slice(0, MAX_SELECTED_CAST_CHARACTERS);
+  const refs = [];
+  for (const character of chosen) {
+    try {
+      let blob = null;
+      if (!character.isStarter) {
+        blob = await getLocalCharacterPortrait(character.id).catch(() => null);
+      }
+      if (!blob && character.portraitUrl && /^\/art\/characters\/[a-z0-9_-]+\.(?:webp|png|jpe?g)$/i.test(character.portraitUrl)) {
+        const res = await fetch(character.portraitUrl);
+        if (res.ok) blob = await res.blob();
+      }
+      if (!blob) continue;
+      const dataUrl = await resizeBlobToPortraitDataUrl(blob, 384);
+      if (dataUrl) {
+        refs.push({ name: character.name, image_data_url: dataUrl });
+      }
+    } catch {
+      // Skip unavailable portrait and continue
+    }
+  }
+  return refs;
+}
+
+function renderSequelBanner() {
+  const banner = $("#sequel-banner");
+  if (!banner) return;
+  const seq = state.pendingSequel;
+  if (!seq) {
+    banner.classList.add("hidden");
+    return;
+  }
+  banner.classList.remove("hidden");
+  const titleEl = $("#sequel-banner-title");
+  const detailEl = $("#sequel-banner-detail");
+  if (titleEl) titleEl.textContent = `Writing Part ${seq.partNumber} of "${seq.seriesTitle}"`;
+  if (detailEl) {
+    detailEl.textContent = `Carrying over your cast, watercolor guide, and what happened in "${seq.priorTitle}". Type the new adventure below!`;
+  }
+}
+
+function clearPendingSequel() {
+  state.pendingSequel = null;
+  renderSequelBanner();
+}
+
+function startStorySequel(story) {
+  if (!story) return;
+  const nextPart = (Number(story.partNumber) || 1) + 1;
+  state.pendingSequel = {
+    seriesId: story.seriesId || story.id,
+    seriesTitle: story.seriesTitle || story.title || "Family Series",
+    partNumber: nextPart,
+    parentStoryId: story.id,
+    priorTitle: story.title || "",
+    priorSummary: story.summary || "",
+    priorVisualBible: story.visual_bible || "",
+  };
+  if (Array.isArray(story.characterIds) && story.characterIds.length) {
+    const validIds = new Set(getAllCastableCharacters().map((c) => c.id));
+    state.selectedCharacterIds = new Set(story.characterIds.filter((id) => validIds.has(id)).slice(0, MAX_SELECTED_CAST_CHARACTERS));
+    renderCreateCastPicker();
+    renderCharactersList();
+  }
+  if (story.nickname && $("#nickname")) $("#nickname").value = story.nickname;
+  if ($("#interests") && !$("#interests").value.trim()) {
+    $("#interests").value = `A brand-new Part ${nextPart} adventure continuing after "${story.title}"`;
+  }
+  renderSequelBanner();
+  showView("create");
+  $("#story-form")?.scrollIntoView({ behavior: "smooth", block: "start" });
+  $("#interests")?.focus();
+}
+
+$("#clear-sequel-button")?.addEventListener("click", clearPendingSequel);
+
+const playlistState = {
+  queueIds: [],
+  currentIndex: 0,
+  playing: false,
+  audio: null,
+  currentUrl: null,
+  sleepMode: "off",
+  sleepEndAt: 0,
+  sleepIntervalId: null,
+  fadingOut: false,
+};
+
+function formatPlaylistTime(sec) {
+  if (!Number.isFinite(sec) || sec < 0) return "0:00";
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  return `${m}:${String(s).padStart(2, "0")}`;
+}
+
+function stopPlaylistSleepTimer() {
+  if (playlistState.sleepIntervalId) {
+    window.clearInterval(playlistState.sleepIntervalId);
+    playlistState.sleepIntervalId = null;
+  }
+  playlistState.sleepEndAt = 0;
+  playlistState.fadingOut = false;
+  const badge = $("#playlist-countdown");
+  if (badge) {
+    badge.classList.add("hidden");
+    badge.textContent = "";
+  }
+}
+
+function startPlaylistSleepTimer(mode) {
+  stopPlaylistSleepTimer();
+  playlistState.sleepMode = mode || "off";
+  if (mode === "off") return;
+  const badge = $("#playlist-countdown");
+  if (mode === "end_of_story") {
+    if (badge) {
+      badge.textContent = "Stops after this story";
+      badge.classList.remove("hidden");
+    }
+    return;
+  }
+  const minutes = Number(mode);
+  if (!Number.isFinite(minutes) || minutes <= 0) return;
+  playlistState.sleepEndAt = Date.now() + minutes * 60 * 1000;
+  const tick = () => {
+    const remainingMs = playlistState.sleepEndAt - Date.now();
+    if (remainingMs <= 0) {
+      if (playlistState.audio) {
+        playlistState.audio.pause();
+        playlistState.audio.volume = 1;
+      }
+      playlistState.playing = false;
+      stopPlaylistSleepTimer();
+      const select = $("#playlist-sleep-timer");
+      if (select) select.value = "off";
+      playlistState.sleepMode = "off";
+      updatePlaylistTransportUi();
+      return;
+    }
+    if (remainingMs <= 8000 && playlistState.audio && !playlistState.audio.paused) {
+      playlistState.fadingOut = true;
+      playlistState.audio.volume = Math.max(0.02, remainingMs / 8000);
+    }
+    if (badge) {
+      badge.textContent = `Sleep: ${formatPlaylistTime(remainingMs / 1000)}`;
+      badge.classList.remove("hidden");
+    }
+  };
+  tick();
+  playlistState.sleepIntervalId = window.setInterval(tick, 250);
+}
+
+function ensurePlaylistAudio() {
+  if (playlistState.audio) return playlistState.audio;
+  const audio = new Audio();
+  audio.preload = "auto";
+  audio.addEventListener("timeupdate", () => {
+    const seek = $("#playlist-seek");
+    const label = $("#playlist-time-label");
+    if (seek && Number.isFinite(audio.duration) && audio.duration > 0) {
+      seek.value = String(Math.round((audio.currentTime / audio.duration) * 100));
+    }
+    if (label) {
+      label.textContent = `${formatPlaylistTime(audio.currentTime)} / ${formatPlaylistTime(audio.duration)}`;
+    }
+  });
+  audio.addEventListener("ended", () => {
+    if (playlistState.sleepMode === "end_of_story") {
+      playlistState.playing = false;
+      stopPlaylistSleepTimer();
+      const select = $("#playlist-sleep-timer");
+      if (select) select.value = "off";
+      playlistState.sleepMode = "off";
+      updatePlaylistTransportUi();
+      return;
+    }
+    if (playlistState.currentIndex + 1 < playlistState.queueIds.length) {
+      playPlaylistIndex(playlistState.currentIndex + 1);
+    } else {
+      playlistState.playing = false;
+      updatePlaylistTransportUi();
+    }
+  });
+  playlistState.audio = audio;
+  return audio;
+}
+
+function updatePlaylistTransportUi() {
+  const playBtn = $("#playlist-play-btn");
+  if (playBtn) playBtn.textContent = playlistState.playing ? "Pause" : "Play playlist";
+  const prevBtn = $("#playlist-prev-btn");
+  const nextBtn = $("#playlist-next-btn");
+  if (prevBtn) prevBtn.disabled = playlistState.queueIds.length <= 1;
+  if (nextBtn) nextBtn.disabled = playlistState.queueIds.length <= 1;
+  renderPlaylistQueueList();
+}
+
+function renderPlaylistQueueList() {
+  const listEl = $("#playlist-queue");
+  const titleEl = $("#playlist-now-playing");
+  if (!listEl) return;
+  const stories = getVisibleStories();
+  const validQueue = playlistState.queueIds
+    .map((id) => stories.find((s) => s.id === id && s.hasAudio))
+    .filter(Boolean);
+  playlistState.queueIds = validQueue.map((s) => s.id);
+  if (playlistState.currentIndex >= validQueue.length) playlistState.currentIndex = 0;
+  const currentStory = validQueue[playlistState.currentIndex];
+  if (titleEl) {
+    titleEl.textContent = currentStory
+      ? `${playlistState.playing ? "Now playing: " : ""}${currentStory.title}`
+      : "Bedtime Audio Playlist";
+  }
+  listEl.innerHTML = validQueue
+    .map(
+      (story, idx) => `
+      <li class="playlist-queue-item${idx === playlistState.currentIndex ? " active" : ""}">
+        <button type="button" class="playlist-queue-title" data-playlist-jump="${idx}">
+          ${idx + 1}. ${escapeHtml(story.title)} (${story.estimated_minutes || 5} min)
+        </button>
+        <button type="button" class="playlist-queue-remove" data-playlist-remove="${story.id}" aria-label="Remove ${escapeHtml(story.title)} from playlist">✕</button>
+      </li>`
+    )
+    .join("");
+  listEl.querySelectorAll("[data-playlist-jump]").forEach((btn) => {
+    btn.addEventListener("click", () => playPlaylistIndex(Number(btn.dataset.playlistJump)));
+  });
+  listEl.querySelectorAll("[data-playlist-remove]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const id = btn.dataset.playlistRemove;
+      playlistState.queueIds = playlistState.queueIds.filter((q) => q !== id);
+      renderPlaylistQueueList();
+      updateLibraryPlaylistButtons();
+    });
+  });
+}
+
+function updateLibraryPlaylistButtons() {
+  $$("[data-toggle-playlist]").forEach((btn) => {
+    const inQueue = playlistState.queueIds.includes(btn.dataset.togglePlaylist);
+    btn.textContent = inQueue ? "In playlist" : "+ Bedtime playlist";
+  });
+}
+
+function toggleStoryInPlaylist(storyId, stories) {
+  if (playlistState.queueIds.includes(storyId)) {
+    playlistState.queueIds = playlistState.queueIds.filter((id) => id !== storyId);
+  } else {
+    playlistState.queueIds.push(storyId);
+  }
+  syncBedtimePlaylistPanel(stories || getVisibleStories());
+  updateLibraryPlaylistButtons();
+}
+
+function syncBedtimePlaylistPanel(stories) {
+  const panel = $("#bedtime-playlist-panel");
+  if (!panel) return;
+  const audioStories = (stories || []).filter((s) => s.hasAudio);
+  if (!audioStories.length) {
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  if (!playlistState.queueIds.length) {
+    playlistState.queueIds = audioStories.map((s) => s.id);
+  } else {
+    const available = new Set(audioStories.map((s) => s.id));
+    playlistState.queueIds = playlistState.queueIds.filter((id) => available.has(id));
+  }
+  updatePlaylistTransportUi();
+}
+
+async function playPlaylistIndex(index) {
+  const stories = getVisibleStories();
+  if (!playlistState.queueIds.length) {
+    playlistState.queueIds = stories.filter((s) => s.hasAudio).map((s) => s.id);
+  }
+  if (!playlistState.queueIds.length) return;
+  const clamped = ((index % playlistState.queueIds.length) + playlistState.queueIds.length) % playlistState.queueIds.length;
+  playlistState.currentIndex = clamped;
+  const storyId = playlistState.queueIds[clamped];
+  const blob = await getStoryAudio(storyId).catch(() => null);
+  if (!blob) {
+    if (playlistState.queueIds.length > 1) {
+      playlistState.queueIds = playlistState.queueIds.filter((id) => id !== storyId);
+      return playPlaylistIndex(clamped);
+    }
+    return;
+  }
+  const audio = ensurePlaylistAudio();
+  if (playlistState.currentUrl) {
+    URL.revokeObjectURL(playlistState.currentUrl);
+    playlistState.currentUrl = null;
+  }
+  const url = URL.createObjectURL(blob);
+  playlistState.currentUrl = url;
+  audio.src = url;
+  audio.volume = 1;
+  try {
+    await audio.play();
+    playlistState.playing = true;
+    if (playlistState.sleepMode !== "off" && !playlistState.sleepEndAt) {
+      startPlaylistSleepTimer(playlistState.sleepMode);
+    }
+  } catch {
+    playlistState.playing = false;
+  }
+  updatePlaylistTransportUi();
+}
+
+$("#playlist-play-btn")?.addEventListener("click", async () => {
+  const audio = ensurePlaylistAudio();
+  if (playlistState.playing) {
+    audio.pause();
+    playlistState.playing = false;
+    updatePlaylistTransportUi();
+    return;
+  }
+  if (playlistState.currentUrl && audio.src) {
+    audio.volume = 1;
+    try {
+      await audio.play();
+      playlistState.playing = true;
+      updatePlaylistTransportUi();
+      return;
+    } catch {
+      // Reload track below
+    }
+  }
+  await playPlaylistIndex(playlistState.currentIndex);
+});
+
+$("#playlist-prev-btn")?.addEventListener("click", () => playPlaylistIndex(playlistState.currentIndex - 1));
+$("#playlist-next-btn")?.addEventListener("click", () => playPlaylistIndex(playlistState.currentIndex + 1));
+$("#playlist-seek")?.addEventListener("input", (event) => {
+  const audio = playlistState.audio;
+  if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+  audio.currentTime = (Number(event.target.value) / 100) * audio.duration;
+});
+$("#playlist-sleep-timer")?.addEventListener("change", (event) => {
+  startPlaylistSleepTimer(event.target.value);
+});
 
 initialize();

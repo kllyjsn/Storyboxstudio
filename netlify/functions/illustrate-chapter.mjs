@@ -10,6 +10,7 @@ import {
   normalizeStoryForNarration,
   openrouterIllustration,
   parseJsonBody,
+  sanitizeCharacterReferences,
   storyDigest,
   verifyApprovalToken,
 } from "../lib/storybox.mjs";
@@ -23,9 +24,10 @@ export default async (req, context) => {
     return jsonResponse({ error: "You have reached the hourly illustration limit. Try again later." }, 429);
   }
 
-  const parsed = await parseJsonBody(req);
+  const parsed = await parseJsonBody(req, 2 * 1024 * 1024);
   if (parsed.error) return parsed.error;
   const body = parsed.body || {};
+  const characterReferences = sanitizeCharacterReferences(body.character_references);
 
   let normalized;
   try {
@@ -88,7 +90,7 @@ export default async (req, context) => {
 
 Important: strictly no text, letters, signatures, or watermarks anywhere in the painting; keep characters completely original and gentle.`;
       try {
-        const rendered = await openrouterIllustration(renderPrompt);
+        const rendered = await openrouterIllustration(renderPrompt, { characterReferences });
         artifactReview = await moderateIllustrationArtifact(renderPrompt, rendered.bytes, rendered.mediaType);
         bytes = rendered.bytes;
         mediaType = rendered.mediaType;
@@ -118,6 +120,7 @@ Important: strictly no text, letters, signatures, or watermarks anywhere in the 
         "Cache-Control": "no-store",
         "X-Storybox-Image-Model": IMAGE_MODEL,
         "X-Storybox-Image-Aspect-Ratio": "16:9",
+        "X-Storybox-Character-Lock-Count": String(characterReferences.length),
         "X-Storybox-Story-Digest": digest,
         ...(illustrationToken ? { "X-Storybox-Illustration-Token": illustrationToken } : {}),
         "X-Storybox-Image-Prompt": Buffer.from(prompt, "utf8").toString("base64url"),
