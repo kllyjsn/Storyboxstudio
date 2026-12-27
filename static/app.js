@@ -1,15 +1,192 @@
 const state = {
   currentStory: null,
-  config: { voices: [] },
+  config: { voices: [], audioEnabled: false, illustrationsEnabled: false, accountEnabled: false },
+  configError: false,
+  account: null,
+  preferences: null,
+  cloudOwner: null,
+  cloudStories: new Map(),
   generating: false,
+  repeatSubmission: false,
   approvingStory: null,
   narratingStory: null,
+  illustratingStory: null,
   audioUrl: null,
+  cloudStoryIds: new Set(),
 };
 
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const editedStoryMessage = "Edits made. Approve again to save and create audio.";
+const AUDIO_DB_NAME = "storybox-audio";
+const AUDIO_STORE_NAME = "stories";
+const ILLUSTRATION_DB_NAME = "storybox-illustrations";
+const ILLUSTRATION_STORE_NAME = "chapters";
+const libraryAudioUrls = new Set();
+const previewIllustrationUrls = new Set();
+const modalIllustrationUrls = new Set();
+let libraryRenderId = 0;
+let previewIllustrationRenderId = 0;
+let modalAudioUrl = null;
+let modalTimer = null;
+let modalState = null;
+let modalTrigger = null;
+let writingStudioTimer = null;
+const DEVICE_PREFERENCES_KEY = "storybox-device-preferences";
+
+function openAudioDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(AUDIO_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(AUDIO_STORE_NAME)) {
+        request.result.createObjectStore(AUDIO_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function useAudioStore(mode, operation) {
+  const db = await openAudioDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(AUDIO_STORE_NAME, mode);
+    const request = operation(transaction.objectStore(AUDIO_STORE_NAME));
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    transaction.oncomplete = () => db.close();
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+const saveLocalStoryAudio = (storyId, blob) =>
+  useAudioStore("readwrite", (store) => store.put(blob, storyId));
+const getLocalStoryAudio = (storyId) =>
+  useAudioStore("readonly", (store) => store.get(storyId));
+const deleteLocalStoryAudio = (storyId) =>
+  useAudioStore("readwrite", (store) => store.delete(storyId));
+
+function openIllustrationDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(ILLUSTRATION_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(ILLUSTRATION_STORE_NAME)) {
+        request.result.createObjectStore(ILLUSTRATION_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function useIllustrationStore(mode, operation) {
+  const db = await openIllustrationDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(ILLUSTRATION_STORE_NAME, mode);
+    const request = operation(transaction.objectStore(ILLUSTRATION_STORE_NAME));
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    transaction.oncomplete = () => db.close();
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+const illustrationKey = (storyId, index) => `${storyId}:${index}`;
+
+const saveLocalIllustration = (storyId, index, blob, provenance = null) =>
+  useIllustrationStore("readwrite", (store) =>
+    store.put(
+      provenance ? { blob, ...provenance } : blob,
+      illustrationKey(storyId, index)
+    )
+  );
+
+const getLocalIllustration = async (storyId, index) => {
+  const record = await useIllustrationStore("readonly", (store) =>
+    store.get(illustrationKey(storyId, index))
+  );
+  if (!record) return null;
+  if (record instanceof Blob) return record;
+  return record.blob instanceof Blob ? record.blob : null;
+};
+
+async function getStoryIllustrations(storyId, count) {
+  const results = await Promise.all(
+    Array.from({ length: count }, (_, index) => getLocalIllustration(storyId, index).catch(() => null))
+  );
+  return results;
+}
+
+async function deleteLocalStoryIllustrations(storyId) {
+  const db = await openIllustrationDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(ILLUSTRATION_STORE_NAME, "readwrite");
+    const store = transaction.objectStore(ILLUSTRATION_STORE_NAME);
+    const prefix = `${storyId}:`;
+    const cursorRequest = store.openCursor();
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result;
+      if (!cursor) return;
+      if (typeof cursor.key === "string" && cursor.key.startsWith(prefix)) {
+        cursor.delete();
+      }
+      cursor.continue();
+    };
+    cursorRequest.onerror = () => reject(cursorRequest.error);
+    transaction.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+async function compressIllustrationBlob(blob) {
+  if (typeof createImageBitmap !== "function" || typeof document === "undefined") return blob;
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const maxWidth = 1280;
+    const scale = bitmap.width > maxWidth ? maxWidth / bitmap.width : 1;
+    const width = Math.max(1, Math.round(bitmap.width * scale));
+    const height = Math.max(1, Math.round(bitmap.height * scale));
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) {
+      bitmap.close();
+      return blob;
+    }
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close();
+    const compressed = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", 0.84));
+    return compressed && compressed.size > 0 && compressed.size < blob.size ? compressed : blob;
+  } catch {
+    return blob;
+  }
+}
+
+function decodeBase64UrlHeader(value, json = false) {
+  if (!value) return json ? null : "";
+  try {
+    const normalized = value.replaceAll("-", "+").replaceAll("_", "/");
+    const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+    const bytes = Uint8Array.from(atob(padded), (character) => character.charCodeAt(0));
+    const decoded = new TextDecoder().decode(bytes);
+    return json ? JSON.parse(decoded) : decoded;
+  } catch {
+    return json ? null : "";
+  }
+}
+
+function trackPilotEvent(eventName) {
+  return fetch("/api/pilot-metrics", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ event: eventName }),
+    keepalive: true,
+  }).catch(() => null);
+}
 
 function escapeHtml(value) {
   return String(value)
@@ -35,6 +212,131 @@ function setStatus(element, message, loading = false) {
   element.classList.toggle("loading", loading);
 }
 
+const writingStages = [
+  ["The watercolor studio is open…", "Your request is with the storyteller while colors drift across the page."],
+  ["Imagining gentle possibilities…", "The animated canvas keeps the wait playful; it is not a provider progress meter."],
+  ["Keeping the paper moving…", "Story generation is still running in the background."],
+  ["Still creating your original draft…", "Longer requests can take a little more time. The page will update when the draft returns."],
+];
+
+function showWritingStage(index) {
+  const stage = writingStages[Math.min(index, writingStages.length - 1)];
+  $("#creation-studio-title").textContent = stage[0];
+  $("#creation-studio-detail").textContent = stage[1];
+  $$("#creation-studio .studio-steps span").forEach((step, stepIndex) => {
+    step.classList.toggle("active", stepIndex === index);
+  });
+  setStatus($("#form-status"), `${stage[0]} ${stage[1]}`, true);
+}
+
+function startWritingStudio() {
+  if (writingStudioTimer) window.clearInterval(writingStudioTimer);
+  const studio = $("#creation-studio");
+  studio.hidden = false;
+  studio.setAttribute("aria-hidden", "false");
+  let index = 0;
+  showWritingStage(index);
+  writingStudioTimer = window.setInterval(() => {
+    index = Math.min(index + 1, writingStages.length - 1);
+    showWritingStage(index);
+  }, 3800);
+  $("#generate-button span:first-child").textContent = "Creating your story…";
+}
+
+function stopWritingStudio() {
+  if (writingStudioTimer) {
+    window.clearInterval(writingStudioTimer);
+    writingStudioTimer = null;
+  }
+  $("#creation-studio").hidden = true;
+  $("#creation-studio").setAttribute("aria-hidden", "true");
+  $("#generate-button span:first-child").textContent = "Create their story";
+}
+
+function preferencePayload(form = new FormData($("#story-form"))) {
+  return {
+    nickname: String(form.get("nickname") || ""),
+    age: String(form.get("age") || ""),
+    interests: String(form.get("interests") || ""),
+    characters: String(form.get("characters") || ""),
+    lesson: String(form.get("lesson") || ""),
+    mood: String(form.get("mood") || "gentle adventure"),
+    minutes: Number(form.get("minutes") || 5),
+  };
+}
+
+function applyPreferences(preferences) {
+  if (!preferences) return;
+  $("#nickname").value = preferences.nickname || "";
+  $("#age").value = preferences.age || "";
+  $("#interests").value = preferences.interests || "";
+  $("#characters").value = preferences.characters || "";
+  $("#lesson").value = preferences.lesson || "";
+  const mood = $(`input[name="mood"][value="${CSS.escape(preferences.mood || "")}"]`);
+  const minutes = $(`input[name="minutes"][value="${CSS.escape(String(preferences.minutes || ""))}"]`);
+  if (mood) mood.checked = true;
+  if (minutes) minutes.checked = true;
+  state.preferences = preferences;
+  $("#saved-preferences-panel").hidden = false;
+}
+
+function clearPreferenceFields() {
+  $("#nickname").value = "";
+  $("#age").value = "";
+  $("#interests").value = "";
+  $("#characters").value = "";
+  $("#lesson").value = "";
+  $('input[name="mood"][value="gentle adventure"]').checked = true;
+  $('input[name="minutes"][value="5"]').checked = true;
+}
+
+function loadDevicePreferences() {
+  try {
+    const preferences = JSON.parse(localStorage.getItem(DEVICE_PREFERENCES_KEY) || "null");
+    if (preferences) applyPreferences(preferences);
+  } catch {
+    localStorage.removeItem(DEVICE_PREFERENCES_KEY);
+  }
+}
+
+async function savePreferences(preferences, { cloud = Boolean(state.account) } = {}) {
+  state.preferences = preferences;
+  $("#saved-preferences-panel").hidden = false;
+  if (!state.account) {
+    localStorage.setItem(DEVICE_PREFERENCES_KEY, JSON.stringify(preferences));
+    return;
+  }
+  if (!cloud) return;
+  const response = await fetch("/api/preferences", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ preferences }),
+  });
+  if (!response.ok) throw new Error("Your story was created, but the family preferences could not be saved.");
+  const result = await response.json();
+  state.preferences = result.preferences;
+}
+
+async function loadCloudPreferences() {
+  let devicePreferences = null;
+  try {
+    devicePreferences = JSON.parse(localStorage.getItem(DEVICE_PREFERENCES_KEY) || "null");
+  } catch {
+    localStorage.removeItem(DEVICE_PREFERENCES_KEY);
+  }
+  state.preferences = null;
+  $("#saved-preferences-panel").hidden = true;
+  clearPreferenceFields();
+  const response = await fetch("/api/preferences");
+  if (!response.ok) {
+    if (devicePreferences) applyPreferences(devicePreferences);
+    return;
+  }
+  const result = await response.json();
+  if (result.preferences) applyPreferences(result.preferences);
+  else if (devicePreferences) applyPreferences(devicePreferences);
+}
+
 function getStories() {
   try {
     return JSON.parse(localStorage.getItem("storybox-stories") || "[]");
@@ -44,9 +346,111 @@ function getStories() {
 }
 
 function saveStory(story) {
-  const stories = getStories().filter((item) => item.id !== story.id);
-  stories.unshift(story);
-  localStorage.setItem("storybox-stories", JSON.stringify(stories.slice(0, 20)));
+  const savedStory = { ...story, updatedAt: new Date().toISOString() };
+  if (story._cloudOnly === true) {
+    const {
+      _cloudOnly,
+      _cloudOwner,
+      _deviceCopy,
+      ...deviceCopy
+    } = savedStory;
+    savedStory._deviceCopy = deviceCopy;
+  }
+  const stories = getStories().filter((item) => item.id !== savedStory.id);
+  stories.unshift(savedStory);
+  const retainedStories = stories.slice(0, 20);
+  localStorage.setItem("storybox-stories", JSON.stringify(retainedStories));
+  stories.slice(20).forEach((evictedStory) => {
+    deleteLocalStoryAudio(evictedStory.id).catch(() => {});
+    deleteLocalStoryIllustrations(evictedStory.id).catch(() => {});
+  });
+  return savedStory;
+}
+
+async function saveCloudStory(story) {
+  if (!state.account) return false;
+  const response = await fetch("/api/library", {
+    method: "PUT",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ story }),
+  });
+  if (!response.ok) {
+    const error = new Error("The story could not be saved to your family library.");
+    error.status = response.status;
+    throw error;
+  }
+  const result = await response.json();
+  return result.story;
+}
+
+async function deleteCloudStory(storyId) {
+  if (!state.account) return;
+  const response = await fetch(`/api/library?id=${encodeURIComponent(storyId)}`, { method: "DELETE" });
+  if (!response.ok) throw new Error("The story could not be deleted from your family library.");
+}
+
+async function deleteCloudAudio(storyId) {
+  if (!state.account) return;
+  await fetch(`/api/library-audio?id=${encodeURIComponent(storyId)}`, { method: "DELETE" });
+}
+
+async function uploadCloudAudio(story, blob) {
+  if (!state.account || !blob || !story?.approvalToken) return false;
+  const chunkSize = 3 * 1024 * 1024;
+  const total = Math.ceil(blob.size / chunkSize);
+  if (total < 1 || total > 10) throw new Error("This audio file is too large to sync.");
+  for (let part = 0; part < total; part += 1) {
+    const response = await fetch(
+      `/api/library-audio?id=${encodeURIComponent(story.id)}&part=${part}&total=${total}`,
+      {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "X-Storybox-Approval": story.approvalToken,
+        },
+        body: blob.slice(part * chunkSize, Math.min(blob.size, (part + 1) * chunkSize)),
+      }
+    );
+    if (!response.ok) throw new Error("The audio could not be added to your family library.");
+  }
+  const finish = await fetch(
+    `/api/library-audio?id=${encodeURIComponent(story.id)}&part=finish&total=${total}`,
+    {
+      method: "POST",
+      headers: { "X-Storybox-Approval": story.approvalToken },
+    }
+  );
+  if (!finish.ok) throw new Error("The audio could not be added to your family library.");
+  return true;
+}
+
+async function getStoryAudio(storyId) {
+  const localBlob = await getLocalStoryAudio(storyId);
+  if (localBlob || !state.account) return localBlob;
+  const response = await fetch(`/api/library-audio?id=${encodeURIComponent(storyId)}`);
+  if (!response.ok) return null;
+  const cloudBlob = await response.blob();
+  await saveLocalStoryAudio(storyId, cloudBlob).catch(() => {});
+  return cloudBlob;
+}
+
+async function deleteStoryAudio(storyId, cloud = false) {
+  await deleteLocalStoryAudio(storyId).catch(() => {});
+  if (cloud) await deleteCloudAudio(storyId).catch(() => {});
+}
+
+function hasSameStoryContent(left, right) {
+  return Boolean(left && right)
+    && left.id === right.id
+    && left.title === right.title
+    && (left.visual_bible || "") === (right.visual_bible || "")
+    && JSON.stringify(left.chapters) === JSON.stringify(right.chapters);
+}
+
+function isSameApprovedStory(left, right) {
+  return hasSameStoryContent(left, right)
+    && left.approved === true
+    && left.approvalToken === right.approvalToken;
 }
 
 function renderApproval(message, loading = false) {
@@ -57,8 +461,98 @@ function renderApproval(message, loading = false) {
   approveButton.classList.toggle("primary-button", !approved);
   approveButton.classList.toggle("secondary-button", Boolean(approved));
   approveButton.disabled = !story || state.generating || approved || state.approvingStory === story;
-  $("#narrate-button").disabled = !approved || state.generating || state.narratingStory === story;
+  const audioUnavailable = Boolean(state.config && state.config.audioEnabled === false);
+  $("#narrate-button").disabled = !approved || audioUnavailable || state.generating || Boolean(state.approvingStory) || state.narratingStory?.id === story?.id;
+  if (approved && audioUnavailable && !state.audioUrl) {
+    setStatus($("#audio-status"), "Audio narration is not enabled on this preview yet.");
+  }
+  const illustrationsUnavailable = state.config?.illustrationsEnabled !== true;
+  $("#illustrate-button").disabled =
+    !approved ||
+    illustrationsUnavailable ||
+    state.generating ||
+    Boolean(state.approvingStory) ||
+    state.illustratingStory?.id === story?.id;
+  if (approved && illustrationsUnavailable && !story?.hasIllustrations) {
+    setStatus($("#illustration-status"), "Story illustrations are not enabled on this preview yet.");
+  }
   if (message !== undefined) setStatus($("#approval-status"), message, loading);
+}
+
+function clearPreviewIllustrations() {
+  previewIllustrationUrls.forEach((url) => URL.revokeObjectURL(url));
+  previewIllustrationUrls.clear();
+  const strip = $("#illustration-strip");
+  strip.innerHTML = "";
+  strip.classList.add("hidden");
+  $("#approve-illustrations-button").classList.add("hidden");
+  $("#watch-storybook-button").classList.add("hidden");
+  setStatus($("#illustration-status"), "");
+}
+
+async function renderPreviewIllustrations(story) {
+  const renderId = ++previewIllustrationRenderId;
+  previewIllustrationUrls.forEach((url) => URL.revokeObjectURL(url));
+  previewIllustrationUrls.clear();
+  const strip = $("#illustration-strip");
+  strip.innerHTML = "";
+  if (!story || !story.chapters?.length) {
+    strip.classList.add("hidden");
+    $("#watch-storybook-button").classList.add("hidden");
+    return 0;
+  }
+  const blobs = await getStoryIllustrations(story.id, story.chapters.length);
+  if (renderId !== previewIllustrationRenderId || state.currentStory?.id !== story.id) return 0;
+  const paintedCount = blobs.filter(Boolean).length;
+  const painting = state.illustratingStory?.id === story.id;
+  if (!paintedCount && !painting) {
+    strip.classList.add("hidden");
+    $("#approve-illustrations-button").classList.add("hidden");
+    $("#watch-storybook-button").classList.add("hidden");
+    return 0;
+  }
+  blobs.forEach((blob, index) => {
+    if (!blob) {
+      if (painting) {
+        const placeholder = document.createElement("div");
+        placeholder.className = "painting-placeholder";
+        placeholder.setAttribute("aria-label", `Painting chapter ${index + 1}`);
+        const label = document.createElement("span");
+        label.textContent = `Painting chapter ${index + 1}…`;
+        placeholder.append(label);
+        strip.append(placeholder);
+      }
+      return;
+    }
+    const url = URL.createObjectURL(blob);
+    previewIllustrationUrls.add(url);
+    const artworkApproved = story.illustrationsApproved === true;
+    const tile = document.createElement(artworkApproved ? "button" : "figure");
+    if (artworkApproved) {
+      tile.type = "button";
+      tile.setAttribute("aria-label", `Watch from chapter ${index + 1}`);
+      tile.addEventListener("click", () => openStorybookModal(state.currentStory || story, index, tile));
+    }
+    tile.className = "illustration-thumb";
+    const img = document.createElement("img");
+    img.src = url;
+    img.alt = `${story.chapters[index]?.title || `Chapter ${index + 1}`} illustration`;
+    const label = document.createElement("span");
+    label.textContent = `${index + 1}. ${story.chapters[index]?.title || `Chapter ${index + 1}`}`;
+    tile.append(img, label);
+    strip.append(tile);
+  });
+  strip.classList.remove("hidden");
+  const complete = paintedCount === story.chapters.length;
+  $("#approve-illustrations-button").classList.toggle(
+    "hidden",
+    !complete || story.illustrationsApproved === true
+  );
+  $("#watch-storybook-button").classList.toggle(
+    "hidden",
+    !complete || story.illustrationsApproved !== true
+  );
+  return paintedCount;
 }
 
 function clearAudio() {
@@ -75,9 +569,29 @@ function clearAudio() {
   setStatus($("#audio-status"), "");
 }
 
-function invalidateApproval(message) {
-  state.currentStory = { ...state.currentStory, approved: false, approvalToken: null };
+function showAudio(blob, story, message = "Ready to listen. Play it here or download the WAV.") {
   clearAudio();
+  state.audioUrl = URL.createObjectURL(blob);
+  $("#audio-player").src = state.audioUrl;
+  const download = $("#download-audio-button");
+  download.href = state.audioUrl;
+  const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
+  download.download = `${filename}.wav`;
+  $("#audio-result").classList.remove("hidden");
+  setStatus($("#audio-status"), message);
+}
+
+function invalidateApproval(message) {
+  state.currentStory = {
+    ...state.currentStory,
+    approved: false,
+    approvalToken: null,
+    hasAudio: false,
+    hasIllustrations: false,
+    illustrationsApproved: false,
+  };
+  clearAudio();
+  clearPreviewIllustrations();
   renderApproval(message);
 }
 
@@ -85,12 +599,22 @@ function renderStory(story) {
   const approved = story.approved === true && typeof story.approvalToken === "string" && !!story.approvalToken;
   state.currentStory = { ...story, approved, approvalToken: approved ? story.approvalToken : null };
   clearAudio();
-  renderApproval(approved ? "Saved in My stories on this device." : "Review and approve this draft to save it and create audio.");
+  clearPreviewIllustrations();
+  renderApproval(approved
+    ? state.account
+      ? "Saved in your private family library."
+      : "Saved in My stories on this device."
+    : "Review and approve this draft to save it and create audio.");
   $("#empty-preview").classList.add("hidden");
   $("#story-preview").classList.remove("hidden");
   $("#story-title").value = story.title;
   $("#story-summary").textContent = story.summary;
+  $("#visual-bible").value = story.visual_bible || "";
   $("#parent-note").textContent = story.parent_note || "Review the full story before creating audio.";
+  $("#visual-bible").oninput = (event) => {
+    state.currentStory.visual_bible = event.target.value;
+    invalidateApproval(editedStoryMessage);
+  };
   $("#chapter-list").innerHTML = story.chapters.map((chapter, index) => `
     <article class="chapter open">
       <button type="button" aria-expanded="true">
@@ -129,6 +653,26 @@ function renderStory(story) {
       button.querySelector(".toggle").textContent = open ? "−" : "+";
     });
   });
+
+  if (story.hasAudio) {
+    getStoryAudio(story.id).then((blob) => {
+      if (blob && state.currentStory?.id === story.id && state.currentStory.hasAudio) {
+        showAudio(blob, state.currentStory, "Saved audio is ready to play or download.");
+      }
+    }).catch(() => {
+      if (state.currentStory?.id === story.id) {
+        setStatus($("#audio-status"), "Saved audio could not be opened on this device.");
+      }
+    });
+  }
+
+  if (story.hasIllustrations) {
+    renderPreviewIllustrations(story).then((count) => {
+      if (count > 0 && state.currentStory?.id === story.id) {
+        setStatus($("#illustration-status"), `${count} chapter illustration${count === 1 ? "" : "s"} ready to watch.`);
+      }
+    }).catch(() => {});
+  }
 }
 
 $("#story-title").addEventListener("input", (event) => {
@@ -139,17 +683,273 @@ $("#story-title").addEventListener("input", (event) => {
 async function loadConfig() {
   try {
     const response = await fetch("/api/config");
+    if (!response.ok) throw new Error("Configuration unavailable.");
     state.config = await response.json();
+    state.configError = false;
     $("#voice-select").innerHTML = state.config.voices.map((voice) =>
       `<option value="${escapeHtml(voice.id)}">${escapeHtml(voice.id)} · ${escapeHtml(voice.description)}</option>`
     ).join("");
   } catch {
+    state.configError = true;
+    state.config = {
+      voices: [{ id: "Kore", description: "Warm and reassuring" }],
+      audioEnabled: false,
+      illustrationsEnabled: false,
+      accountEnabled: false,
+    };
     $("#voice-select").innerHTML = '<option value="Kore">Kore · Warm and reassuring</option>';
+  } finally {
+    renderApproval();
   }
 }
 
+async function accountFingerprint(accountId) {
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(accountId));
+  return [...new Uint8Array(digest)]
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+async function removeCloudOnlyStories(keepOwner = null) {
+  const stories = getStories();
+  const cloudOnlyStories = stories.filter(
+    (story) => story._cloudOnly === true && story._cloudOwner !== keepOwner
+  );
+  if (!cloudOnlyStories.length) return;
+  const retainedStories = stories.flatMap((story) =>
+    story._cloudOnly === true
+      ? story._deviceCopy
+        ? [story._deviceCopy]
+        : []
+      : [story]
+  );
+  localStorage.setItem(
+    "storybox-stories",
+    JSON.stringify(retainedStories)
+  );
+  await Promise.all([
+    ...cloudOnlyStories
+      .filter((story) => !story._deviceCopy?.hasAudio || !hasSameStoryContent(story, story._deviceCopy))
+      .map((story) => deleteLocalStoryAudio(story.id).catch(() => {})),
+    ...cloudOnlyStories
+      .filter((story) => !story._deviceCopy?.hasIllustrations || !hasSameStoryContent(story, story._deviceCopy))
+      .map((story) => deleteLocalStoryIllustrations(story.id).catch(() => {})),
+  ]);
+}
+
+async function mergeCloudStories(cloudStories, cloudOwner) {
+  const stories = new Map(getStories().map((story) => [story.id, story]));
+  state.cloudStoryIds = new Set(cloudStories.map((story) => story.id));
+  state.cloudStories = new Map(cloudStories.map((story) => [story.id, story]));
+  const staleAudioIds = [];
+  cloudStories.forEach((cloudStory) => {
+    const localStory = stories.get(cloudStory.id);
+    const localUpdated = localStory?.updatedAt || localStory?.createdAt || "";
+    const cloudUpdated = cloudStory.updatedAt || cloudStory.createdAt || "";
+    if (!localStory || cloudUpdated >= localUpdated) {
+      const sameContent = hasSameStoryContent(localStory, cloudStory);
+      if (localStory?.hasAudio && !sameContent) staleAudioIds.push(cloudStory.id);
+      if (localStory?._cloudOnly === true && !localStory?._deviceCopy && localStory?.hasIllustrations && !sameContent) {
+        deleteLocalStoryIllustrations(cloudStory.id).catch(() => {});
+      }
+      stories.set(cloudStory.id, {
+        ...cloudStory,
+        _cloudOnly: true,
+        _cloudOwner: cloudOwner,
+        _deviceCopy: localStory?._cloudOnly ? localStory._deviceCopy : localStory,
+        approvalToken: cloudStory.approvalToken || (sameContent ? localStory.approvalToken : null),
+        hasAudio: cloudStory.hasAudio === true || (sameContent && localStory?.hasAudio === true),
+        hasIllustrations: sameContent && localStory?.hasIllustrations === true,
+        illustrationsApproved: sameContent && localStory?.illustrationsApproved === true,
+      });
+    }
+  });
+  const merged = [...stories.values()]
+    .sort((left, right) =>
+      String(right.updatedAt || right.createdAt).localeCompare(String(left.updatedAt || left.createdAt))
+    )
+    .slice(0, 20);
+  localStorage.setItem("storybox-stories", JSON.stringify(merged));
+  await Promise.all(staleAudioIds.map((storyId) => deleteLocalStoryAudio(storyId).catch(() => {})));
+}
+
+function renderAccount() {
+  const controls = $("#account-controls");
+  controls.hidden = !state.config.accountEnabled;
+  if (!state.config.accountEnabled) return;
+  const signedIn = Boolean(state.account);
+  $("#sign-in-link").hidden = signedIn;
+  $("#account-name").hidden = !signedIn;
+  $("#sign-out-form").hidden = !signedIn;
+  $("#cloud-library-panel").classList.toggle("hidden", !signedIn);
+  $("#account-name").textContent = signedIn
+    ? state.account.firstName || state.account.email
+    : "";
+  $("#library-description").textContent = signedIn
+    ? "Your private family library is available on every device where you sign in."
+    : "Approved stories are saved on this device. Sign in as a parent to use them across devices.";
+}
+
+async function loadAccount() {
+  state.cloudStoryIds = new Set();
+  state.cloudStories = new Map();
+  if (!state.config.accountEnabled) {
+    if (!state.configError) await removeCloudOnlyStories();
+    renderAccount();
+    if (state.configError) {
+      $("#library-description").textContent =
+        "Parent accounts could not be checked. Showing the last stories saved on this device.";
+    }
+    return;
+  }
+  let accountError = false;
+  try {
+    const response = await fetch("/api/account");
+    if (!response.ok) throw new Error("Account unavailable.");
+    const result = await response.json();
+    state.account = result.authenticated ? result.user : null;
+    if (state.account) {
+      const cloudOwner = await accountFingerprint(state.account.id);
+      state.cloudOwner = cloudOwner;
+      await removeCloudOnlyStories(cloudOwner);
+      const libraryResponse = await fetch("/api/library");
+      if (libraryResponse.ok) {
+        const library = await libraryResponse.json();
+        await removeCloudOnlyStories();
+        await mergeCloudStories(library.stories || [], cloudOwner);
+      } else {
+        $("#cloud-library-status").textContent =
+          "The cloud library could not be refreshed. Showing the last copy saved on this device.";
+      }
+      await loadCloudPreferences();
+    } else {
+      state.cloudOwner = null;
+      await removeCloudOnlyStories();
+    }
+  } catch {
+    accountError = true;
+  }
+  renderAccount();
+  if (accountError) {
+    $("#library-description").textContent =
+      "Parent account and cloud library could not be refreshed. Showing the last stories saved on this device.";
+  }
+}
+
+$("#sync-device-stories").addEventListener("click", async () => {
+  if (!state.account) return;
+  const stories = getStories().filter((story) => {
+    const cloudStory = state.cloudStories.get(story.id);
+    if (!cloudStory) return true;
+    if (!hasSameStoryContent(story, cloudStory)) return false;
+    const localUpdated = story.updatedAt || story.createdAt || "";
+    const cloudUpdated = cloudStory.updatedAt || cloudStory.createdAt || "";
+    return localUpdated > cloudUpdated || (story.hasAudio === true && cloudStory.hasAudio !== true);
+  });
+  const status = $("#cloud-library-status");
+  if (!stories.length) {
+    status.textContent = "There are no device-only stories to add yet.";
+    return;
+  }
+  if (!window.confirm(`Add ${stories.length} saved ${stories.length === 1 ? "story" : "stories"} from this device to your private family library?`)) return;
+  status.textContent = "Adding this device's stories…";
+  let added = 0;
+  let needsApproval = 0;
+  let failed = 0;
+  for (const story of stories) {
+    try {
+      const audio = story.hasAudio ? await getLocalStoryAudio(story.id).catch(() => null) : null;
+      let cloudStory = await saveCloudStory({ ...story, hasAudio: false });
+      if (audio) await uploadCloudAudio(story, audio);
+      cloudStory = await saveCloudStory({ ...story, hasAudio: Boolean(audio) });
+      state.cloudStoryIds.add(story.id);
+      state.cloudStories.set(story.id, cloudStory);
+      added += 1;
+    } catch (error) {
+      if (error.status === 403) {
+        const updatedStories = getStories().map((item) =>
+          item.id === story.id
+            ? { ...item, approved: false, approvalToken: null }
+            : item
+        );
+        localStorage.setItem("storybox-stories", JSON.stringify(updatedStories));
+        if (state.currentStory?.id === story.id) {
+          state.currentStory = { ...state.currentStory, approved: false, approvalToken: null };
+          renderApproval("Approval expired. Review and approve this story again before adding it.");
+        }
+        needsApproval += 1;
+      } else {
+        failed += 1;
+      }
+    }
+  }
+  await renderLibrary();
+  if (needsApproval) {
+    status.textContent = `${added} added. ${needsApproval} ${needsApproval === 1 ? "story needs" : "stories need"} renewed parent approval before syncing.`;
+  } else if (failed) {
+    status.textContent = `${added} added. ${failed} could not be added; please try again.`;
+  } else {
+    status.textContent = "This device's stories and saved audio are now in your private family library.";
+  }
+});
+
+$("#generate-another").addEventListener("click", () => {
+  if (!$("#parent-confirm").checked) {
+    setStatus($("#form-status"), "Confirm that you are the parent or guardian, then make another story.");
+    $("#parent-confirm").focus();
+    $("#parent-confirm").scrollIntoView({ behavior: "smooth", block: "center" });
+    return;
+  }
+  state.repeatSubmission = true;
+  $("#story-form").requestSubmit();
+});
+
+$("#export-library").addEventListener("click", () => {
+  const stories = getStories().map(({
+    approvalToken,
+    _cloudOnly,
+    _deviceCopy,
+    _familyPreferences,
+    ...story
+  }) => story);
+  const exportBlob = new Blob([JSON.stringify({ exportedAt: new Date().toISOString(), stories }, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(exportBlob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = "storybox-family-library.json";
+  link.click();
+  URL.revokeObjectURL(url);
+});
+
+$("#delete-cloud-library").addEventListener("click", async () => {
+  if (state.generating) {
+    $("#cloud-library-status").textContent =
+      "Wait for the current story to finish before deleting the cloud library.";
+    return;
+  }
+  if (!state.account || !window.confirm("Delete every cloud story, audio file, and saved family setup? Story copies saved on this device will remain.")) return;
+  const status = $("#cloud-library-status");
+  status.textContent = "Deleting cloud library…";
+  const response = await fetch("/api/library", { method: "DELETE" });
+  if (response.ok) {
+    await removeCloudOnlyStories();
+    state.cloudStoryIds = new Set();
+    state.cloudStories = new Map();
+    state.preferences = null;
+    $("#saved-preferences-panel").hidden = true;
+    clearPreferenceFields();
+    await renderLibrary();
+    status.textContent = "Cloud library and saved family setup deleted. Stories saved on this device remain here.";
+  } else {
+    status.textContent = "The cloud library could not be deleted. Please try again.";
+  }
+});
+
 $("#story-form").addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (state.generating) return;
   const form = new FormData(event.currentTarget);
   const button = $("#generate-button");
   const status = $("#form-status");
@@ -163,11 +963,10 @@ $("#story-form").addEventListener("submit", async (event) => {
     minutes: Number(form.get("minutes")),
     parent_confirmed: $("#parent-confirm").checked,
   };
-
   button.disabled = true;
   state.generating = true;
+  startWritingStudio();
   if (state.currentStory) invalidateApproval("Approve the draft before saving or creating audio.");
-  setStatus(status, "Writing an original story. This usually takes under a minute…", true);
 
   try {
     const response = await fetch("/api/generate-story", {
@@ -177,6 +976,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     });
     const result = await response.json();
     if (!response.ok) throw new Error(result.error || "We could not create that story.");
+    const storyPreferences = preferencePayload(form);
     const story = {
       ...result,
       id: crypto.randomUUID(),
@@ -184,15 +984,28 @@ $("#story-form").addEventListener("submit", async (event) => {
       nickname: payload.nickname || "",
       approved: false,
       approvalToken: null,
+      hasIllustrations: false,
+      _familyPreferences: state.account ? storyPreferences : undefined,
     };
+    const wasRepeat = state.repeatSubmission;
+    state.repeatSubmission = false;
+    trackPilotEvent("story_created");
+    if (wasRepeat) trackPilotEvent("story_repeated");
     renderStory(story);
-    setStatus(status, "Draft ready. Review every chapter, then approve the story.");
+    try {
+      await savePreferences(storyPreferences, { cloud: false });
+      setStatus(status, "Draft ready. Review every chapter, then approve the story.");
+    } catch (error) {
+      setStatus(status, `Draft ready, but your family setup was not saved. ${error.message}`);
+    }
     if (window.innerWidth < 900) $("#preview-panel").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
     setStatus(status, error.message);
   } finally {
     state.generating = false;
+    state.repeatSubmission = false;
     button.disabled = false;
+    stopWritingStudio();
     renderApproval();
   }
 });
@@ -206,15 +1019,63 @@ $("#approve-button").addEventListener("click", async () => {
     const response = await fetch("/api/approve-story", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ title: story.title, chapters: story.chapters, parent_confirmed: true }),
+      body: JSON.stringify({
+        title: story.title,
+        chapters: story.chapters,
+        visual_bible: story.visual_bible || "",
+        parent_confirmed: true,
+      }),
     });
     const result = await response.json();
     if (state.currentStory !== story) return;
     if (!response.ok || !result.approval_token) throw new Error(result.error || "We could not approve the story.");
-    const approvedStory = { ...story, approved: true, approvalToken: result.approval_token };
-    saveStory(approvedStory);
-    state.currentStory = approvedStory;
-    renderApproval("Approved and saved in My stories on this device.");
+    const savedStory = getStories().find((item) => item.id === story.id);
+    const contentChanged = Boolean(savedStory) && !hasSameStoryContent(story, savedStory);
+    const approvedStory = {
+      ...story,
+      approved: true,
+      approvalToken: result.approval_token,
+      hasAudio: hasSameStoryContent(story, savedStory) && savedStory.hasAudio === true,
+      hasIllustrations: hasSameStoryContent(story, savedStory) && savedStory.hasIllustrations === true,
+      illustrationsApproved:
+        hasSameStoryContent(story, savedStory) && savedStory.illustrationsApproved === true,
+    };
+    state.currentStory = saveStory(approvedStory);
+    const approvedForSave = structuredClone(state.currentStory);
+    trackPilotEvent("story_approved");
+    if (state.account) {
+      try {
+        await saveCloudStory(approvedForSave);
+        let cleanApprovedStory = approvedForSave;
+        if (story._familyPreferences) {
+          await savePreferences(story._familyPreferences, { cloud: true });
+          const { _familyPreferences, ...approvedWithoutSetup } = approvedForSave;
+          const currentSavedStory = getStories().find((item) => item.id === approvedForSave.id);
+          if (
+            currentSavedStory &&
+            currentSavedStory.updatedAt === approvedForSave.updatedAt &&
+            isSameApprovedStory(currentSavedStory, approvedForSave)
+          ) {
+            cleanApprovedStory = saveStory(approvedWithoutSetup);
+          }
+        }
+        if (isSameApprovedStory(state.currentStory, approvedForSave)) {
+          state.currentStory = cleanApprovedStory;
+          renderApproval("Approved and saved in your private family library.");
+        }
+        state.cloudStoryIds.add(story.id);
+      } catch {
+        if (isSameApprovedStory(state.currentStory, approvedForSave)) {
+          renderApproval("Approved and saved on this device, but the family library could not be updated.");
+        }
+      }
+    } else {
+      renderApproval("Approved and saved in My stories on this device.");
+    }
+    if (contentChanged) {
+      await deleteStoryAudio(story.id, true).catch(() => {});
+      await deleteLocalStoryIllustrations(story.id).catch(() => {});
+    }
   } catch (error) {
     if (state.currentStory === story) renderApproval(error.message);
   } finally {
@@ -224,8 +1085,9 @@ $("#approve-button").addEventListener("click", async () => {
 });
 
 $("#narrate-button").addEventListener("click", async () => {
-  const story = state.currentStory;
-  if (!story?.approved || state.generating || state.narratingStory === story) return;
+  const activeStory = state.currentStory;
+  if (!activeStory?.approved || state.generating || state.narratingStory?.id === activeStory.id) return;
+  const story = structuredClone(activeStory);
   const status = $("#audio-status");
   state.narratingStory = story;
   clearAudio();
@@ -239,13 +1101,15 @@ $("#narrate-button").addEventListener("click", async () => {
       body: JSON.stringify({
         title: story.title,
         chapters: story.chapters,
+        visual_bible: story.visual_bible || "",
         approval_token: story.approvalToken,
         voice: $("#voice-select").value,
+        story_id: story.id,
       }),
     });
     if (!response.ok) {
       const result = await response.json();
-      if (state.currentStory !== story) return;
+      if (!isSameApprovedStory(state.currentStory, story)) return;
       if (response.status === 403) {
         invalidateApproval(result.error || "Please approve the story again.");
         return;
@@ -253,40 +1117,513 @@ $("#narrate-button").addEventListener("click", async () => {
       throw new Error(result.error || "We could not create the audio.");
     }
     const blob = await response.blob();
-    if (state.currentStory !== story) return;
-    state.audioUrl = URL.createObjectURL(blob);
-    $("#audio-player").src = state.audioUrl;
-    const download = $("#download-audio-button");
-    download.href = state.audioUrl;
-    const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
-    download.download = `${filename}.wav`;
-    $("#audio-result").classList.remove("hidden");
-    setStatus(status, "Ready to listen. Play it here or download the WAV.");
+    if (!isSameApprovedStory(state.currentStory, story)) return;
+    trackPilotEvent("audio_created");
+    showAudio(blob, state.currentStory);
+    try {
+      await saveLocalStoryAudio(story.id, blob);
+    } catch {
+      if (isSameApprovedStory(state.currentStory, story)) {
+        setStatus(status, "Ready to listen and download, but this browser could not save the audio in My stories.");
+      }
+      return;
+    }
+    if (!isSameApprovedStory(state.currentStory, story)) {
+      const savedStory = getStories().find((item) => item.id === story.id);
+      if (isSameApprovedStory(savedStory, story)) {
+        const updatedStory = saveStory({ ...savedStory, hasAudio: true });
+        await saveCloudStory(updatedStory).catch(() => {});
+      } else {
+        await deleteStoryAudio(story.id, true).catch(() => {});
+      }
+      return;
+    }
+    const storyWithAudio = { ...state.currentStory, hasAudio: true };
+    state.currentStory = saveStory(storyWithAudio);
+    let message = "Ready to listen. Play it here or from My stories, or download the WAV.";
+    if (state.account) {
+      try {
+        await saveCloudStory(state.currentStory);
+        state.cloudStoryIds.add(story.id);
+      } catch {
+        message = "Ready to listen and saved on this device, but the family library could not be updated.";
+      }
+    }
+    showAudio(blob, storyWithAudio, message);
   } catch (error) {
-    if (state.currentStory === story) setStatus(status, error.message);
+    if (state.currentStory?.id === story.id) setStatus(status, error.message);
   } finally {
-    if (state.narratingStory === story) state.narratingStory = null;
+    if (state.narratingStory?.id === story.id) state.narratingStory = null;
     renderApproval();
   }
 });
 
-function renderLibrary() {
-  const stories = getStories();
+$("#illustrate-button").addEventListener("click", async () => {
+  const activeStory = state.currentStory;
+  if (!activeStory?.approved || state.generating || state.illustratingStory?.id === activeStory.id) return;
+  const story = structuredClone(activeStory);
+  const status = $("#illustration-status");
+  state.illustratingStory = story;
+  renderApproval();
+  await renderPreviewIllustrations(state.currentStory);
+  const controller = new AbortController();
+
+  try {
+    const existing = await getStoryIllustrations(story.id, story.chapters.length);
+    let painted = existing.filter(Boolean).length;
+    const pending = existing
+      .map((blob, index) => (blob ? null : index))
+      .filter((index) => index !== null);
+    let cursor = 0;
+
+    const paintNext = async () => {
+      while (cursor < pending.length) {
+        const index = pending[cursor];
+        cursor += 1;
+        if (!isSameApprovedStory(state.currentStory, story)) return;
+        setStatus(
+          status,
+          `Two watercolor brushes are working · ${painted} of ${story.chapters.length} scenes ready…`,
+          true
+        );
+        const response = await fetch("/api/illustrate-chapter", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            title: story.title,
+            chapters: story.chapters,
+            visual_bible: story.visual_bible || "",
+            chapter_index: index,
+            approval_token: story.approvalToken,
+          }),
+        });
+        if (!response.ok) {
+          const result = await response.json().catch(() => ({}));
+          if (!isSameApprovedStory(state.currentStory, story)) return;
+          if (response.status === 403) {
+            invalidateApproval(result.error || "Please approve the story again.");
+            return;
+          }
+          throw new Error(result.error || "We could not paint that chapter illustration.");
+        }
+        const provenance = {
+          model: response.headers.get("X-Storybox-Image-Model") || "",
+          aspectRatio: response.headers.get("X-Storybox-Image-Aspect-Ratio") || "16:9",
+          storyDigest: response.headers.get("X-Storybox-Story-Digest") || "",
+          prompt: decodeBase64UrlHeader(response.headers.get("X-Storybox-Image-Prompt")),
+          inputReview: decodeBase64UrlHeader(response.headers.get("X-Storybox-Input-Review"), true),
+          artifactReview: decodeBase64UrlHeader(response.headers.get("X-Storybox-Artifact-Review"), true),
+          createdAt: new Date().toISOString(),
+        };
+        const rawBlob = await response.blob();
+        const storedBlob = await compressIllustrationBlob(rawBlob);
+        if (!isSameApprovedStory(state.currentStory, story)) return;
+        await saveLocalIllustration(story.id, index, storedBlob, provenance);
+        state.currentStory = saveStory({
+          ...state.currentStory,
+          hasIllustrations: true,
+          illustrationsApproved: false,
+        });
+        painted += 1;
+        await renderPreviewIllustrations(state.currentStory);
+      }
+    };
+
+    const brushCount = Math.min(2, Math.max(1, pending.length));
+    await Promise.all(Array.from({ length: brushCount }, () => paintNext()));
+    if (!isSameApprovedStory(state.currentStory, story)) return;
+    await renderPreviewIllustrations(state.currentStory);
+    setStatus(
+      status,
+      `All ${painted} chapter paintings are ready. Review each scene, then approve the artwork.`
+    );
+  } catch (error) {
+    controller.abort();
+    if (error.name !== "AbortError" && state.currentStory?.id === story.id) {
+      setStatus(status, error.message);
+    }
+  } finally {
+    if (state.illustratingStory?.id === story.id) state.illustratingStory = null;
+    if (state.currentStory?.id === story.id) {
+      await renderPreviewIllustrations(state.currentStory);
+    }
+    renderApproval();
+  }
+});
+
+$("#approve-illustrations-button").addEventListener("click", async () => {
+  const story = state.currentStory;
+  if (!story?.approved || !story.hasIllustrations) return;
+  const illustrations = await getStoryIllustrations(story.id, story.chapters.length);
+  if (illustrations.some((blob) => !blob)) {
+    setStatus(
+      $("#illustration-status"),
+      "Finish every chapter painting before approving the artwork."
+    );
+    return;
+  }
+  state.currentStory = saveStory({ ...story, illustrationsApproved: true });
+  trackPilotEvent("storybook_illustrated");
+  await renderPreviewIllustrations(state.currentStory);
+  setStatus(
+    $("#illustration-status"),
+    "Chapter artwork approved. Watch the animated storybook when you’re ready."
+  );
+});
+
+$("#watch-storybook-button").addEventListener("click", (event) => {
+  if (state.currentStory) openStorybookModal(state.currentStory, 0, event.currentTarget);
+});
+
+function chapterStartTimes(chapters, duration) {
+  const weights = chapters.map((chapter) => Math.max(20, (chapter.title?.length || 0) + (chapter.text?.length || 0)));
+  const total = weights.reduce((sum, w) => sum + w, 0) || 1;
+  let elapsed = 0;
+  return weights.map((weight) => {
+    const start = elapsed;
+    elapsed += (weight / total) * duration;
+    return start;
+  });
+}
+
+function stopStorybookAutoAdvance() {
+  if (modalTimer) {
+    clearInterval(modalTimer);
+    modalTimer = null;
+  }
+}
+
+function setStorybookPlaying(playing) {
+  if (!modalState) return;
+  modalState.playing = playing;
+  $("#storybook-play").textContent = playing ? "Pause" : "Play";
+  $("#storybook-image").classList.toggle("paused", !playing);
+}
+
+function renderStorybookChapter(index, { seekAudio = false } = {}) {
+  if (!modalState) return;
+  const { story, urls } = modalState;
+  const clamped = Math.max(0, Math.min(story.chapters.length - 1, index));
+  modalState.index = clamped;
+  const chapter = story.chapters[clamped];
+  $("#storybook-chapter-label").textContent = `Chapter ${clamped + 1} of ${story.chapters.length}`;
+  $("#storybook-caption-title").textContent = chapter.title || `Chapter ${clamped + 1}`;
+  $("#storybook-caption-text").textContent = chapter.text || "";
+  $("#storybook-prev").disabled = clamped === 0;
+  $("#storybook-next").disabled = clamped === story.chapters.length - 1;
+
+  $$("#storybook-dots .storybook-dot").forEach((dot, dotIndex) => {
+    dot.setAttribute("aria-selected", String(dotIndex === clamped));
+  });
+
+  const img = $("#storybook-image");
+  const fallback = $("#storybook-fallback");
+  const url = urls[clamped];
+  if (url) {
+    fallback.classList.add("hidden");
+    img.classList.remove("hidden");
+    if (img.src !== url) {
+      img.classList.add("fading");
+      window.setTimeout(() => {
+        if (!modalState || modalState.index !== clamped) return;
+        img.src = url;
+        img.alt = `${chapter.title || `Chapter ${clamped + 1}`} watercolor illustration`;
+        img.className = `storybook-image motion-${clamped % 4}${modalState.playing ? "" : " paused"}`;
+      }, 120);
+    } else {
+      img.className = `storybook-image motion-${clamped % 4}${modalState.playing ? "" : " paused"}`;
+    }
+  } else {
+    img.classList.add("hidden");
+    fallback.classList.remove("hidden");
+  }
+
+  if (seekAudio && modalState.hasAudio) {
+    const audio = $("#storybook-audio");
+    if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      const starts = chapterStartTimes(story.chapters, audio.duration);
+      const target = clamped === 0 ? 0 : Math.min(Math.max(0, audio.duration - 0.05), (starts[clamped] || 0) + 0.05);
+      audio.currentTime = target;
+    }
+  }
+
+  if (clamped === story.chapters.length - 1 && !modalState.completedTracked) {
+    modalState.completedTracked = true;
+    trackPilotEvent("storybook_completed");
+  }
+}
+
+async function openStorybookModal(story, startIndex = 0, triggerElement = null) {
+  closeStorybookModal();
+  modalTrigger = triggerElement;
+  const blobs = await getStoryIllustrations(story.id, story.chapters.length);
+  const urls = blobs.map((blob) => {
+    if (!blob) return null;
+    const url = URL.createObjectURL(blob);
+    modalIllustrationUrls.add(url);
+    return url;
+  });
+
+  let audioBlob = null;
+  if (story.hasAudio) {
+    audioBlob = await getStoryAudio(story.id).catch(() => null);
+  }
+  const audio = $("#storybook-audio");
+  if (audioBlob) {
+    modalAudioUrl = URL.createObjectURL(audioBlob);
+    audio.src = modalAudioUrl;
+    audio.load();
+  } else {
+    audio.removeAttribute("src");
+    audio.load();
+  }
+
+  modalState = {
+    story,
+    urls,
+    index: startIndex,
+    playing: false,
+    hasAudio: Boolean(audioBlob),
+    completedTracked: false,
+  };
+
+  $("#storybook-title").textContent = story.title;
+  $("#storybook-dots").innerHTML = story.chapters.map((_, i) => `
+    <button type="button" class="storybook-dot" role="tab" aria-selected="false" data-storybook-dot="${i}">
+      Chapter ${i + 1}
+    </button>
+  `).join("");
+  $$("#storybook-dots .storybook-dot").forEach((dot) => {
+    dot.addEventListener("click", () => {
+      renderStorybookChapter(Number(dot.dataset.storybookDot), { seekAudio: true });
+    });
+  });
+
+  $("#storybook-caption").classList.remove("hidden");
+  $("#toggle-captions").textContent = "Hide text";
+  const alreadyVoted = localStorage.getItem("storybox-video-vote") === "1";
+  $("#video-interest-yes").disabled = alreadyVoted;
+  $("#video-interest-no").disabled = alreadyVoted;
+  setStatus(
+    $("#video-interest-status"),
+    alreadyVoted ? "Thanks — your free pilot vote has already been counted on this browser." : ""
+  );
+  setStatus(
+    $("#storybook-status"),
+    modalState.hasAudio
+      ? "Synced with your saved narration. Press Play to watch and listen together."
+      : "Read-aloud picture book mode. Press Play for gentle page turns, or add narration in Create."
+  );
+
+  if (modalState.hasAudio && startIndex > 0) {
+    const seekToStart = () => {
+      if (!modalState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+      const starts = chapterStartTimes(story.chapters, audio.duration);
+      const target = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
+      audio.currentTime = target;
+    };
+    if (audio.readyState >= 1) seekToStart();
+    else audio.addEventListener("loadedmetadata", seekToStart, { once: true });
+  }
+
+  setBackgroundInert(true);
+  $("#storybook-modal").classList.remove("hidden");
+  document.body.style.overflow = "hidden";
+  renderStorybookChapter(startIndex);
+  $("#close-storybook").focus();
+}
+
+function setBackgroundInert(isInert) {
+  ["header", "main", "footer"].forEach((selector) => {
+    const element = $(selector);
+    if (element) element.inert = isInert;
+  });
+}
+
+function closeStorybookModal() {
+  stopStorybookAutoAdvance();
+  const audio = $("#storybook-audio");
+  if (audio) {
+    audio.pause();
+    audio.removeAttribute("src");
+    audio.load();
+  }
+  if (modalAudioUrl) {
+    URL.revokeObjectURL(modalAudioUrl);
+    modalAudioUrl = null;
+  }
+  modalIllustrationUrls.forEach((url) => URL.revokeObjectURL(url));
+  modalIllustrationUrls.clear();
+  modalState = null;
+  $("#storybook-modal").classList.add("hidden");
+  setBackgroundInert(false);
+  document.body.style.overflow = "";
+  if (modalTrigger && typeof modalTrigger.focus === "function") {
+    modalTrigger.focus();
+  }
+  modalTrigger = null;
+}
+
+$("#close-storybook").addEventListener("click", closeStorybookModal);
+$("#storybook-modal").addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) closeStorybookModal();
+});
+document.addEventListener("keydown", (event) => {
+  if (!modalState) return;
+  if (event.key === "Escape") {
+    closeStorybookModal();
+    return;
+  }
+  if (event.key === "Tab") {
+    const focusable = [
+      ...$("#storybook-modal").querySelectorAll(
+        'button:not([disabled]):not(.hidden), [href], [tabindex]:not([tabindex="-1"])'
+      ),
+    ].filter((el) => el.offsetParent !== null);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      first.focus();
+    }
+    return;
+  }
+  if (event.key === "ArrowLeft") renderStorybookChapter(modalState.index - 1, { seekAudio: true });
+  if (event.key === "ArrowRight") renderStorybookChapter(modalState.index + 1, { seekAudio: true });
+});
+
+$("#storybook-prev").addEventListener("click", () => {
+  if (modalState) renderStorybookChapter(modalState.index - 1, { seekAudio: true });
+});
+$("#storybook-next").addEventListener("click", () => {
+  if (modalState) renderStorybookChapter(modalState.index + 1, { seekAudio: true });
+});
+$("#toggle-captions").addEventListener("click", () => {
+  const hidden = $("#storybook-caption").classList.toggle("hidden");
+  $("#toggle-captions").textContent = hidden ? "Show text" : "Hide text";
+});
+
+$("#storybook-play").addEventListener("click", async () => {
+  if (!modalState) return;
+  if (modalState.playing) {
+    stopStorybookAutoAdvance();
+    if (modalState.hasAudio) $("#storybook-audio").pause();
+    setStorybookPlaying(false);
+    return;
+  }
+  if (modalState.hasAudio) {
+    const audio = $("#storybook-audio");
+    if (audio.currentTime === 0 && modalState.index > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
+      const starts = chapterStartTimes(modalState.story.chapters, audio.duration);
+      audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
+    }
+    try {
+      await audio.play();
+      setStorybookPlaying(true);
+    } catch {
+      setStatus($("#storybook-status"), "Playback could not start automatically. Press Play again.");
+    }
+  } else {
+    setStorybookPlaying(true);
+    stopStorybookAutoAdvance();
+    modalTimer = window.setInterval(() => {
+      if (!modalState || !modalState.playing) return;
+      if (modalState.index < modalState.story.chapters.length - 1) {
+        renderStorybookChapter(modalState.index + 1);
+      } else {
+        stopStorybookAutoAdvance();
+        setStorybookPlaying(false);
+      }
+    }, 10000);
+  }
+});
+
+$("#storybook-audio").addEventListener("timeupdate", () => {
+  if (!modalState || !modalState.hasAudio) return;
+  const audio = $("#storybook-audio");
+  if (audio.paused || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+  const starts = chapterStartTimes(modalState.story.chapters, audio.duration);
+  let active = 0;
+  for (let i = 0; i < starts.length; i += 1) {
+    if (audio.currentTime + 0.04 >= starts[i]) active = i;
+  }
+  if (active !== modalState.index) renderStorybookChapter(active);
+});
+
+$("#storybook-audio").addEventListener("ended", () => {
+  if (!modalState) return;
+  setStorybookPlaying(false);
+  if (!modalState.completedTracked) {
+    modalState.completedTracked = true;
+    trackPilotEvent("storybook_completed");
+  }
+});
+
+async function submitVideoInterest(interested) {
+  $("#video-interest-yes").disabled = true;
+  $("#video-interest-no").disabled = true;
+  setStatus($("#video-interest-status"), "Counting your free pilot vote…", true);
+  const response = await trackPilotEvent(interested ? "video_interest_yes" : "video_interest_no");
+  if (!response?.ok) {
+    $("#video-interest-yes").disabled = false;
+    $("#video-interest-no").disabled = false;
+    setStatus($("#video-interest-status"), "Your vote was not counted. Please try again.");
+    return;
+  }
+  localStorage.setItem("storybox-video-vote", "1");
+  setStatus(
+    $("#video-interest-status"),
+    interested
+      ? "Thanks — we counted your vote for full motion-picture stories in the free pilot."
+      : "Thanks — we counted your vote that the animated storybook is enough."
+  );
+}
+
+$("#video-interest-yes").addEventListener("click", () => submitVideoInterest(true));
+$("#video-interest-no").addEventListener("click", () => submitVideoInterest(false));
+
+function clearLibraryAudioUrls() {
+  libraryAudioUrls.forEach((url) => URL.revokeObjectURL(url));
+  libraryAudioUrls.clear();
+}
+
+async function renderLibrary() {
+  clearLibraryAudioUrls();
+  const renderId = ++libraryRenderId;
+  const stories = getStories().flatMap((story) => {
+    const canShowCloudStory =
+      story._cloudOnly !== true ||
+      (state.account && state.cloudOwner && story._cloudOwner === state.cloudOwner);
+    if (canShowCloudStory) return [story];
+    return story._deviceCopy ? [story._deviceCopy] : [];
+  });
   $("#empty-library").classList.toggle("hidden", stories.length > 0);
-  $("#library-grid").innerHTML = stories.map((story) => `
+  $("#library-grid").innerHTML = stories.map((story, index) => `
     <article class="library-card">
       <small>${story.estimated_minutes || 5} minute story</small>
       <h2>${escapeHtml(story.title)}</h2>
       <p>${escapeHtml(story.summary)}</p>
+      ${story.hasAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
       <div class="library-actions">
+        ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
         <button class="text-button" data-open-story="${story.id}">Open story</button>
         <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
       </div>
     </article>
   `).join("");
 
+  $$("[data-watch-story]").forEach((button) => button.addEventListener("click", () => {
+    const story = stories.find((item) => item.id === button.dataset.watchStory);
+    if (story) openStorybookModal(story, 0, button);
+  }));
+
   $$("[data-open-story]").forEach((button) => button.addEventListener("click", () => {
-    const story = getStories().find((item) => item.id === button.dataset.openStory);
+    const story = stories.find((item) => item.id === button.dataset.openStory);
     if (story) {
       renderStory(story);
       showView("create");
@@ -294,11 +1631,79 @@ function renderLibrary() {
     }
   }));
 
-  $$("[data-delete-story]").forEach((button) => button.addEventListener("click", () => {
+  $$("[data-delete-story]").forEach((button) => button.addEventListener("click", async () => {
+    button.disabled = true;
+    if (state.account) {
+      try {
+        await deleteCloudStory(button.dataset.deleteStory);
+      } catch (error) {
+        $("#cloud-library-status").textContent = error.message;
+        button.disabled = false;
+        return;
+      }
+    }
     const remaining = getStories().filter((item) => item.id !== button.dataset.deleteStory);
     localStorage.setItem("storybox-stories", JSON.stringify(remaining));
+    if (state.currentStory?.id === button.dataset.deleteStory) {
+      state.currentStory = null;
+      state.narratingStory = null;
+      state.illustratingStory = null;
+      clearAudio();
+      clearPreviewIllustrations();
+      $("#story-preview").classList.add("hidden");
+      $("#empty-preview").classList.remove("hidden");
+    }
+    deleteLocalStoryAudio(button.dataset.deleteStory).catch(() => {});
+    deleteLocalStoryIllustrations(button.dataset.deleteStory).catch(() => {});
+    state.cloudStoryIds.delete(button.dataset.deleteStory);
+    state.cloudStories.delete(button.dataset.deleteStory);
     renderLibrary();
+  }));
+
+  await Promise.all(stories.map(async (story, index) => {
+    if (!story.hasAudio) return;
+    const container = $(`#library-audio-${index}`);
+    try {
+      const blob = await getStoryAudio(story.id);
+      if (renderId !== libraryRenderId || !container) return;
+      if (!blob) {
+        container.textContent = "This audio is no longer saved on this device. Open the story to create it again.";
+        const updatedStories = getStories().map((item) =>
+          item.id === story.id ? { ...item, hasAudio: false } : item
+        );
+        localStorage.setItem("storybox-stories", JSON.stringify(updatedStories));
+        return;
+      }
+      const url = URL.createObjectURL(blob);
+      libraryAudioUrls.add(url);
+      const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
+      container.innerHTML = `
+        <audio controls preload="metadata" src="${url}" aria-label="Play ${escapeHtml(story.title)}"></audio>
+        <a class="secondary-button compact button-link" href="${url}" download="${escapeHtml(filename)}.wav">Download WAV</a>
+      `;
+    } catch {
+      if (container) container.textContent = "Saved audio could not be opened on this device.";
+    }
   }));
 }
 
-loadConfig();
+async function initialize() {
+  loadDevicePreferences();
+  await loadConfig();
+  await loadAccount();
+  if ($('.view[data-view="library"]').classList.contains("active")) {
+    await renderLibrary();
+  }
+  const params = new URLSearchParams(window.location.search);
+  if (params.has("signed_in")) {
+    history.replaceState({}, "", window.location.pathname);
+    showView("library");
+  } else if (params.has("sign_in_error")) {
+    history.replaceState({}, "", window.location.pathname);
+    showView("library");
+    $("#library-description").textContent =
+      "Parent sign-in did not finish. Please try Parent sign in again.";
+  }
+}
+
+initialize();

@@ -21,6 +21,13 @@
       <button class="nav-link" data-view-link="shop">Shop</button>
       <button class="nav-link" data-view-link="safety">Parent safety</button>
     </nav>
+    <div class="account-controls" id="account-controls" hidden>
+      <a class="secondary-button compact button-link" id="sign-in-link" href="/auth/login">Parent sign in</a>
+      <span class="account-name" id="account-name" hidden></span>
+      <form id="sign-out-form" method="post" action="/auth/logout" hidden>
+        <button class="text-button" type="submit">Sign out</button>
+      </form>
+    </div>
   </header>
 
   <main>
@@ -29,11 +36,11 @@
         <div class="hero-copy">
           <p class="eyebrow">A story made for tonight</p>
           <h1>Turn their latest obsession into a story.</h1>
-          <p class="hero-lede">You set the ingredients. Storybox writes and narrates an original adventure, ready for a Creative Tonie, Yoto card, or bedtime speaker—with printable watercolor picture books on the way.</p>
+          <p class="hero-lede">You set the ingredients. Storybox writes an original adventure for you to review, with narration available when enabled and printable watercolor picture books on the way.</p>
           <div class="trust-row" aria-label="Key privacy features">
             <span>Parent review required</span>
-            <span>No child account</span>
-            <span>Saved on your device</span>
+            <span>Parent accounts only</span>
+            <span>Private family library</span>
           </div>
         </div>
         <div class="hero-art">
@@ -61,6 +68,13 @@
               <h2>Set the scene</h2>
               <p>A few details are plenty. Use a nickname, not a full name.</p>
             </div>
+          </div>
+          <div class="saved-preferences-panel" id="saved-preferences-panel" hidden>
+            <div>
+              <strong>Ready for another story?</strong>
+              <p>Your family setup is filled in. Make a fresh story, or change any detail below first.</p>
+            </div>
+            <button class="secondary-button compact" id="generate-another" type="button">Make another story</button>
           </div>
 
           <div class="form-grid">
@@ -119,6 +133,23 @@
             <span>Create their story</span>
             <span aria-hidden="true">→</span>
           </button>
+          <div class="creation-studio" id="creation-studio" hidden aria-hidden="true">
+            <div class="watercolor-canvas" aria-hidden="true">
+              <span class="paint-bloom bloom-coral"></span>
+              <span class="paint-bloom bloom-blue"></span>
+              <span class="paint-bloom bloom-yellow"></span>
+              <span class="paint-brush"></span>
+              <span class="paint-spark spark-one">✦</span>
+              <span class="paint-spark spark-two">✦</span>
+            </div>
+            <div class="creation-studio-copy">
+              <strong id="creation-studio-title">Mixing story colors…</strong>
+              <p id="creation-studio-detail">Turning your family setup into an original story world.</p>
+              <div class="studio-steps" aria-hidden="true">
+                <span class="active"></span><span></span><span></span><span></span>
+              </div>
+            </div>
+          </div>
           <p class="form-note">Story generation can make mistakes. Parent review is always required.</p>
           <div class="status" id="form-status" role="status" aria-live="polite"></div>
         </form>
@@ -134,6 +165,11 @@
             <label class="story-editor-label" for="story-title">Story title</label>
             <input id="story-title" type="text" maxlength="100">
             <p id="story-summary" class="story-summary"></p>
+            <div class="visual-guide" id="visual-guide">
+              <label class="story-editor-label" for="visual-bible">Character and watercolor guide</label>
+              <textarea id="visual-bible" maxlength="600" placeholder="Optional: describe recurring character clothing, colors, and watercolor palette." aria-describedby="visual-guide-help"></textarea>
+              <p id="visual-guide-help">Review or edit this shared character guide before approving the story.</p>
+            </div>
             <div id="chapter-list" class="chapter-list"></div>
             <div class="parent-note">
               <strong>Review note</strong>
@@ -154,6 +190,19 @@
                 <a id="download-audio-button" class="secondary-button button-link" download>Download WAV</a>
               </div>
             </div>
+            <div class="storybook-box">
+              <div>
+                <h3>Animated storybook</h3>
+                <p>Paint one watercolor scene per chapter with consistent characters and gentle motion synced to narration.</p>
+              </div>
+              <div class="storybook-box-actions">
+                <button type="button" class="secondary-button" id="illustrate-button" disabled>Illustrate storybook</button>
+                <button type="button" class="secondary-button hidden" id="approve-illustrations-button">Approve chapter artwork</button>
+                <button type="button" class="primary-button compact hidden" id="watch-storybook-button">Watch storybook</button>
+              </div>
+              <div class="status" id="illustration-status" role="status" aria-live="polite"></div>
+              <div class="illustration-strip hidden" id="illustration-strip" aria-label="Chapter illustrations"></div>
+            </div>
             <div class="export-steps">
               <strong>Put it on a Creative Tonie</strong>
               <ol>
@@ -172,7 +221,7 @@
             <p class="eyebrow">Watercolor picture books · Concept preview</p>
             <h2 id="showcase-heading">A peek at the watercolor storybook style we’re building.</h2>
           </div>
-          <p class="showcase-lede">These six static AI-generated concept scenes of Pippa and Bramble show the calm, cold-press watercolor direction we tested internally. Audio stories work today; live per-story illustrations and printable books are in development and not yet enabled.</p>
+          <p class="showcase-lede">These six static AI-generated concept scenes of Pippa and Bramble show the calm, cold-press watercolor direction we tested internally. Audio narration is available when enabled; live per-story illustrations and printable books are in development.</p>
         </div>
         <div class="showcase-grid">
           <figure class="spread-tile spread-wide">
@@ -207,7 +256,18 @@
       <div class="page-heading">
         <p class="eyebrow">Kept close</p>
         <h1>My stories</h1>
-        <p>Approved stories are saved on this device. We do not create a child profile on our server.</p>
+        <p id="library-description">Approved stories are saved on this device. Sign in as a parent to use them across devices.</p>
+      </div>
+      <div class="cloud-library-panel hidden" id="cloud-library-panel">
+        <div>
+          <strong id="cloud-library-title">Your private family library</strong>
+          <p id="cloud-library-status" role="status" aria-live="polite">Stories created while signed in stay available across your devices.</p>
+        </div>
+        <div class="cloud-library-actions">
+          <button class="secondary-button compact" id="sync-device-stories" type="button">Add this device's stories</button>
+          <button class="text-button" id="export-library" type="button">Export story text</button>
+          <button class="text-button danger" id="delete-cloud-library" type="button">Delete cloud library</button>
+        </div>
       </div>
       <div id="library-grid" class="library-grid"></div>
       <div id="empty-library" class="empty-state">
@@ -229,9 +289,9 @@
       <div class="shop-grid">
         <article class="product-card featured">
           <div class="product-art digital-art" aria-hidden="true"><span>♪</span></div>
-          <p class="product-kicker">Available now</p>
+          <p class="product-kicker">Preview feature</p>
           <h2>Original audio story</h2>
-          <p>Create, review, narrate, and download a chaptered story for the player you already own.</p>
+          <p>When narration is enabled, create, review, narrate, and download a chaptered story for the player you already own.</p>
           <ul>
             <li>Original, age-aware story</li>
             <li>Parent approval before narration</li>
@@ -296,8 +356,8 @@
         </article>
         <article>
           <span class="safety-number">03</span>
-          <h2>No child account</h2>
-          <p>The first version is for adults. Stories are saved in the adult's browser, not in a profile made for the child.</p>
+          <h2>Parent accounts only</h2>
+          <p>Adults can sign in to keep a private family library across devices. We do not create child profiles or ask children to sign in.</p>
         </article>
         <article>
           <span class="safety-number">04</span>
@@ -312,7 +372,7 @@
         <article>
           <span class="safety-number">06</span>
           <h2>You control the copy</h2>
-          <p>Downloaded audio is yours to use privately, subject to the rights in anything you entered. Clear this browser's site data to remove locally saved stories.</p>
+          <p>Delete a story, export your story text, remove your cloud library, or clear this browser's site data at any time.</p>
         </article>
       </div>
 
@@ -339,6 +399,50 @@
       <a href="/terms">Terms</a>
     </div>
   </footer>
+
+  <div class="storybook-modal hidden" id="storybook-modal" role="dialog" aria-modal="true" aria-labelledby="storybook-title">
+    <div class="storybook-shell">
+      <div class="storybook-header">
+        <div>
+          <p class="eyebrow" id="storybook-chapter-label">Chapter 1</p>
+          <h2 id="storybook-title">Animated storybook</h2>
+        </div>
+        <button type="button" class="text-button" id="close-storybook" aria-label="Close storybook">Close ✕</button>
+      </div>
+      <div class="storybook-stage" id="storybook-stage">
+        <img id="storybook-image" class="storybook-image" alt="">
+        <div id="storybook-fallback" class="storybook-fallback hidden">
+          <p>This chapter does not have an illustration yet.</p>
+        </div>
+      </div>
+      <div class="storybook-controls">
+        <div class="storybook-transport">
+          <button type="button" class="secondary-button compact" id="storybook-prev">Previous</button>
+          <button type="button" class="primary-button compact" id="storybook-play">Play</button>
+          <button type="button" class="secondary-button compact" id="storybook-next">Next</button>
+          <button type="button" class="text-button" id="toggle-captions">Hide text</button>
+        </div>
+        <div class="storybook-dots" id="storybook-dots" role="tablist" aria-label="Story chapters"></div>
+        <p class="status" id="storybook-status" role="status" aria-live="polite"></p>
+      </div>
+      <div class="storybook-caption" id="storybook-caption">
+        <h3 id="storybook-caption-title"></h3>
+        <p id="storybook-caption-text"></p>
+      </div>
+      <div class="video-interest-box" id="video-interest-box">
+        <div>
+          <strong>Free pilot question</strong>
+          <p>Would you want a full motion-picture version of stories like this?</p>
+        </div>
+        <div class="video-interest-actions">
+          <button type="button" class="secondary-button compact" id="video-interest-yes">Yes, I’d watch story movies</button>
+          <button type="button" class="text-button" id="video-interest-no">Storybook is enough</button>
+        </div>
+        <p class="status" id="video-interest-status" role="status" aria-live="polite"></p>
+      </div>
+      <audio id="storybook-audio" class="hidden"></audio>
+    </div>
+  </div>
 
   <script src="/app.js" defer></script>
 </body>

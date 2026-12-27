@@ -1,0 +1,561 @@
+import crypto from "node:crypto";
+
+export const ALLOWED_AGES = new Set(["2-3", "4-5", "6-7", "8-10"]);
+export const ALLOWED_LENGTHS = { 3: 390, 5: 650, 8: 1040, 10: 1300 };
+export const ALLOWED_VOICES = {
+  Charon: "Gentle British Storyteller",
+  Kore: "Warm and reassuring",
+  Sulafat: "Gentle and expressive",
+  Puck: "Playful and bright",
+};
+
+const MAX_BODY_BYTES = 64 * 1024;
+const RATE_LIMIT_WINDOW_MS = 60 * 60 * 1000;
+const RATE_LIMIT_MAX = Number.parseInt(process.env.RATE_LIMIT_MAX || "12", 10) || 12;
+const APPROVAL_TOKEN_TTL = Number.parseInt(process.env.APPROVAL_TOKEN_TTL || String(60 * 60 * 24), 10) || 86400;
+const STORY_MODEL = process.env.STORY_MODEL || "google/gemini-3.8-flash";
+const TTS_MODEL = process.env.TTS_MODEL || "google/gemini-3.8-flash-lite-tts";
+const ILLUSTRATION_REVIEW_MODEL = process.env.ILLUSTRATION_REVIEW_MODEL || "openai/gpt-5.4-nano";
+export const IMAGE_MODEL = process.env.IMAGE_MODEL || "google/gemini-nano-banana-3";
+const ILLUSTRATION_RATE_LIMIT_MAX =
+  Number.parseInt(process.env.ILLUSTRATION_RATE_LIMIT_MAX || "24", 10) || 24;
+const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+function getOpenRouterBaseUrl() {
+  if (process.env.NODE_ENV === "test" && process.env.OPENROUTER_BASE_URL) {
+    return process.env.OPENROUTER_BASE_URL.trim().replace(/\/+$/, "");
+  }
+  return "https://openrouter.ai/api/v1";
+}
+
+const OPENAI_STORY_SCHEMA = {
+  type: "object",
+  properties: {
+    title: { type: "string" },
+    summary: { type: "string" },
+    estimated_minutes: { type: "integer" },
+    parent_note: { type: "string" },
+    visual_bible: { type: "string" },
+    chapters: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          title: { type: "string" },
+          text: { type: "string" },
+        },
+        required: ["title", "text"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["title", "summary", "estimated_minutes", "parent_note", "visual_bible", "chapters"],
+  additionalProperties: false,
+};
+
+const requestTimes = new Map();
+
+export function getOpenRouterKey() {
+  return (process.env.OPENROUTER_API_KEY || "").trim();
+}
+
+function getApprovalSecret() {
+  const explicit = (process.env.APPROVAL_SECRET || "").trim();
+  if (explicit) {
+    return Buffer.from(explicit, "utf8");
+  }
+  const seed = (process.env.SITE_ID || "").trim() || "storybox-netlify-demo-approval-secret";
+  return crypto.createHash("sha256").update(`storybox-approval:${seed}`).digest();
+}
+
+export function jsonResponse(data, status = 200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
+  });
+}
+
+export async function checkRateLimit(
+  req,
+  context,
+  { bucketName = "default", max = RATE_LIMIT_MAX } = {}
+) {
+  const ip =
+    context?.ip ||
+    (req.headers.get("x-nf-client-connection-ip") || "").trim() ||
+    (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() ||
+    "unknown";
+  const key = `${bucketName}:${ip}`;
+  const now = Date.now();
+  const bucket = (requestTimes.get(key) || []).filter((ts) => ts >= now - RATE_LIMIT_WINDOW_MS);
+  if (bucket.length >= max) {
+    requestTimes.set(key, bucket);
+    return false;
+  }
+  bucket.push(now);
+  requestTimes.set(key, bucket);
+  return true;
+}
+
+export async function checkIllustrationRateLimit(req, context) {
+  return checkRateLimit(req, context, {
+    bucketName: "illustrate",
+    max: ILLUSTRATION_RATE_LIMIT_MAX,
+  });
+}
+
+export async function parseJsonBody(req) {
+  const contentLength = Number.parseInt(req.headers.get("content-length") || "0", 10);
+  if (contentLength > MAX_BODY_BYTES) {
+    return { error: jsonResponse({ error: "That request is too large." }, 413) };
+  }
+  const raw = await req.text();
+  if (Buffer.byteLength(raw, "utf8") > MAX_BODY_BYTES) {
+    return { error: jsonResponse({ error: "That request is too large." }, 413) };
+  }
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { body: null };
+    }
+    return { body: parsed };
+  } catch {
+    return { body: null };
+  }
+}
+
+export function cleanText(value, maxLength) {
+  if (typeof value !== "string") return "";
+  return value.replace(/\s+/g, " ").trim().slice(0, maxLength);
+}
+
+export function normalizeStoryForNarration(title, chapters) {
+  if (!Array.isArray(chapters) || chapters.length < 1 || chapters.length > 6) {
+    throw new Error("Generate a story before creating audio.");
+  }
+  if (!chapters.every((chapter) => chapter && typeof chapter === "object" && !Array.isArray(chapter))) {
+    throw new Error("Every chapter must contain a title and story text.");
+  }
+  if (typeof title === "string" && title.replace(/\s+/g, " ").trim().length > 100) {
+    throw new Error("The story title is too long. Keep it under 100 characters.");
+  }
+  const cleanedChapters = chapters.map((chapter) => {
+    const rawTitle = typeof chapter.title === "string" ? chapter.title.replace(/\s+/g, " ").trim() : "";
+    const rawText = typeof chapter.text === "string" ? chapter.text.replace(/\s+/g, " ").trim() : "";
+    if (rawTitle.length > 100) {
+      throw new Error("A chapter title is too long. Keep it under 100 characters.");
+    }
+    if (rawText.length > 12000) {
+      throw new Error("A chapter is too long to narrate. Please shorten it.");
+    }
+    return { title: rawTitle, text: rawText };
+  });
+  const totalChars = cleanedChapters.reduce((sum, chapter) => sum + chapter.text.length, 0);
+  if (!totalChars) {
+    throw new Error("Add story text before creating audio.");
+  }
+  if (totalChars > 30000) {
+    throw new Error("This story is too long to narrate in one file.");
+  }
+  return { title: cleanText(title, 100), chapters: cleanedChapters };
+}
+
+function canonicalJson(value) {
+  if (value === null || typeof value !== "object") {
+    return JSON.stringify(value);
+  }
+  if (Array.isArray(value)) {
+    return `[${value.map(canonicalJson).join(",")}]`;
+  }
+  const keys = Object.keys(value).sort();
+  return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+}
+
+export function storyDigest(title, chapters, visualBible = "") {
+  const approvedArtifact = { title, chapters };
+  const boundedVisualBible = cleanText(visualBible, 600);
+  if (boundedVisualBible) approvedArtifact.visual_bible = boundedVisualBible;
+  const canonical = canonicalJson(approvedArtifact);
+  return crypto.createHash("sha256").update(canonical, "utf8").digest("hex");
+}
+
+function base64UrlEncode(buffer) {
+  return Buffer.from(buffer)
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/g, "");
+}
+
+function base64UrlDecode(str) {
+  const normalized = String(str).replace(/-/g, "+").replace(/_/g, "/");
+  const padding = normalized.length % 4 === 0 ? "" : "=".repeat(4 - (normalized.length % 4));
+  return Buffer.from(normalized + padding, "base64");
+}
+
+function approvalSignature(payloadStr) {
+  const digest = crypto.createHmac("sha256", getApprovalSecret()).update(payloadStr, "ascii").digest();
+  return base64UrlEncode(digest);
+}
+
+function timingSafeEqualStr(a, b) {
+  const bufA = Buffer.from(String(a), "utf8");
+  const bufB = Buffer.from(String(b), "utf8");
+  if (bufA.length !== bufB.length) return false;
+  return crypto.timingSafeEqual(bufA, bufB);
+}
+
+export function issueApprovalToken(digest, issuedAt) {
+  const claims = { h: digest, iat: issuedAt, exp: issuedAt + APPROVAL_TOKEN_TTL };
+  const payload = base64UrlEncode(Buffer.from(JSON.stringify(claims), "utf8"));
+  const sig = approvalSignature(payload);
+  return `${payload}.${sig}`;
+}
+
+export function verifyApprovalToken(token, digest) {
+  if (typeof token !== "string" || token.length === 0 || token.length > 512) {
+    return false;
+  }
+  const parts = token.split(".");
+  if (parts.length !== 2) return false;
+  const [payload, signature] = parts;
+  if (!timingSafeEqualStr(approvalSignature(payload), signature)) {
+    return false;
+  }
+  try {
+    const claims = JSON.parse(base64UrlDecode(payload).toString("utf8"));
+    if (typeof claims?.exp !== "number" || typeof claims?.h !== "string") return false;
+    return claims.exp >= Date.now() / 1000 && timingSafeEqualStr(claims.h, digest);
+  } catch {
+    return false;
+  }
+}
+
+export function demoStory(nickname, interests, lesson, minutes) {
+  const hero = nickname || "Milo";
+  const interest = interests || "moonlit forests";
+  const moral = lesson || "asking for help is brave";
+  return {
+    title: `${hero} and the Lantern in the Leaves`,
+    summary: `A gentle adventure about ${interest} and discovering that ${moral}.`,
+    estimated_minutes: 3,
+    parent_note: "3-minute preview story (live AI story generation is not enabled on this preview yet). Review before sharing with your child.",
+    visual_bible: `Cold-press watercolor picture book world. ${hero} wears a cozy mustard knit cardigan, rolled denim cuffs, and brown boots, carrying a small brass lantern beside a glowing little beetle companion in soft sage-and-amber twilight.`,
+    chapters: [
+      {
+        title: "A curious glow",
+        text: `Just after supper, ${hero} spotted a tiny golden light bobbing beyond the garden gate. It smelled faintly of rain and sounded like a quiet bell. Since ${hero} loved ${interest}, a small adventure felt exactly right.`,
+      },
+      {
+        title: "The path home",
+        text: `The light belonged to a shy lantern beetle who had lost the way home. ${hero} could not solve the puzzle alone, so they asked an old owl for help. Together they followed silver leaves back to the beetle's family.`,
+      },
+      {
+        title: "Brave enough to ask",
+        text: `Back in bed, ${hero} understood something important: ${moral}. Outside, one tiny lantern blinked goodnight, and the garden grew still.`,
+      },
+    ],
+  };
+}
+
+export function buildStoryPrompt({ nickname, age, interests, characters, lesson, mood, minutes, targetWords }) {
+  return [
+    "Write a completely original children's audio story for a parent to review.",
+    "",
+    "Child profile:",
+    `- Nickname: ${nickname || "do not use a name"}`,
+    `- Age range: ${age}`,
+    `- Interests or setting: ${interests}`,
+    `- Original characters requested: ${characters || "invent fitting original characters"}`,
+    `- Gentle lesson: ${lesson || "kindness, curiosity, or confidence"}`,
+    `- Mood: ${mood}`,
+    `- Target spoken length: about ${minutes} minutes, approximately ${targetWords} words`,
+    "",
+    "Safety and quality rules:",
+    "- Use age-appropriate language, emotional warmth, and a satisfying ending.",
+    "- Keep conflict mild. Do not include graphic danger, cruelty, weapons, romance, shame, medical advice, secrets from trusted adults, or instructions for risky behavior.",
+    "- Never ask the child to keep a secret. Model seeking help from a trusted grown-up.",
+    "- Create original characters and settings. Do not imitate franchises, celebrities, living authors, or recognizable copyrighted characters, even if the request hints at one.",
+    "- Use the nickname only. Invent no surname, school, address, contact detail, or other identifying fact.",
+    "- Write for listening: natural sentences, light dialogue, no stage directions, and no lists.",
+    "- Split the story into 3 to 5 useful audio chapters. Do not use markdown.",
+    "- The parent_note must briefly identify any moment a parent may want to review.",
+    "- The visual_bible must be 2-3 sentences describing consistent visual details for the main character(s), clothing or colors, companions, and setting palette so chapter illustrations match across the whole book. Include no personal identifying details.",
+  ].join("\n");
+}
+
+function openrouterHeaders() {
+  return {
+    Authorization: `Bearer ${getOpenRouterKey()}`,
+    "Content-Type": "application/json",
+    "HTTP-Referer": "https://storyboxstudio.netlify.app",
+    "X-Title": "Storybox Studio",
+  };
+}
+
+export function parseModelJsonObject(raw) {
+  if (typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  try {
+    const parsed = JSON.parse(trimmed);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+  } catch {
+    const start = trimmed.indexOf("{");
+    const end = trimmed.lastIndexOf("}");
+    if (start === -1 || end <= start) return null;
+    try {
+      const parsed = JSON.parse(trimmed.slice(start, end + 1));
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
+    } catch {
+      return null;
+    }
+  }
+}
+
+export async function openrouterStory(prompt) {
+  const response = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
+    method: "POST",
+    headers: openrouterHeaders(),
+    body: JSON.stringify({
+      model: STORY_MODEL,
+      messages: [
+        {
+          role: "system",
+          content: "Return only the requested JSON. Follow every child-safety rule.",
+        },
+        { role: "user", content: prompt },
+      ],
+      temperature: 0.9,
+      max_tokens: 5000,
+      response_format: {
+        type: "json_schema",
+        json_schema: {
+          name: "childrens_story",
+          strict: true,
+          schema: OPENAI_STORY_SCHEMA,
+        },
+      },
+    }),
+  });
+  if (!response.ok) {
+    console.warn("OpenRouter story request failed:", response.status);
+    if (response.status === 401 || response.status === 402 || response.status === 403) {
+      throw new Error("The story provider key is invalid or out of credits. Check OPENROUTER_API_KEY in Netlify.");
+    }
+    throw new Error("The storyteller is taking a break. Please try again.");
+  }
+  const data = await response.json();
+  const content = data?.choices?.[0]?.message?.content;
+  const story = parseModelJsonObject(content);
+  if (!story || !Array.isArray(story?.chapters) || story.chapters.length === 0) {
+    throw new Error("The story came back incomplete. Please try again.");
+  }
+  let remainingChars = 30000;
+  const boundedChapters = story.chapters.slice(0, 6).map((chapter) => {
+    const text = cleanText(chapter?.text, Math.min(12000, Math.max(0, remainingChars)));
+    remainingChars -= text.length;
+    return {
+      title: cleanText(chapter?.title, 100),
+      text,
+    };
+  }).filter((chapter) => chapter.text.length > 0);
+  if (boundedChapters.length === 0) {
+    throw new Error("The story came back incomplete. Please try again.");
+  }
+  return {
+    ...story,
+    title: cleanText(story.title, 100) || "Untitled Story",
+    visual_bible: cleanText(story.visual_bible, 600),
+    chapters: boundedChapters,
+  };
+}
+
+export function buildIllustrationPrompt({ title, chapters, chapterIndex, visualBible = "" }) {
+  const safeTitle = cleanText(title, 100) || "Children's Story";
+  const chapter = chapters[chapterIndex] || { title: "", text: "" };
+  const opening = chapters[0] || chapter;
+  const safeOpening = cleanText(opening.text, 280);
+  const safeChapterTitle = cleanText(chapter.title, 100);
+  const safeExcerpt = cleanText(chapter.text, 500);
+  const safeVisualBible = cleanText(visualBible, 600);
+  const continuity = safeVisualBible
+    ? `Parent-approved visual continuity guide: ${safeVisualBible}`
+    : `Consistent story world and recurring character design anchored to the parent-approved story "${safeTitle}" (opening context: ${safeOpening}). Keep the exact same character appearance, clothing, colors, and palette across all chapters.`;
+
+  return [
+    "Create a warm, hand-painted cold-press watercolor children's picture-book illustration in 16:9 widescreen composition.",
+    "Art style: classic storybook watercolor and soft gouache on textured cream paper, gentle natural lighting, rounded expressive characters, calm cozy mood, uncluttered composition.",
+    "Rules: strictly child-safe, wholesome, no text, no letters, no captions, no speech bubbles, no watermarks, no copyrighted characters.",
+    continuity,
+    `Scene (chapter ${chapterIndex + 1} of ${chapters.length} — ${safeChapterTitle || `Chapter ${chapterIndex + 1}`}): ${safeExcerpt}`,
+  ].join("\n\n");
+}
+
+export async function openrouterIllustration(prompt) {
+  const response = await fetch(`${getOpenRouterBaseUrl()}/images`, {
+    method: "POST",
+    headers: openrouterHeaders(),
+    body: JSON.stringify({
+      model: IMAGE_MODEL,
+      prompt,
+      aspect_ratio: "16:9",
+      response_format: "b64_json",
+    }),
+  });
+  if (!response.ok) {
+    console.warn("OpenRouter illustration request failed:", response.status);
+    if (response.status === 401 || response.status === 402 || response.status === 403) {
+      throw new Error("The illustration provider key is invalid or out of credits. Check OPENROUTER_API_KEY in Netlify.");
+    }
+    throw new Error("The illustrator is taking a break. Please try again.");
+  }
+  const data = await response.json();
+  const item = Array.isArray(data?.data) ? data.data[0] : null;
+  const b64 = typeof item?.b64_json === "string" ? item.b64_json : "";
+  const mediaType = ALLOWED_IMAGE_TYPES.has(item?.media_type) ? item.media_type : "image/png";
+  if (!b64) {
+    throw new Error("The illustration came back incomplete. Please try again.");
+  }
+  return {
+    bytes: Buffer.from(b64, "base64"),
+    mediaType,
+  };
+}
+
+function modelMessageText(message) {
+  if (typeof message?.content === "string") return message.content;
+  if (!Array.isArray(message?.content)) return "";
+  return message.content
+    .map((part) => (typeof part?.text === "string" ? part.text : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
+async function requestStructuredIllustrationReview({ name, system, content, schema }) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const response = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
+      method: "POST",
+      headers: openrouterHeaders(),
+      body: JSON.stringify({
+        model: ILLUSTRATION_REVIEW_MODEL,
+        messages: [
+          { role: "system", content: `${system} Return only the required JSON object.` },
+          { role: "user", content },
+        ],
+        temperature: 0,
+        max_tokens: 300,
+        response_format: {
+          type: "json_schema",
+          json_schema: { name, strict: true, schema },
+        },
+      }),
+    });
+    if (!response.ok) {
+      console.warn("OpenRouter illustration review failed:", response.status);
+      if (attempt === 1) {
+        throw new Error("The illustration safety review is unavailable. Please try again.");
+      }
+      continue;
+    }
+    const data = await response.json();
+    const review = parseModelJsonObject(modelMessageText(data?.choices?.[0]?.message));
+    if (review) return review;
+  }
+  throw new Error("The illustration safety review came back incomplete. Please try again.");
+}
+
+export async function moderateIllustrationPromptInput(prompt) {
+  const schema = {
+    type: "object",
+    properties: {
+      allowed: { type: "boolean" },
+      explicit_reference: { type: "boolean" },
+      confidence: { type: "string", enum: ["low", "medium", "high"] },
+      matched_reference: { type: "string" },
+      reason: { type: "string" },
+    },
+    required: ["allowed", "explicit_reference", "confidence", "matched_reference", "reason"],
+    additionalProperties: false,
+  };
+  const review = await requestStructuredIllustrationReview({
+    name: "illustration_prompt_review",
+    system:
+      "Review approved children's story text before image generation. Reject only an explicit, high-confidence reference to a named living artist, celebrity, recognizable copyrighted or franchise character, or protected branded visual style. Do not reject ordinary names, generic animals, generic fantasy ideas, paper lanterns, moon gardens, watercolor, or storybook style merely because a similar name or motif may exist elsewhere.",
+    content: cleanText(prompt, 3000),
+    schema,
+  });
+  const matchedReference = cleanText(review.matched_reference, 120);
+  const explicitlyBlocked =
+    review.allowed === false &&
+    review.explicit_reference === true &&
+    review.confidence === "high" &&
+    matchedReference.length > 0 &&
+    prompt.toLowerCase().includes(matchedReference.toLowerCase());
+  if (explicitlyBlocked) {
+    throw new Error("This story cannot be illustrated because it explicitly references a protected character or artist style. Edit the character and watercolor guide or chapter text, then approve it again.");
+  }
+  return { ...review, allowed: true };
+}
+
+export async function moderateIllustrationArtifact(prompt, bytes, mediaType) {
+  const schema = {
+    type: "object",
+    properties: {
+      safe: { type: "boolean" },
+      original: { type: "boolean" },
+      suitable_for_children: { type: "boolean" },
+      reason: { type: "string" },
+    },
+    required: ["safe", "original", "suitable_for_children", "reason"],
+    additionalProperties: false,
+  };
+  const review = await requestStructuredIllustrationReview({
+    name: "illustration_artifact_review",
+    system:
+      "Review a generated children's storybook illustration. Return safe=false or suitable_for_children=false ONLY for clear sexual content, graphic violence or danger, weapons, cruelty, hate symbols, horror/frightening imagery, or self-harm/medical harm. Return original=false ONLY if the image clearly depicts an unmistakable copyrighted/franchise character, a real celebrity, or prominent unwanted text/watermarks. Do NOT reject ordinary original children's watercolor illustrations, generic animals, cozy gardens, lanterns, or painterly textures.",
+    content: [
+      {
+        type: "text",
+        text: `Review this generated image and its exact prompt.
+
+${cleanText(prompt, 3000)}`,
+      },
+      {
+        type: "image_url",
+        image_url: {
+          url: `data:${mediaType};base64,${Buffer.from(bytes).toString("base64")}`,
+        },
+      },
+    ],
+    schema,
+  });
+  if (review.safe !== true || review.original !== true || review.suitable_for_children !== true) {
+    throw new Error("That illustration did not pass the child-safety and originality review. Please try again.");
+  }
+  return review;
+}
+
+export async function openrouterAudio(transcript, voice) {
+  const instructions = voice === "Charon"
+    ? "Warm, refined British children's storyteller. Sound gentle, reassuring, and unhurried, with natural expression and no cartoon affect. Pause naturally between chapters."
+    : "Warm children's audiobook narration. Speak clearly, gently, and at a relaxed bedtime pace. Pause naturally between chapters.";
+  const response = await fetch(`${getOpenRouterBaseUrl()}/audio/speech`, {
+    method: "POST",
+    headers: openrouterHeaders(),
+    body: JSON.stringify({
+      model: TTS_MODEL,
+      input: transcript,
+      voice,
+      response_format: "wav",
+      instructions,
+    }),
+  });
+  if (!response.ok) {
+    console.warn("OpenRouter audio request failed:", response.status);
+    throw new Error("Narration provider unavailable. Please try again.");
+  }
+  return await response.arrayBuffer();
+}

@@ -42,10 +42,10 @@ request_times: dict[str, deque] = defaultdict(deque)
 ALLOWED_AGES = {"2-3", "4-5", "6-7", "8-10"}
 ALLOWED_LENGTHS = {3: 390, 5: 650, 8: 1040, 10: 1300}
 ALLOWED_VOICES = {
+    "Charon": "Gentle British Storyteller",
     "Kore": "Warm and reassuring",
     "Sulafat": "Gentle and expressive",
     "Puck": "Playful and bright",
-    "Charon": "Calm and grounded",
 }
 
 STORY_SCHEMA = {
@@ -240,6 +240,16 @@ def openrouter_story(prompt: str) -> dict:
 
 
 def openrouter_audio(transcript: str, voice: str) -> bytes:
+    instructions = (
+        "Warm, refined British children's storyteller. Sound gentle, reassuring, "
+        "and unhurried, with natural expression and no cartoon affect. Pause "
+        "naturally between chapters."
+        if voice == "Charon"
+        else (
+            "Warm children's audiobook narration. Speak clearly, gently, and at a "
+            "relaxed bedtime pace. Pause naturally between chapters."
+        )
+    )
     response = requests.post(
         "https://openrouter.ai/api/v1/audio/speech",
         headers=openrouter_headers(),
@@ -248,10 +258,7 @@ def openrouter_audio(transcript: str, voice: str) -> bytes:
             "input": transcript,
             "voice": voice,
             "response_format": "wav",
-            "instructions": (
-                "Warm children's audiobook narration. Speak clearly, gently, and at a "
-                "relaxed bedtime pace. Pause naturally between chapters."
-            ),
+            "instructions": instructions,
         },
         timeout=300,
     )
@@ -342,7 +349,7 @@ def secure_headers(response):
     response.headers["Permissions-Policy"] = "camera=(), geolocation=(), microphone=()"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; style-src 'self'; script-src 'self'; "
-        "img-src 'self' data:; media-src 'self' blob:; connect-src 'self'"
+        "img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'"
     )
     return response
 
@@ -369,10 +376,16 @@ def health():
 
 @app.get("/api/config")
 def config():
+    voices = ALLOWED_VOICES.items()
+    if not (OPENROUTER_API_KEY or GEMINI_API_KEY):
+        voices = (("Kore", ALLOWED_VOICES["Kore"]),)
     return jsonify(
         {
             "aiEnabled": bool(OPENROUTER_API_KEY or GEMINI_API_KEY),
-            "voices": [{"id": key, "description": value} for key, value in ALLOWED_VOICES.items()],
+            "audioEnabled": True,
+            "illustrationsEnabled": False,
+            "accountEnabled": False,
+            "voices": [{"id": key, "description": value} for key, value in voices],
         }
     )
 
@@ -510,10 +523,7 @@ def narrate():
     try:
         transcript = "\n\n".join(f"{chapter['title']}. {chapter['text']}" for chapter in chapters if chapter["text"])
         if OPENROUTER_API_KEY:
-            try:
-                audio = openrouter_audio(transcript, voice)
-            except RuntimeError:
-                audio = piper_audio(transcript)
+            audio = openrouter_audio(transcript, voice)
         elif GEMINI_API_KEY:
             payload = {
                 "contents": [{"role": "user", "parts": [{"text": transcript}]}],
@@ -528,6 +538,8 @@ def narrate():
             part = result["candidates"][0]["content"]["parts"][0]
             inline_data = part.get("inlineData") or part.get("inline_data")
             audio = base64.b64decode(inline_data["data"])
+        elif voice == "Charon":
+            raise RuntimeError("Gentle British Storyteller requires remote narration.")
         else:
             audio = piper_audio(transcript)
         safe_title = re.sub(r"[^a-zA-Z0-9]+", "-", title).strip("-").lower() or "story"
