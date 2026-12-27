@@ -1127,7 +1127,6 @@ async function renderMoviePilotStudio(story = state.currentStory) {
             movieApproved: false,
           });
           state.currentStory = updated;
-          if (state.account) saveCloudStory(updated).catch(() => {});
           renderMoviePilotStudio(updated).catch(() => {});
         });
         lengthPills.append(pillBtn);
@@ -2421,6 +2420,7 @@ $("#approve-movie-button").addEventListener("click", async () => {
     movieHeroShots: heroShots,
     movieApproved: true,
   });
+  invalidateExportedMovieCache(story.id);
   trackPilotEvent("movie_approved");
   await renderMoviePilotStudio(state.currentStory);
   renderLibrary();
@@ -2435,6 +2435,20 @@ $("#watch-movie-button").addEventListener("click", (event) => {
 
 const exportedMovieCache = new Map();
 let activeMovieExport = false;
+let cancelMovieExportRequested = false;
+
+function invalidateExportedMovieCache(storyId) {
+  if (!storyId) return;
+  for (const key of exportedMovieCache.keys()) {
+    if (key.startsWith(`${storyId}:`)) exportedMovieCache.delete(key);
+  }
+}
+
+function getExportedMovieCacheKey(story, heroShots, clips, audioBlob) {
+  const digest = storyContentDigest(story);
+  const clipSig = heroShots.map((idx) => `${idx}:${clips[idx]?.size || 0}`).join(",");
+  return `${story.id}:${digest}:${story.updatedAt || ""}:${clipSig}:${audioBlob?.size || 0}:${getStoryMovieTargetMinutes(story)}`;
+}
 
 function movieFilenameBase(story) {
   const slug = String(story?.title || "storybox-movie")
@@ -2476,30 +2490,23 @@ async function exportApprovedMovieFile(story, statusEl) {
   const heroShots = getStoryMovieShots(story, spreads);
   const heroSet = new Set(heroShots);
   const digest = storyContentDigest(story);
-  const cacheKey = `${story.id}:${digest}:${heroShots.join(",")}:${getStoryMovieTargetMinutes(story)}`;
-  if (exportedMovieCache.has(cacheKey)) {
-    return exportedMovieCache.get(cacheKey);
-  }
-
   const [clips, illustrations, audioBlob] = await Promise.all([
     getStoryMovieClips(story.id, spreads.length, digest),
     getStoryIllustrations(story.id, spreads.length, layout),
     getStoryAudio(story.id).catch(() => null),
   ]);
-  const readyClips = heroShots.map((idx) => clips[idx]).filter(Boolean);
-  if (!readyClips.length) {
-    throw new Error("No saved movie clips found on this device yet.");
+  if (!heroShots.length || heroShots.some((idx) => !clips[idx])) {
+    throw new Error("Re-animate missing hero scenes before exporting this movie.");
+  }
+  const cacheKey = getExportedMovieCacheKey(story, heroShots, clips, audioBlob);
+  if (exportedMovieCache.has(cacheKey)) {
+    return { file: exportedMovieCache.get(cacheKey), fromCache: true };
   }
 
   const mimeType = pickMovieExportMime();
   const canvas = document.createElement("canvas");
   if (!mimeType || typeof canvas.captureStream !== "function") {
-    const firstClip = readyClips[0];
-    const file = new File([firstClip], `${movieFilenameBase(story)}.mp4`, {
-      type: firstClip.type || "video/mp4",
-    });
-    exportedMovieCache.set(cacheKey, file);
-    return file;
+    throw new Error("This browser cannot export a combined movie file yet. Try Safari 16+ or Chrome on desktop.");
   }
 
   canvas.width = 1280;
@@ -2573,9 +2580,20 @@ async function exportApprovedMovieFile(story, statusEl) {
     if (audioSource) audioSource.start(0);
     const startedAt = performance.now();
     let activeVideoIdx = -1;
+    if (statusEl) {
+      const estSec = Math.round(totalDurationSec);
+      const mins = Math.floor(estSec / 60);
+      const secs = estSec % 60;
+      const durLabel = mins > 0 ? `${mins}m ${secs}s` : `${secs}s`;
+      setStatus(statusEl, `Exporting ${durLabel} movie in real time — keep this tab open…`, true);
+    }
 
-    await new Promise((resolve) => {
+    await new Promise((resolve, reject) => {
       const renderFrame = () => {
+        if (cancelMovieExportRequested) {
+          reject(new Error("Movie export cancelled."));
+          return;
+        }
         const elapsed = (performance.now() - startedAt) / 1000;
         if (elapsed >= totalDurationSec) {
           resolve();
@@ -2629,7 +2647,7 @@ async function exportApprovedMovieFile(story, statusEl) {
       type: ext === "mp4" ? "video/mp4" : "video/webm",
     });
     exportedMovieCache.set(cacheKey, file);
-    return file;
+    return { file, fromCache: false };
   } finally {
     if (audioSource) {
       try {
@@ -2644,20 +2662,34 @@ async function exportApprovedMovieFile(story, statusEl) {
 }
 
 async function downloadOrShareApprovedMovie(story, { share = false, statusEl = $("#movie-status") } = {}) {
-  if (!story || activeMovieExport) return;
+  if (!story) return;
+  if (activeMovieExport) {
+    cancelMovieExportRequested = true;
+    setStatus(statusEl, "Cancelling movie export…");
+    return;
+  }
   activeMovieExport = true;
+  cancelMovieExportRequested = false;
   if (state.currentStory?.id === story.id) renderMoviePilotStudio(state.currentStory).catch(() => {});
-  setStatus(statusEl, share ? "Preparing movie to share privately…" : "Preparing movie download…", true);
+  setStatus(statusEl, share ? "Preparing movie file for your device Share Sheet…" : "Preparing movie download…", true);
   try {
-    const file = await exportApprovedMovieFile(story, statusEl);
-    if (share && typeof navigator.share === "function" && (!navigator.canShare || navigator.canShare({ files: [file] }))) {
+    const { file, fromCache } = await exportApprovedMovieFile(story, statusEl);
+    const canShareFile =
+      share &&
+      typeof navigator.share === "function" &&
+      (!navigator.canShare || navigator.canShare({ files: [file] }));
+    if (canShareFile) {
+      if (!fromCache) {
+        setStatus(statusEl, "Movie ready! Tap Share movie again to open your device Share Sheet.");
+        return;
+      }
       try {
         await navigator.share({
           files: [file],
           title: story.title || "Storybox Studio movie",
-          text: "Private family story movie from Storybox Studio",
+          text: "Storybox Studio family movie",
         });
-        setStatus(statusEl, "Movie shared privately.");
+        setStatus(statusEl, "Opened your device Share Sheet.");
         return;
       } catch (err) {
         if (err?.name === "AbortError") {
@@ -2670,13 +2702,14 @@ async function downloadOrShareApprovedMovie(story, { share = false, statusEl = $
     setStatus(
       statusEl,
       share
-        ? "Saved movie file to your device so you can share it privately from Files or Photos."
+        ? `Saved ${file.name} to your device so you can share it from Files or Photos.`
         : `Downloaded ${file.name}.`
     );
   } catch (err) {
     setStatus(statusEl, err?.message || "Could not export the movie right now.");
   } finally {
     activeMovieExport = false;
+    cancelMovieExportRequested = false;
     if (state.currentStory?.id === story.id) renderMoviePilotStudio(state.currentStory).catch(() => {});
   }
 }
@@ -3157,12 +3190,12 @@ async function renderLibrary() {
 
   $$("[data-download-movie]").forEach((button) => button.addEventListener("click", () => {
     const story = stories.find((item) => item.id === button.dataset.downloadMovie);
-    if (story) downloadOrShareApprovedMovie(story, { share: false, statusEl: $("#cloud-library-status") });
+    if (story) downloadOrShareApprovedMovie(story, { share: false, statusEl: $("#library-export-status") });
   }));
 
   $$("[data-share-movie]").forEach((button) => button.addEventListener("click", () => {
     const story = stories.find((item) => item.id === button.dataset.shareMovie);
-    if (story) downloadOrShareApprovedMovie(story, { share: true, statusEl: $("#cloud-library-status") });
+    if (story) downloadOrShareApprovedMovie(story, { share: true, statusEl: $("#library-export-status") });
   }));
 
   $$("[data-watch-story]").forEach((button) => button.addEventListener("click", () => {
