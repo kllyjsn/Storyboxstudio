@@ -1,6 +1,8 @@
 import {
   ALLOWED_AGES,
   ALLOWED_LENGTHS,
+  buildStoryChapterPrompt,
+  buildStoryOutlinePrompt,
   buildStoryPrompt,
   checkRateLimit,
   cleanText,
@@ -8,6 +10,8 @@ import {
   getOpenRouterKey,
   jsonResponse,
   openrouterStory,
+  openrouterStoryChapter,
+  openrouterStoryOutline,
   parseJsonBody,
 } from "../lib/storybox.mjs";
 
@@ -64,6 +68,55 @@ export default async (req, context) => {
   });
 
   try {
+    if (body.stage === "outline") {
+      const outline = await openrouterStoryOutline(buildStoryOutlinePrompt({
+        nickname,
+        age,
+        interests,
+        characters,
+        lesson,
+        mood,
+        minutes,
+        targetWords: ALLOWED_LENGTHS[minutes],
+      }));
+      return jsonResponse(outline);
+    }
+    if (body.stage === "chapter") {
+      const outline = body.outline;
+      const chapterIndex = Number(body.chapter_index);
+      const chapters = Array.isArray(outline?.chapters)
+        ? outline.chapters.slice(0, 4).map((chapter) => ({
+            title: cleanText(chapter?.title, 100),
+            beat: cleanText(chapter?.beat, 800),
+          }))
+        : [];
+      if (
+        !outline ||
+        typeof outline !== "object" ||
+        chapters.length !== 4 ||
+        chapters.some((chapter) => !chapter.title || !chapter.beat) ||
+        !Number.isInteger(chapterIndex) ||
+        chapterIndex < 0 ||
+        chapterIndex >= chapters.length
+      ) {
+        return jsonResponse({ error: "The story plan is incomplete. Please create the story again." }, 400);
+      }
+      const safeOutline = {
+        title: cleanText(outline.title, 100),
+        summary: cleanText(outline.summary, 1000),
+        visual_bible: cleanText(outline.visual_bible, 600),
+        chapters,
+      };
+      const chapter = await openrouterStoryChapter(
+        buildStoryChapterPrompt({
+          outline: safeOutline,
+          chapterIndex,
+          targetWords: Math.round(ALLOWED_LENGTHS[minutes] / chapters.length),
+        }),
+        chapters[chapterIndex].title
+      );
+      return jsonResponse(chapter);
+    }
     const story = await openrouterStory(prompt);
     return jsonResponse(story);
   } catch (err) {
@@ -76,7 +129,7 @@ export const config = {
   rateLimit: {
     action: "rate_limit",
     aggregateBy: ["domain", "ip"],
-    windowLimit: 12,
+    windowLimit: 36,
     windowSize: 3600,
   },
 };

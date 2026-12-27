@@ -1205,13 +1205,38 @@ $("#story-form").addEventListener("submit", async (event) => {
   if (state.currentStory) invalidateApproval("Approve the draft before saving or creating audio.");
 
   try {
-    const response = await fetch("/api/generate-story", {
+    setStatus(status, "Planning the story…", true);
+    const outlineResponse = await fetch("/api/generate-story", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(payload),
+      body: JSON.stringify({ ...payload, stage: "outline" }),
     });
-    if (!response.ok) throw new Error(await readErrorMessage(response, "We could not create that story."));
-    const result = await response.json();
+    if (!outlineResponse.ok) {
+      throw new Error(await readErrorMessage(outlineResponse, "We could not plan that story."));
+    }
+    const outline = await outlineResponse.json();
+    if (!Array.isArray(outline.chapters) || outline.chapters.length !== 4) {
+      throw new Error("The story plan came back incomplete. Please try again.");
+    }
+    const chapters = [];
+    for (let chapterIndex = 0; chapterIndex < outline.chapters.length; chapterIndex += 1) {
+      setStatus(status, `Writing chapter ${chapterIndex + 1} of ${outline.chapters.length}…`, true);
+      const chapterResponse = await fetch("/api/generate-story", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          ...payload,
+          stage: "chapter",
+          outline,
+          chapter_index: chapterIndex,
+        }),
+      });
+      if (!chapterResponse.ok) {
+        throw new Error(await readErrorMessage(chapterResponse, `We could not write chapter ${chapterIndex + 1}.`));
+      }
+      chapters.push(await chapterResponse.json());
+    }
+    const result = { ...outline, chapters };
     const storyPreferences = preferencePayload(form);
     const story = {
       ...result,
