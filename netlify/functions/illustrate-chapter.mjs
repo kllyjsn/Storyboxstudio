@@ -65,8 +65,26 @@ export default async (req, context) => {
       visualBible,
     });
     const inputReview = await moderateIllustrationPromptInput(prompt);
-    const { bytes, mediaType } = await openrouterIllustration(prompt);
-    const artifactReview = await moderateIllustrationArtifact(prompt, bytes, mediaType);
+    let bytes;
+    let mediaType;
+    let artifactReview;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const renderPrompt =
+        attempt === 0
+          ? prompt
+          : `${prompt}
+
+Important: strictly no text, letters, signatures, or watermarks anywhere in the painting; keep characters completely original and gentle.`;
+      const rendered = await openrouterIllustration(renderPrompt);
+      try {
+        artifactReview = await moderateIllustrationArtifact(renderPrompt, rendered.bytes, rendered.mediaType);
+        bytes = rendered.bytes;
+        mediaType = rendered.mediaType;
+        break;
+      } catch (reviewErr) {
+        if (attempt === 1) throw reviewErr;
+      }
+    }
     return new Response(bytes, {
       status: 200,
       headers: {

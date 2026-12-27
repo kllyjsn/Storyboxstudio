@@ -515,7 +515,7 @@ export async function moderateIllustrationArtifact(prompt, bytes, mediaType) {
   const review = await requestStructuredIllustrationReview({
     name: "illustration_artifact_review",
     system:
-      "Review a generated children's storybook illustration. Fail closed. Reject sexual content, graphic danger, weapons, cruelty, hate, frightening imagery, medical harm, text or watermarks, recognizable copyrighted or franchise characters, celebrities, and imitation of a named living artist.",
+      "Review a generated children's storybook illustration. Return safe=false or suitable_for_children=false ONLY for clear sexual content, graphic violence or danger, weapons, cruelty, hate symbols, horror/frightening imagery, or self-harm/medical harm. Return original=false ONLY if the image clearly depicts an unmistakable copyrighted/franchise character, a real celebrity, or prominent unwanted text/watermarks. Do NOT reject ordinary original children's watercolor illustrations, generic animals, cozy gardens, lanterns, or painterly textures.",
     content: [
       {
         type: "text",

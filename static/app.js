@@ -443,6 +443,7 @@ function hasSameStoryContent(left, right) {
   return Boolean(left && right)
     && left.id === right.id
     && left.title === right.title
+    && (left.visual_bible || "") === (right.visual_bible || "")
     && JSON.stringify(left.chapters) === JSON.stringify(right.chapters);
 }
 
@@ -608,9 +609,7 @@ function renderStory(story) {
   $("#story-preview").classList.remove("hidden");
   $("#story-title").value = story.title;
   $("#story-summary").textContent = story.summary;
-  $("#visual-bible").value =
-    story.visual_bible ||
-    "Illustrations will use the approved story text as their shared character and watercolor guide.";
+  $("#visual-bible").value = story.visual_bible || "";
   $("#parent-note").textContent = story.parent_note || "Review the full story before creating audio.";
   $("#visual-bible").oninput = (event) => {
     state.currentStory.visual_bible = event.target.value;
