@@ -2271,7 +2271,7 @@ $("#illustrate-button").addEventListener("click", async () => {
           endpoint: response.headers.get("X-Storybox-Image-Endpoint") || "images",
           characterLockCount: appliedLockCount,
           referenceHashes: (response.headers.get("X-Storybox-Reference-Hashes") || "").split(",").filter(Boolean),
-          referenceSignature: currentRefSignature,
+          referenceSignature: appliedLockCount > 0 ? currentRefSignature : "",
           storyDigest: response.headers.get("X-Storybox-Story-Digest") || "",
           illustrationToken: response.headers.get("X-Storybox-Illustration-Token") || "",
           movieKeyframeBlob: rawBlob,
@@ -5037,10 +5037,16 @@ function clearPendingSequel() {
 function summarizeApprovedChapters(story) {
   const chapters = Array.isArray(story?.chapters) ? story.chapters : [];
   if (!chapters.length) return String(story?.summary || "").slice(0, 400);
-  const parts = chapters.map((ch) => {
+  const perChapterBudget = Math.max(60, Math.floor(340 / chapters.length));
+  const parts = chapters.map((ch, idx) => {
     const text = String(ch?.text || "").replace(/\s+/g, " ").trim();
-    const firstSentence = text.match(/^[^.!?]+[.!?]/)?.[0] || text.slice(0, 90);
-    return ch?.title ? `${ch.title}: ${firstSentence}` : firstSentence;
+    const sentences = text.match(/[^.!?]+[.!?]+/g) || [text];
+    const snippet =
+      idx === chapters.length - 1 && sentences.length > 1
+        ? `${sentences[0].trim()} … ${sentences[sentences.length - 1].trim()}`
+        : sentences[0].trim();
+    const label = ch?.title ? `${ch.title}: ` : "";
+    return `${label}${snippet}`.slice(0, perChapterBudget);
   });
   return parts.join(" ").slice(0, 400);
 }
@@ -5153,6 +5159,30 @@ function startPlaylistSleepTimer(mode) {
   playlistState.sleepIntervalId = window.setInterval(tick, 250);
 }
 
+function resetPlaylistAudioSource() {
+  if (playlistState.audio) {
+    playlistState.audio.pause();
+    playlistState.audio.removeAttribute("src");
+    playlistState.audio.load();
+  }
+  if (playlistState.currentUrl) {
+    URL.revokeObjectURL(playlistState.currentUrl);
+    playlistState.currentUrl = null;
+  }
+  playlistState.playing = false;
+}
+
+function removeFromPlaylistByIndex(removedIdx) {
+  if (removedIdx < 0 || removedIdx >= playlistState.queueIds.length) return;
+  playlistState.queueIds.splice(removedIdx, 1);
+  if (removedIdx < playlistState.currentIndex) {
+    playlistState.currentIndex = Math.max(0, playlistState.currentIndex - 1);
+  } else if (removedIdx === playlistState.currentIndex) {
+    resetPlaylistAudioSource();
+    playlistState.currentIndex = Math.min(playlistState.currentIndex, Math.max(0, playlistState.queueIds.length - 1));
+  }
+}
+
 function ensurePlaylistAudio() {
   if (playlistState.audio) return playlistState.audio;
   const audio = new Audio();
@@ -5233,16 +5263,7 @@ function renderPlaylistQueueList() {
       const id = btn.dataset.playlistRemove;
       const removedIdx = playlistState.queueIds.indexOf(id);
       if (removedIdx === -1) return;
-      playlistState.queueIds.splice(removedIdx, 1);
-      if (removedIdx < playlistState.currentIndex) {
-        playlistState.currentIndex = Math.max(0, playlistState.currentIndex - 1);
-      } else if (removedIdx === playlistState.currentIndex) {
-        if (playlistState.audio) {
-          playlistState.audio.pause();
-        }
-        playlistState.playing = false;
-        playlistState.currentIndex = Math.min(playlistState.currentIndex, Math.max(0, playlistState.queueIds.length - 1));
-      }
+      removeFromPlaylistByIndex(removedIdx);
       updatePlaylistTransportUi();
       updateLibraryPlaylistButtons();
     });
@@ -5259,14 +5280,7 @@ function updateLibraryPlaylistButtons() {
 function toggleStoryInPlaylist(storyId, stories) {
   const idx = playlistState.queueIds.indexOf(storyId);
   if (idx !== -1) {
-    playlistState.queueIds.splice(idx, 1);
-    if (idx < playlistState.currentIndex) {
-      playlistState.currentIndex = Math.max(0, playlistState.currentIndex - 1);
-    } else if (idx === playlistState.currentIndex) {
-      if (playlistState.audio) playlistState.audio.pause();
-      playlistState.playing = false;
-      playlistState.currentIndex = Math.min(playlistState.currentIndex, Math.max(0, playlistState.queueIds.length - 1));
-    }
+    removeFromPlaylistByIndex(idx);
   } else {
     playlistState.queueIds.push(storyId);
   }
@@ -5308,10 +5322,15 @@ async function playPlaylistIndex(index) {
   const storyId = playlistState.queueIds[clamped];
   const blob = await getStoryAudio(storyId).catch(() => null);
   if (!blob) {
+    const metaEl = $("#playlist-meta");
     if (playlistState.queueIds.length > 1) {
       playlistState.queueIds = playlistState.queueIds.filter((id) => id !== storyId);
+      if (metaEl) metaEl.textContent = "Skipped a story whose audio is saved on another device.";
       return playPlaylistIndex(clamped);
     }
+    if (metaEl) metaEl.textContent = "This story's audio is saved on another device or missing locally. Open it and narrate again to play here.";
+    playlistState.playing = false;
+    updatePlaylistTransportUi();
     return;
   }
   const audio = ensurePlaylistAudio();
@@ -5326,11 +5345,15 @@ async function playPlaylistIndex(index) {
   try {
     await audio.play();
     playlistState.playing = true;
+    const metaEl = $("#playlist-meta");
+    if (metaEl) metaEl.textContent = "Queue saved narrated stories for bedtime or car rides.";
     if (playlistState.sleepMode !== "off" && !playlistState.sleepEndAt) {
       startPlaylistSleepTimer(playlistState.sleepMode);
     }
   } catch {
     playlistState.playing = false;
+    const metaEl = $("#playlist-meta");
+    if (metaEl) metaEl.textContent = "Audio playback was blocked or unavailable — tap Play playlist again.";
   }
   updatePlaylistTransportUi();
 }

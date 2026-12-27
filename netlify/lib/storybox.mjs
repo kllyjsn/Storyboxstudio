@@ -834,19 +834,21 @@ export async function moderateIllustrationPromptInput(prompt, characterReference
   const review = await requestStructuredIllustrationReview({
     name: "illustration_prompt_review",
     system:
-      "Review approved children's story text and any attached character reference portraits before image generation. Reject only unsafe content or an explicit, high-confidence reference to a named living artist, celebrity, recognizable copyrighted or franchise character, or protected branded visual style. Do not reject ordinary names, generic animals, generic fantasy ideas, paper lanterns, moon gardens, watercolor, or storybook style merely because a similar name or motif may exist elsewhere.",
+      "Review approved children's story text and any attached character reference portraits before image generation. Reject unsafe content, real-person/child photographs, or an explicit, high-confidence reference to a named living artist, celebrity, recognizable copyrighted or franchise character, or protected branded visual style. Do not reject ordinary names, generic animals, generic fantasy ideas, paper lanterns, moon gardens, watercolor, or storybook style merely because a similar name or motif may exist elsewhere.",
     content,
     schema,
   });
   const matchedReference = cleanText(review.matched_reference, 120);
+  const portraitRejected = refs.length > 0 && review.allowed === false && review.confidence === "high";
   const explicitlyBlocked =
-    review.allowed === false &&
-    review.explicit_reference === true &&
-    review.confidence === "high" &&
-    matchedReference.length > 0 &&
-    prompt.toLowerCase().includes(matchedReference.toLowerCase());
+    portraitRejected ||
+    (review.allowed === false &&
+      review.explicit_reference === true &&
+      review.confidence === "high" &&
+      matchedReference.length > 0 &&
+      prompt.toLowerCase().includes(matchedReference.toLowerCase()));
   if (explicitlyBlocked) {
-    throw new Error("This story cannot be illustrated because it explicitly references a protected character or artist style. Edit the character and watercolor guide or chapter text, then approve it again.");
+    throw new Error("This story or attached character portrait cannot be illustrated because it appears unsafe or references a protected character, real person, or artist style. Edit the story or character portrait, then try again.");
   }
   return { ...review, allowed: true };
 }
