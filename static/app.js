@@ -9,6 +9,7 @@ const state = {
   },
   configError: false,
   account: null,
+  accountLoaded: false,
   moviePilot: null,
   youtubeFactoryAdmin: false,
   youtubeFactoryCatalog: null,
@@ -71,6 +72,7 @@ const DEVICE_PREFERENCES_KEY = "storybox-device-preferences";
 const GENERATION_RECOVERY_KEY = "storybox-generation-recovery";
 
 function readGenerationRecovery() {
+  if (!state.accountLoaded) return null;
   try {
     const recovery = JSON.parse(sessionStorage.getItem(GENERATION_RECOVERY_KEY) || "null");
     const owner = state.account && state.cloudOwner ? state.cloudOwner : "device";
@@ -94,6 +96,7 @@ function readGenerationRecovery() {
 
 function writeGenerationRecovery(recovery) {
   state.generationRecovery = recovery;
+  if (!state.accountLoaded) return;
   try {
     if (recovery) sessionStorage.setItem(GENERATION_RECOVERY_KEY, JSON.stringify(recovery));
     else sessionStorage.removeItem(GENERATION_RECOVERY_KEY);
@@ -1852,11 +1855,23 @@ async function loadAccount() {
       } catch {
         localStorage.removeItem("storybox-draft");
       }
+      try {
+        const storedRecovery = JSON.parse(sessionStorage.getItem(GENERATION_RECOVERY_KEY) || "null");
+        if (storedRecovery?.owner && storedRecovery.owner !== "device") {
+          sessionStorage.removeItem(GENERATION_RECOVERY_KEY);
+        }
+      } catch {
+        sessionStorage.removeItem(GENERATION_RECOVERY_KEY);
+      }
+      if (state.generationRecovery?.owner && state.generationRecovery.owner !== "device") {
+        state.generationRecovery = null;
+      }
       await removeCloudOnlyStories();
     }
   } catch {
     accountError = true;
   }
+  state.accountLoaded = true;
   renderAccount();
   updateYouTubeFactoryNav();
   if (accountError) {
