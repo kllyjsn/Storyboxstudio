@@ -1160,6 +1160,7 @@ test("My Stories renders playful visual covers with approved artwork and a title
   assert.match(css, /min-height: 300px/);
   assert.match(css, /-webkit-line-clamp: unset/);
   assert.match(css, /-webkit-line-clamp: 6/);
+  assert.match(css, /\.library-card h2 \{[^}]*overflow-wrap: anywhere/);
 });
 
 test("StoryboxBookReader splits read-along sentences cleanly, computes timings, and builds XSS-safe printable book HTML", async () => {
