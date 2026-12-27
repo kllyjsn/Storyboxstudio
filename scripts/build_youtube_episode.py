@@ -219,10 +219,20 @@ def extract_json_object(raw: str) -> dict[str, Any]:
 
 def generate_episode_script(series: dict[str, Any], episode: dict[str, Any], out_dir: Path, target_beats: int, target_bridges: int) -> dict[str, Any]:
     script_path = out_dir / "script.json"
+    bible_hash = content_digest(
+        series.get("visual_bible", ""),
+        episode.get("title", ""),
+        episode.get("premise", ""),
+        json.dumps(episode.get("acts", []), sort_keys=True),
+    )
     if script_path.exists():
         cached = json.loads(script_path.read_text(encoding="utf-8"))
         meta = cached.get("_meta") or {}
-        if meta.get("target_beats") == target_beats and meta.get("target_bridges") == target_bridges:
+        if (
+            meta.get("target_beats") == target_beats
+            and meta.get("target_bridges") == target_bridges
+            and meta.get("bible_hash") == bible_hash
+        ):
             return cached
 
     acts = episode.get("acts", [])
@@ -283,7 +293,11 @@ Return ONLY valid JSON with this exact shape:
     # Ensure final beat never requests a bridge past the end
     beats[-1]["bridge_to_next"] = False
     beats[-1]["bridge_prompt"] = ""
-    script["_meta"] = {"target_beats": target_beats, "target_bridges": target_bridges}
+    script["_meta"] = {
+        "target_beats": target_beats,
+        "target_bridges": target_bridges,
+        "bible_hash": bible_hash,
+    }
     script_path.write_text(json.dumps(script, indent=2), encoding="utf-8")
     return script
 
@@ -327,6 +341,20 @@ def generate_watercolor_plate(visual_bible: str, prompt: str, out_png: Path, wid
     )
     raw_path.unlink(missing_ok=True)
     hash_path.write_text(sig, encoding="utf-8")
+    out_png.with_suffix(".provenance.json").write_text(
+        json.dumps(
+            {
+                "model": IMAGE_MODEL,
+                "prompt": full_prompt,
+                "aspect_ratio": "16:9",
+                "resolution": f"{width}x{height}",
+                "content_hash": sig,
+                "generated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     return EST_COST_PER_IMAGE_USD
 
 
@@ -824,6 +852,29 @@ def write_srt(out_srt: Path, beat_timings: list[dict[str, Any]]) -> None:
     entries = []
     idx = 1
     for bt in beat_timings:
+        line_timings = bt.get("line_timings") or []
+        if line_timings:
+            cursor = float(bt["start"])
+            for lt in line_timings:
+                line_text = str(lt.get("text") or "").strip()
+                line_dur = max(0.3, float(lt.get("duration") or 0.3))
+                pause_after = max(0.0, float(lt.get("pause_after") or 0.0))
+                if not line_text:
+                    cursor += line_dur + pause_after
+                    continue
+                chunks = split_caption_chunks(line_text)
+                total_weight = sum(max(1, len(c)) for c in chunks)
+                line_end = min(float(bt["end"]), cursor + line_dur)
+                sub_cursor = cursor
+                for ci, chunk in enumerate(chunks):
+                    frac = max(1, len(chunk)) / total_weight
+                    end = line_end if ci == len(chunks) - 1 else min(line_end, sub_cursor + line_dur * frac)
+                    entries.append(f"{idx}\n{format_srt_time(sub_cursor)} --> {format_srt_time(end)}\n{chunk}\n")
+                    sub_cursor = end
+                    idx += 1
+                cursor = line_end + pause_after
+            continue
+
         text = " ".join(line["text"].strip() for line in bt.get("lines", []) if line.get("text")).strip()
         if not text:
             continue
@@ -1009,6 +1060,8 @@ def stitch_episode_video(
     beats = script["beats"]
     for i, beat in enumerate(beats):
         dur = probe_duration(beat_wavs[i]) + (pause_between_beats if i < len(beats) - 1 else 0.0)
+        timings_path = beat_wavs[i].with_suffix(".timings.json")
+        line_timings = json.loads(timings_path.read_text(encoding="utf-8")) if timings_path.exists() else []
         beat_timings.append(
             {
                 "index": i,
@@ -1020,6 +1073,7 @@ def stitch_episode_video(
                 "end": round(cursor + dur, 3),
                 "duration": round(dur, 3),
                 "lines": beat.get("lines", []),
+                "line_timings": line_timings,
             }
         )
         cursor += dur
@@ -1179,22 +1233,39 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
     for i, beat in enumerate(beats):
         beat_wav = audio_dir / f"beat_{i+1:02d}.wav"
         beat_hash_path = beat_wav.with_suffix(".sha256")
+        timings_path = beat_wav.with_suffix(".timings.json")
         beat_sig = content_digest(TTS_MODEL, json.dumps(beat.get("lines", []), sort_keys=True), json.dumps(voices, sort_keys=True))
-        if not (beat_wav.exists() and beat_wav.stat().st_size > 4000 and beat_hash_path.exists() and beat_hash_path.read_text(encoding="utf-8").strip() == beat_sig):
+        if not (
+            beat_wav.exists()
+            and beat_wav.stat().st_size > 4000
+            and beat_hash_path.exists()
+            and beat_hash_path.read_text(encoding="utf-8").strip() == beat_sig
+            and timings_path.exists()
+        ):
             line_wavs: list[Path] = []
-            for li, line in enumerate(beat.get("lines", [])):
+            line_timings: list[dict[str, Any]] = []
+            line_pause = 0.45
+            valid_lines = [line for line in beat.get("lines", []) if (line.get("text") or "").strip()]
+            for li, line in enumerate(valid_lines):
                 text = (line.get("text") or "").strip()
-                if not text:
-                    continue
                 speaker = line.get("speaker", "narrator")
                 vcfg = voices.get(speaker) or voices.get("narrator") or {"voice": "Charon"}
                 lw = audio_dir / f"beat_{i+1:02d}_line_{li+1:02d}.wav"
                 synthesize_tts_line(text, vcfg, lw)
                 line_wavs.append(lw)
+                line_timings.append(
+                    {
+                        "speaker": speaker,
+                        "text": text,
+                        "duration": round(probe_duration(lw), 3),
+                        "pause_after": line_pause if li < len(valid_lines) - 1 else 0.0,
+                    }
+                )
             if line_wavs:
-                concat_wavs(line_wavs, beat_wav, pause_sec=0.45)
+                concat_wavs(line_wavs, beat_wav, pause_sec=line_pause)
             else:
                 write_silence_wav(beat_wav, 4.0)
+            timings_path.write_text(json.dumps(line_timings, indent=2), encoding="utf-8")
             beat_hash_path.write_text(beat_sig, encoding="utf-8")
         beat_wavs.append(beat_wav)
 
@@ -1205,6 +1276,7 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
         "series_id": series["series_id"],
         "episode_id": episode["id"],
         "models": {"script": SCRIPT_MODEL, "image": IMAGE_MODEL, "tts": TTS_MODEL, "video": VIDEO_MODEL},
+        "plate_provenance": [str(p.with_suffix(".provenance.json")) for p in plates + [work_dir / "thumbnail.png"]],
         "costs_usd": {
             "art_est": round(art_cost, 2),
             "bridges_measured": round(bridge_cost, 2),
