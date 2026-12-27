@@ -82,6 +82,54 @@
       "narration_voice": "Charon",
       "provider_route": "OpenRouter",
       "video_cost_usd": 1.2
+    },
+    {
+      "file": "static/art/characters/pippa.webp",
+      "character_id": "starter-pippa",
+      "label": "Pippa starter character watercolor portrait",
+      "resolution": "768x768",
+      "model": "google/gemini-2.5-flash-image",
+      "provider_route": "OpenRouter"
+    },
+    {
+      "file": "static/art/characters/bramble.webp",
+      "character_id": "starter-bramble",
+      "label": "Bramble starter character watercolor portrait",
+      "resolution": "768x768",
+      "model": "google/gemini-2.5-flash-image",
+      "provider_route": "OpenRouter"
+    },
+    {
+      "file": "static/art/characters/barnaby.webp",
+      "character_id": "starter-barnaby",
+      "label": "Barnaby starter character watercolor portrait",
+      "resolution": "768x768",
+      "model": "google/gemini-2.5-flash-image",
+      "provider_route": "OpenRouter"
+    },
+    {
+      "file": "static/art/characters/milo.webp",
+      "character_id": "starter-milo",
+      "label": "Milo starter character watercolor portrait",
+      "resolution": "768x768",
+      "model": "google/gemini-2.5-flash-image",
+      "provider_route": "OpenRouter"
+    },
+    {
+      "file": "static/art/characters/clover.webp",
+      "character_id": "starter-clover",
+      "label": "Clover starter character watercolor portrait",
+      "resolution": "768x768",
+      "model": "google/gemini-2.5-flash-image",
+      "provider_route": "OpenRouter"
+    },
+    {
+      "file": "static/art/characters/lumi.webp",
+      "character_id": "starter-lumi",
+      "label": "Lumi starter character watercolor portrait",
+      "resolution": "768x768",
+      "model": "google/gemini-2.5-flash-image",
+      "provider_route": "OpenRouter"
     }
   ]
 }
