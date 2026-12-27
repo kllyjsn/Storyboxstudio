@@ -1157,7 +1157,8 @@ test("My Stories renders playful visual covers with approved artwork and a title
   assert.match(css, /overflow-wrap: anywhere/);
   assert.match(css, /\.library-cover\.is-long strong/);
   assert.match(css, /\.library-cover\.has-art\.is-long \.library-cover-art-title/);
-  assert.match(css, /font-size: 20px; -webkit-line-clamp: 7/);
+  assert.match(css, /min-height: 300px/);
+  assert.match(css, /-webkit-line-clamp: unset/);
   assert.match(css, /-webkit-line-clamp: 6/);
 });
 
