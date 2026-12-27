@@ -1241,3 +1241,61 @@ test("StoryboxStoryCircle defines 4 spoken-friendly steps, builds bounded parent
   assert.doesNotMatch(applyFn, /parent-confirm.*checked\s*=\s*true/);
   assert.match(applyFn, /parent-confirm.*checked\s*=\s*false/);
 });
+
+test("Bedtime App Mode manifest, service worker privacy boundaries, and lock-screen MediaSession wiring", () => {
+  const manifest = JSON.parse(
+    fs.readFileSync(new URL("../static/manifest.webmanifest", import.meta.url), "utf8")
+  );
+  assert.equal(manifest.name, "Storybox Studio");
+  assert.equal(manifest.display, "standalone");
+  assert.equal(manifest.start_url, "/");
+  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length >= 2);
+  for (const icon of manifest.icons) {
+    assert.ok(fs.existsSync(new URL(`../static${icon.src}`, import.meta.url)));
+  }
+  assert.ok(fs.existsSync(new URL("../static/apple-touch-icon.png", import.meta.url)));
+
+  const swCode = fs.readFileSync(new URL("../static/sw.js", import.meta.url), "utf8");
+  const swSandbox = {
+    URL,
+    self: {
+      location: { origin: "https://storybox-studio.netlify.app" },
+      addEventListener() {},
+      skipWaiting() {},
+      clients: { claim() {} },
+    },
+  };
+  vm.runInNewContext(`${swCode}\nthis.isCacheableRequest = isCacheableRequest;`, swSandbox);
+  assert.equal(
+    swSandbox.isCacheableRequest({ method: "GET", url: "https://storybox-studio.netlify.app/styles.css" }),
+    true
+  );
+  assert.equal(
+    swSandbox.isCacheableRequest({ method: "GET", url: "https://storybox-studio.netlify.app/api/library" }),
+    false
+  );
+  assert.equal(
+    swSandbox.isCacheableRequest({ method: "GET", url: "https://storybox-studio.netlify.app/auth/login" }),
+    false
+  );
+  assert.equal(
+    swSandbox.isCacheableRequest({ method: "POST", url: "https://storybox-studio.netlify.app/styles.css" }),
+    false
+  );
+  assert.equal(
+    swSandbox.isCacheableRequest({ method: "GET", url: "https://evil.example/styles.css" }),
+    false
+  );
+
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  assert.match(html, /<link rel="manifest" href="\/manifest\.webmanifest">/);
+  assert.match(html, /<link rel="apple-touch-icon" href="\/apple-touch-icon\.png">/);
+  assert.match(html, /name="apple-mobile-web-app-capable" content="yes"/);
+  assert.match(html, /id="pwa-install-banner"/);
+  assert.match(app, /navigator\.mediaSession\.metadata/);
+  assert.match(app, /setMediaSessionAction\("previoustrack"/);
+  assert.match(app, /setMediaSessionAction\("nexttrack"/);
+  assert.match(app, /clearMediaSession\(\)/);
+  assert.match(app, /navigator\.serviceWorker\.register\("\/sw\.js"\)/);
+});

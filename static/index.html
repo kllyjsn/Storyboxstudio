@@ -16,6 +16,12 @@
   <meta name="twitter:description" content="Turn your family's ideas into original watercolor picture books, warm narrated audio, and animated shorts. Parent-controlled and private.">
   <meta name="twitter:image" content="https://storybox-studio.netlify.app/art/storybox-preview-poster.jpg">
   <title>Storybox Studio — Original Stories, Picture Books &amp; Audio for Kids</title>
+  <meta name="theme-color" content="#f6eee0">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Storybox">
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png">
   <link rel="icon" href="/art/characters/lumi.webp" type="image/webp">
   <link rel="stylesheet" href="/styles.css">
 </head>
@@ -524,6 +530,18 @@
         </div>
       </div>
       <div class="status" id="library-export-status" role="status" aria-live="polite"></div>
+      <div class="pwa-install-banner hidden" id="pwa-install-banner" role="region" aria-label="Bedtime App Mode">
+        <div>
+          <span class="bedtime-eyebrow">Bedtime App Mode</span>
+          <strong>Keep Storybox on your home screen</strong>
+          <p id="pwa-install-copy">Launch full-screen at bedtime, play saved stories offline, and control playback from your lock screen.</p>
+          <p class="pwa-ios-hint hidden" id="pwa-ios-hint">On iPhone or iPad Safari, tap <strong>Share</strong> then <strong>Add to Home Screen</strong>.</p>
+        </div>
+        <div class="pwa-install-actions">
+          <button type="button" class="secondary-button compact hidden" id="pwa-install-btn">Add to Home Screen</button>
+          <button type="button" class="text-button" id="pwa-install-dismiss">Dismiss</button>
+        </div>
+      </div>
       <div class="bedtime-playlist-panel hidden" id="bedtime-playlist-panel" aria-label="Bedtime audio playlist">
         <div class="bedtime-playlist-header">
           <div>
