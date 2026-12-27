@@ -5661,16 +5661,16 @@ async function renderStoryCircleStep() {
       card.className = `story-circle-card${selected ? " selected" : ""}`;
       card.setAttribute("aria-pressed", selected ? "true" : "false");
       card.dataset.circlePlace = place.id;
-      const img = document.createElement("img");
-      img.src = place.image;
-      img.alt = "";
-      img.className = "story-circle-card-media";
+      const art = document.createElement("span");
+      art.className = `story-circle-place-art story-circle-place-${place.tone}`;
+      art.setAttribute("aria-hidden", "true");
+      art.textContent = place.symbol;
       const title = document.createElement("strong");
       title.textContent = place.title;
       const caption = document.createElement("span");
       caption.className = "story-circle-card-caption";
       caption.textContent = place.caption;
-      card.append(img, title, caption);
+      card.append(art, title, caption);
       if (selected) {
         const check = document.createElement("span");
         check.className = "story-circle-check";

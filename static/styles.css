@@ -2010,13 +2010,53 @@ footer a { color: #fff; text-decoration: none; }
   box-shadow: 0 0 0 3px rgba(184, 74, 50, 0.14);
 }
 
-.story-circle-card-media {
+.story-circle-place-art {
+  position: relative;
+  display: grid;
+  place-items: center;
   width: 100%;
   aspect-ratio: 16 / 10;
   border-radius: 10px;
-  object-fit: cover;
-  background: var(--cream);
-  display: block;
+  overflow: hidden;
+  color: rgba(80, 60, 42, 0.72);
+  font-family: Georgia, serif;
+  font-size: clamp(38px, 8vw, 62px);
+  text-shadow: 0 2px 8px rgba(255, 255, 255, 0.72);
+}
+
+.story-circle-place-art::before,
+.story-circle-place-art::after {
+  position: absolute;
+  border-radius: 50%;
+  content: "";
+  filter: blur(9px);
+  opacity: 0.58;
+}
+
+.story-circle-place-art::before {
+  inset: -15% 35% 28% -12%;
+  background: rgba(255, 255, 255, 0.66);
+}
+
+.story-circle-place-art::after {
+  inset: 46% -10% -18% 40%;
+  background: rgba(255, 255, 255, 0.46);
+}
+
+.story-circle-place-meadow {
+  background: linear-gradient(160deg, #f8dc8d, #c9df9a 55%, #8fbe7d);
+}
+
+.story-circle-place-forest {
+  background: linear-gradient(160deg, #b7ced2, #8eb6aa 50%, #527f70);
+}
+
+.story-circle-place-treehouse {
+  background: linear-gradient(160deg, #d9c38b, #97b47a 52%, #6f8d5d);
+}
+
+.story-circle-place-pond {
+  background: linear-gradient(160deg, #e9b779, #8d9bb7 48%, #555f86);
 }
 
 .story-circle-card-portrait {
