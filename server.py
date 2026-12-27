@@ -17,7 +17,7 @@ from flask import Flask, Response, jsonify, request, send_from_directory
 
 from storybox_pdf.home_print_pdf import PDF_FILENAME, build_home_print_pdf
 from storybox_pdf.image_provider import ALLOWED_SYNTHETIC_SCENES, SCENE_IDS, SyntheticFixtureImageProvider
-from storybox_pdf.proof_content import DEDICATION, check_story_safety
+from storybox_pdf.proof_content import DEDICATION, check_story_safety, colophon_sections
 
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -596,8 +596,13 @@ def validate_proof_request(body):
     return title, chapters, scene_ids
 
 
-def proof_story_digest(title, chapters, scene_ids):
-    return story_digest(title, {"purpose": "staff-home-print-v1", "chapters": chapters, "scene_ids": scene_ids})
+def proof_story_digest(title, chapters, scene_ids, image_provider: SyntheticFixtureImageProvider):
+    return story_digest(title, {
+        "purpose": "staff-home-print-v1",
+        "chapters": chapters,
+        "scenes": [(scene_id, image_provider.fixture_sha256(scene_id)) for scene_id in scene_ids],
+        "colophon": colophon_sections(parent_approved=True),
+    })
 
 
 def handle_staff_home_print_pdf(*, export):
@@ -612,7 +617,12 @@ def handle_staff_home_print_pdf(*, export):
         title, chapters, scene_ids = validate_proof_request(body)
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
-    digest = proof_story_digest(title, chapters, scene_ids)
+    image_provider = SyntheticFixtureImageProvider()
+    try:
+        digest = proof_story_digest(title, chapters, scene_ids, image_provider)
+    except (OSError, ValueError):
+        app.logger.exception("Home-print proof fixtures are unavailable.")
+        return jsonify({"error": "The local proof fixtures could not be read."}), 500
     if export and not verify_approval_token(body.get("approval_token"), digest):
         return jsonify({"error": "Proof approval is invalid or expired. Approve the exact proof again."}), 403
     if not check_story_safety(title, chapters, DEDICATION):
@@ -628,7 +638,7 @@ def handle_staff_home_print_pdf(*, export):
 
     try:
         pdf, _ = build_home_print_pdf(
-            title, chapters, scene_ids, image_provider=SyntheticFixtureImageProvider(), parent_approved=True,
+            title, chapters, scene_ids, image_provider=image_provider, parent_approved=True,
         )
     except (OSError, ValueError, RuntimeError):
         app.logger.exception("Home-print proof rendering failed.")

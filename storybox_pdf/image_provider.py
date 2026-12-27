@@ -2,6 +2,7 @@ import io
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from functools import lru_cache
+from hashlib import sha256
 from pathlib import Path
 from random import Random
 from types import MappingProxyType
@@ -72,13 +73,26 @@ class ImageProvider(ABC):
 
 
 class SyntheticFixtureImageProvider(ImageProvider):
-    def get_scene_image(self, scene_id: str) -> SceneImage:
+    """Snapshot fixture bytes for one proof request or local build."""
+
+    def __init__(self):
+        self._raw_fixtures: dict[str, bytes] = {}
+
+    def _read_fixture(self, scene_id: str) -> bytes:
         if not isinstance(scene_id, str) or scene_id not in ALLOWED_SYNTHETIC_SCENES:
             raise ValueError("Only allowlisted synthetic scene IDs are accepted.")
-        path = ALLOWED_SYNTHETIC_SCENES[scene_id].resolve()
-        if path.parent != FIXTURE_DIR.resolve():
-            raise ValueError("Fixture must resolve inside the synthetic fixture directory.")
-        raw_bytes = path.read_bytes()
+        if scene_id not in self._raw_fixtures:
+            path = ALLOWED_SYNTHETIC_SCENES[scene_id].resolve()
+            if path.parent != FIXTURE_DIR.resolve():
+                raise ValueError("Fixture must resolve inside the synthetic fixture directory.")
+            self._raw_fixtures[scene_id] = path.read_bytes()
+        return self._raw_fixtures[scene_id]
+
+    def fixture_sha256(self, scene_id: str) -> str:
+        return sha256(self._read_fixture(scene_id)).hexdigest()
+
+    def get_scene_image(self, scene_id: str) -> SceneImage:
+        raw_bytes = self._read_fixture(scene_id)
         mime = detect_image_mime(raw_bytes)
         source = decode_fixture(raw_bytes, mime)
         try:

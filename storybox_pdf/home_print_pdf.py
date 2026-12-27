@@ -9,10 +9,7 @@ from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.pdfgen.canvas import Canvas
 
 from storybox_pdf.image_provider import ImageProvider, srgb_profile
-from storybox_pdf.proof_content import (
-    ADULT_REVIEW, CHILD_NAME, DEDICATION, FINE_PRINT, ORIGINALITY, PICTURE_CREDIT, PROOF_MONTH,
-    SUBTITLE, TEXT_CREDIT,
-)
+from storybox_pdf.proof_content import BOOK_IMPRINT, DEDICATION, SUBTITLE, TEXT_CREDIT, colophon_sections
 
 
 PAGE_SIZE = (792, 612)
@@ -181,23 +178,13 @@ def story_lines(pdf, text, layout, font):
 
 
 def draw_colophon(pdf, parent_approved, font):
-    pictures = f"{PICTURE_CREDIT} {ADULT_REVIEW}" if parent_approved is True else PICTURE_CREDIT
-    sections = (
-        ("PIPPA & BRAMBLE", SUBTITLE),
-        ("MADE FOR", f"{CHILD_NAME}, {PROOF_MONTH}"),
-        ("ABOUT THE PICTURES", pictures),
-        ("ABOUT PIPPA & BRAMBLE", ORIGINALITY),
-        ("ABOUT THE WORDS", TEXT_CREDIT),
-        ("THE FINE PRINT", FINE_PRINT),
-    )
     y = 180
-    for label, copy in sections:
+    for label, copy in colophon_sections(parent_approved=parent_approved):
         put_text(pdf, label, LIVE_CENTER, y, font, 9, SEPIA, tracking=0.54)
         for line in wrap(copy, font, 10.5, 360):
             y += 15
             put_text(pdf, line, LIVE_CENTER, y, font, 10.5)
         y += 18
-    put_text(pdf, "A STORYBOX BOOK", LIVE_CENTER, y, font, 9, SEPIA, tracking=0.54)
 
 
 def build_home_print_pdf(title: str, chapters: list[dict], scene_ids: list[str], *,
@@ -220,7 +207,7 @@ def build_home_print_pdf(title: str, chapters: list[dict], scene_ids: list[str],
     put_text(pdf, title, LIVE_CENTER, 120, regular, 44, tracking=0.44)
     put_text(pdf, SUBTITLE, LIVE_CENTER, 152, italic, 16, SEPIA)
     cover = place_plate(pdf, profile_ref, image_provider, scene_ids[2], "Cover")
-    put_text(pdf, "A STORYBOX BOOK", LIVE_CENTER, 558, regular, 9, SEPIA, tracking=0.54)
+    put_text(pdf, BOOK_IMPRINT, LIVE_CENTER, 558, regular, 9, SEPIA, tracking=0.54)
     close_page("Cover", cover)
     put_text(pdf, title, LIVE_CENTER, 250, regular, 32)
     put_text(pdf, SUBTITLE, LIVE_CENTER, 280, italic, 16, SEPIA)

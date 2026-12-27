@@ -12,7 +12,7 @@ from PIL import Image
 from pypdf import PdfReader
 
 import server
-from storybox_pdf import image_provider
+from storybox_pdf import image_provider, proof_content
 from storybox_pdf.home_print_pdf import PDF_FILENAME, PDF_TITLE, build_home_print_pdf
 from storybox_pdf.image_provider import (
     ALLOWED_SYNTHETIC_SCENES, SCENE_IDS, SceneImage, SyntheticFixtureImageProvider, detect_image_mime,
@@ -224,6 +224,39 @@ class StaffHomePrintApiTests(unittest.TestCase):
         ):
             with self.subTest(edit=edit):
                 self.assertEqual(self.post(EXPORT, approval_token=token, **edit).status_code, 403)
+
+    def test_approval_rejects_changed_raw_fixture_bytes(self):
+        with TemporaryDirectory() as directory:
+            fixture_dir = Path(directory)
+            fixtures = {scene_id: fixture_dir / path.name for scene_id, path in ALLOWED_SYNTHETIC_SCENES.items()}
+            for scene_id, path in fixtures.items():
+                path.write_bytes(ALLOWED_SYNTHETIC_SCENES[scene_id].read_bytes())
+
+            with patch.object(image_provider, "FIXTURE_DIR", fixture_dir), patch.object(
+                image_provider, "ALLOWED_SYNTHETIC_SCENES", fixtures
+            ), patch.object(server, "build_home_print_pdf") as render:
+                token = self.approve()
+                fixture = fixtures[SCENE_IDS[0]]
+                fixture.write_bytes(fixture.read_bytes() + b"changed raw source bytes")
+                self.assertEqual(self.post(EXPORT, approval_token=token).status_code, 403)
+                render.assert_not_called()
+
+    def test_approval_rejects_changed_colophon_copy(self):
+        token = self.approve()
+        with patch.object(server, "build_home_print_pdf") as render:
+            for field in ("TEXT_CREDIT", "PICTURE_CREDIT", "ADULT_REVIEW", "FINE_PRINT"):
+                with self.subTest(field=field), patch.object(proof_content, field, "Changed disclosure copy."):
+                    self.assertEqual(self.post(EXPORT, approval_token=token).status_code, 403)
+            render.assert_not_called()
+
+    def test_unavailable_raw_fixture_fails_closed(self):
+        token = self.approve()
+        with patch.object(SyntheticFixtureImageProvider, "fixture_sha256", side_effect=FileNotFoundError), patch.object(
+            server.app.logger, "exception"
+        ):
+            for path in (APPROVE, EXPORT):
+                with self.subTest(path=path):
+                    self.assertEqual(self.post(path, approval_token=token).status_code, 500)
 
     def test_expired_at_boundary_is_rejected(self):
         with patch.object(server, "APPROVAL_TOKEN_TTL", 60), patch.object(server.time, "time", return_value=100):
