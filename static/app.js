@@ -5566,6 +5566,10 @@ async function renderStoryCircleStep() {
         value: existingCharacterNotes,
       });
     }
+    const existingInterests = $("#interests")?.value.trim();
+    const existingLesson = $("#lesson")?.value.trim();
+    if (existingInterests) draft.summaryLines.push({ label: "Parent story ideas", value: existingInterests });
+    if (existingLesson) draft.summaryLines.push({ label: "Parent lesson", value: existingLesson });
     const summaryEl = $("#story-circle-summary");
     if (summaryEl) {
       summaryEl.innerHTML = draft.summaryLines
@@ -5788,8 +5792,14 @@ async function applyStoryCircleToForm() {
 
   state.selectedCharacterIds = new Set(draft.characterIds);
   clearPendingSequel();
-  $("#interests").value = draft.interests;
-  $("#lesson").value = draft.lesson;
+  const mergeParentText = (existing, circleText, maxLength) => {
+    const current = String(existing || "").trim();
+    if (!current) return circleText;
+    if (current.includes(circleText)) return current.slice(0, maxLength);
+    return `${current}; ${circleText}`.slice(0, maxLength);
+  };
+  $("#interests").value = mergeParentText($("#interests").value, draft.interests, 240);
+  $("#lesson").value = mergeParentText($("#lesson").value, draft.lesson, 180);
   const moodRadio = $(`input[name="mood"][value="${draft.mood}"]`);
   if (moodRadio) moodRadio.checked = true;
   if ($("#parent-confirm")) $("#parent-confirm").checked = false;
