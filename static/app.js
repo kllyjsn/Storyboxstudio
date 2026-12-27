@@ -3809,11 +3809,22 @@ function triggerSameDocumentPrint(html) {
     document.body.classList.remove("printing-book");
     printRoot.innerHTML = "";
   };
-  window.addEventListener("afterprint", cleanup, { once: true });
-  window.setTimeout(() => {
+  const imgs = [...printRoot.querySelectorAll("img")];
+  Promise.all(
+    imgs.map((img) =>
+      img.complete
+        ? Promise.resolve()
+        : new Promise((resolve) => {
+            img.addEventListener("load", resolve, { once: true });
+            img.addEventListener("error", resolve, { once: true });
+            window.setTimeout(resolve, 1500);
+          })
+    )
+  ).then(() => {
+    window.addEventListener("afterprint", cleanup, { once: true });
     window.print();
     window.setTimeout(cleanup, 60000);
-  }, 60);
+  });
 }
 
 $("#close-pdf-ready")?.addEventListener("click", closePdfReadyModal);
