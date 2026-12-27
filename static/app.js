@@ -562,6 +562,30 @@ function getStories() {
   }
 }
 
+function getVisibleStories() {
+  return getStories().flatMap((story) => {
+    const canShowCloudStory =
+      story._cloudOnly !== true ||
+      (state.account && state.cloudOwner && story._cloudOwner === state.cloudOwner);
+    if (canShowCloudStory) return [story];
+    return story._deviceCopy ? [story._deviceCopy] : [];
+  });
+}
+
+function saveDraft(story) {
+  localStorage.setItem("storybox-draft", JSON.stringify(story));
+  return story;
+}
+
+function getDraft() {
+  try {
+    return JSON.parse(localStorage.getItem("storybox-draft") || "null");
+  } catch {
+    localStorage.removeItem("storybox-draft");
+    return null;
+  }
+}
+
 function saveStory(story) {
   const savedStory = { ...story, updatedAt: new Date().toISOString() };
   if (story._cloudOnly === true) {
@@ -1215,28 +1239,46 @@ $("#story-form").addEventListener("submit", async (event) => {
       throw new Error(await readErrorMessage(outlineResponse, "We could not plan that story."));
     }
     const outline = await outlineResponse.json();
-    if (!Array.isArray(outline.chapters) || outline.chapters.length !== 4) {
-      throw new Error("The story plan came back incomplete. Please try again.");
-    }
-    const chapters = [];
-    for (let chapterIndex = 0; chapterIndex < outline.chapters.length; chapterIndex += 1) {
-      setStatus(status, `Writing chapter ${chapterIndex + 1} of ${outline.chapters.length}…`, true);
-      const chapterResponse = await fetch("/api/generate-story", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          ...payload,
-          stage: "chapter",
-          outline,
-          chapter_index: chapterIndex,
-        }),
-      });
-      if (!chapterResponse.ok) {
-        throw new Error(await readErrorMessage(chapterResponse, `We could not write chapter ${chapterIndex + 1}.`));
+    let result;
+    const completeChapters =
+      Array.isArray(outline.chapters) &&
+      outline.chapters.length > 0 &&
+      outline.chapters.every((chapter) => String(chapter?.text || "").trim());
+    if (completeChapters) {
+      result = outline;
+    } else {
+      if (!Array.isArray(outline.chapters) || outline.chapters.length !== 4) {
+        throw new Error("The story plan came back incomplete. Please try again.");
       }
-      chapters.push(await chapterResponse.json());
+      const chapters = [];
+      const reviewNotes = [];
+      for (let chapterIndex = 0; chapterIndex < outline.chapters.length; chapterIndex += 1) {
+        setStatus(status, `Writing chapter ${chapterIndex + 1} of ${outline.chapters.length}…`, true);
+        const chapterResponse = await fetch("/api/generate-story", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...payload,
+            stage: "chapter",
+            outline,
+            chapter_index: chapterIndex,
+          }),
+        });
+        if (!chapterResponse.ok) {
+          throw new Error(await readErrorMessage(chapterResponse, `We could not write chapter ${chapterIndex + 1}.`));
+        }
+        const chapter = await chapterResponse.json();
+        chapters.push({ title: chapter.title, text: chapter.text });
+        if (chapter.review_note && !/^none[.!]?$/i.test(chapter.review_note.trim())) {
+          reviewNotes.push(chapter.review_note.trim());
+        }
+      }
+      result = {
+        ...outline,
+        chapters,
+        parent_note: [outline.parent_note, ...reviewNotes].filter(Boolean).join(" "),
+      };
     }
-    const result = { ...outline, chapters };
     const storyPreferences = preferencePayload(form);
     const story = {
       ...result,
@@ -1252,7 +1294,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     state.repeatSubmission = false;
     trackPilotEvent("story_created");
     if (wasRepeat) trackPilotEvent("story_repeated");
-    renderStory(saveStory(story));
+    renderStory(saveDraft(story));
     try {
       await savePreferences(storyPreferences, { cloud: false });
       setStatus(status, "Draft ready. Review every chapter, then approve the story.");
@@ -1308,6 +1350,7 @@ $("#approve-button").addEventListener("click", async () => {
         hasSameStoryContent(story, savedStory) && savedStory.illustrationsApproved === true,
     };
     state.currentStory = saveStory(approvedStory);
+    localStorage.removeItem("storybox-draft");
     const approvedForSave = structuredClone(state.currentStory);
     trackPilotEvent("story_approved");
     if (state.account) {
@@ -1935,13 +1978,7 @@ function clearLibraryAudioUrls() {
 async function renderLibrary() {
   clearLibraryAudioUrls();
   const renderId = ++libraryRenderId;
-  const stories = getStories().flatMap((story) => {
-    const canShowCloudStory =
-      story._cloudOnly !== true ||
-      (state.account && state.cloudOwner && story._cloudOwner === state.cloudOwner);
-    if (canShowCloudStory) return [story];
-    return story._deviceCopy ? [story._deviceCopy] : [];
-  });
+  const stories = getVisibleStories();
   $("#empty-library").classList.toggle("hidden", stories.length > 0);
   $("#library-grid").innerHTML = stories.map((story, index) => `
     <article class="library-card">
@@ -2031,7 +2068,7 @@ async function initialize() {
   loadDevicePreferences();
   await loadConfig();
   await loadAccount();
-  const latestStory = getStories()[0];
+  const latestStory = getDraft() || getVisibleStories()[0];
   if (latestStory && !state.currentStory) {
     renderStory(latestStory);
   }

@@ -63,6 +63,8 @@ const OPENAI_STORY_OUTLINE_SCHEMA = {
     visual_bible: { type: "string" },
     chapters: {
       type: "array",
+      minItems: 4,
+      maxItems: 4,
       items: {
         type: "object",
         properties: {
@@ -83,8 +85,9 @@ const OPENAI_STORY_CHAPTER_SCHEMA = {
   properties: {
     title: { type: "string" },
     text: { type: "string" },
+    review_note: { type: "string" },
   },
-  required: ["title", "text"],
+  required: ["title", "text", "review_note"],
   additionalProperties: false,
 };
 
@@ -332,7 +335,7 @@ export function buildStoryOutlinePrompt(profile) {
   ].join("\n");
 }
 
-export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords }) {
+export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords, age }) {
   const chapter = outline.chapters[chapterIndex];
   return [
     "Write one chapter of an original children's audio story using this parent-reviewed plan.",
@@ -342,10 +345,11 @@ export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords }) 
     `All chapter plans: ${outline.chapters.map((item, index) => `${index + 1}. ${item.title}: ${item.beat}`).join(" | ")}`,
     `Write chapter ${chapterIndex + 1}: ${chapter.title}`,
     `Chapter beat: ${chapter.beat}`,
+    `Child age range: ${age}. Match vocabulary, sentence length, and emotional complexity to this age.`,
     `Target length: approximately ${targetWords} words.`,
     "Use age-appropriate, warm language and natural narration. Keep conflict mild.",
     "Do not add markdown, stage directions, lists, franchises, celebrities, living-author imitation, personal details, dangerous behavior, or secrets from trusted adults.",
-    "Return the planned chapter title and complete prose only.",
+    "Return the planned chapter title, complete prose, and a brief review_note for any moment a parent may want to review. Use \"None\" when there is no such moment.",
   ].join("\n");
 }
 
@@ -474,7 +478,11 @@ export async function openrouterStoryChapter(prompt, expectedTitle) {
   );
   const text = cleanText(chapter.text, 12000);
   if (!text) throw new Error("That chapter came back incomplete. Please try again.");
-  return { title: cleanText(chapter.title, 100) || expectedTitle, text };
+  return {
+    title: cleanText(chapter.title, 100) || expectedTitle,
+    text,
+    review_note: cleanText(chapter.review_note, 300),
+  };
 }
 
 export function buildStorySpreads(chapters) {

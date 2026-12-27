@@ -19,7 +19,7 @@ export default async (req, context) => {
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
-  if (!(await checkRateLimit(req, context))) {
+  if (!(await checkRateLimit(req, context, { bucketName: "generate", max: 36 }))) {
     return jsonResponse({ error: "You have reached the hourly story limit. Try again later." }, 429);
   }
 
@@ -112,6 +112,7 @@ export default async (req, context) => {
           outline: safeOutline,
           chapterIndex,
           targetWords: Math.round(ALLOWED_LENGTHS[minutes] / chapters.length),
+          age,
         }),
         chapters[chapterIndex].title
       );
