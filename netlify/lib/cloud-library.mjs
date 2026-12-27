@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { getStore } from "@netlify/blobs";
+import { deleteAllCloudCharacters } from "./characters.mjs";
 
 const STORY_STORE = "storybox-family-stories";
 const AUDIO_STORE = "storybox-family-audio";
@@ -159,6 +160,7 @@ export async function deleteCloudLibrary(userId) {
     ...stories.blobs.map(({ key }) => storiesStore().delete(key)),
     ...audio.blobs.map(({ key }) => audioStore().delete(key)),
     preferencesStore().delete(userPrefix(userId)),
+    deleteAllCloudCharacters(userId),
   ]);
 }
 

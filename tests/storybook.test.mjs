@@ -792,4 +792,46 @@ test("Characters library sanitizes inputs, builds original portrait prompts, and
   assert.ok(summary.length <= 180);
   assert.match(summary, /Pippa \(Curious and kind\)/);
   assert.match(summary, /a shy lantern owl/);
+
+  const longCast = [1, 2, 3, 4].map((n) =>
+    sanitizeCharacter({
+      id: `char-long-${n}`,
+      name: `Hero${n}`,
+      role: "Child hero",
+      appearance: "A wonderfully detailed storybook character with rosy cheeks, warm expressive eyes, and soft curly hair",
+      outfit: "Hand-knitted golden sweater, bright scarf, sturdy boots, and a satchel",
+      palette: "Warm ochre, sage green, twilight blue, cream paper",
+      personality: "Thoughtful, curious, brave, gentle, and inventive",
+      hasPortrait: true,
+      portraitStale: n === 1,
+      portraitModel: "google/gemini-2.5-flash-image",
+      portraitGeneratedAt: "2026-12-27T11:30:00.000Z",
+    })
+  );
+  assert.equal(longCast[0].portraitStale, true);
+  assert.equal(longCast[0].portraitModel, "google/gemini-2.5-flash-image");
+
+  const multiBible = composeCharactersVisualBible(longCast);
+  assert.ok(multiBible.length <= 600);
+  for (const n of [1, 2, 3, 4]) {
+    assert.match(multiBible, new RegExp(`Hero${n}`));
+  }
+  const multiSummary = composeCharactersPromptSummary(longCast, "moonlit fireflies");
+  assert.ok(multiSummary.length <= 180);
+  for (const n of [1, 2, 3, 4]) {
+    assert.match(multiSummary, new RegExp(`Hero${n}`));
+  }
+  assert.match(multiSummary, /moonlit/);
+
+  const { default: portraitHandler } = await import("../netlify/functions/character-portrait.mjs");
+  const unauthReq = new Request("https://storybox-studio.netlify.app/api/character-portrait", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Origin: "https://storybox-studio.netlify.app",
+    },
+    body: JSON.stringify({ character: pippa }),
+  });
+  const unauthRes = await portraitHandler(unauthReq, {});
+  assert.equal(unauthRes.status, 401);
 });

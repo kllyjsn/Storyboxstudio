@@ -47,6 +47,9 @@ export function sanitizeCharacter(value) {
     palette,
     personality,
     hasPortrait: value.hasPortrait === true,
+    portraitStale: value.portraitStale === true,
+    portraitModel: cleanString(value.portraitModel, 80),
+    portraitGeneratedAt: cleanString(value.portraitGeneratedAt, 40),
     createdAt: cleanString(value.createdAt, 40) || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
@@ -82,26 +85,36 @@ export function buildCharacterPortraitPrompt(character) {
 }
 
 export function composeCharactersVisualBible(characters = [], maxLength = 600) {
-  const items = (Array.isArray(characters) ? characters : [])
-    .filter((c) => c && c.name && c.appearance)
-    .map((c) => {
-      const parts = [`${c.name} (${c.role || "character"}): ${c.appearance}`];
-      if (c.outfit) parts.push(`wearing ${c.outfit}`);
-      if (c.palette) parts.push(`palette: ${c.palette}`);
-      return parts.join("; ");
-    });
-  if (!items.length) return "";
-  const guide = `Recurring cast — ${items.join(" | ")}. Keep faces, outfits, proportions, and warm watercolor palette consistent in every scene.`;
-  return guide.slice(0, maxLength);
+  const valid = (Array.isArray(characters) ? characters : []).filter((c) => c && c.name && c.appearance);
+  if (!valid.length) return "";
+  const prefix = "Recurring cast — ";
+  const suffix = ". Keep faces, outfits, proportions, and warm watercolor palette consistent in every scene.";
+  const budget = Math.max(80, maxLength - prefix.length - suffix.length);
+  const perCharBudget = Math.max(40, Math.floor((budget - (valid.length - 1) * 3) / valid.length));
+  const items = valid.map((c) => {
+    const parts = [`${c.name} (${c.role || "character"}): ${c.appearance}`];
+    if (c.outfit) parts.push(`wearing ${c.outfit}`);
+    if (c.palette) parts.push(`palette: ${c.palette}`);
+    const full = parts.join("; ");
+    return full.length <= perCharBudget ? full : `${full.slice(0, Math.max(12, perCharBudget - 1)).trimEnd()}…`;
+  });
+  return `${prefix}${items.join(" | ")}${suffix}`.slice(0, maxLength);
 }
 
 export function composeCharactersPromptSummary(characters = [], customCharacters = "", maxLength = 180) {
-  const names = (Array.isArray(characters) ? characters : [])
-    .filter((c) => c && c.name)
-    .map((c) => (c.personality ? `${c.name} (${c.personality})` : `${c.name} (${c.role || "friend"})`));
+  const valid = (Array.isArray(characters) ? characters : []).filter((c) => c && c.name);
   const extra = cleanString(customCharacters, maxLength);
-  const combined = [...names, ...(extra ? [extra] : [])].join("; ");
-  return combined.slice(0, maxLength);
+  const totalSlots = valid.length + (extra ? 1 : 0);
+  if (!totalSlots) return "";
+  const perSlot = Math.max(18, Math.floor((maxLength - (totalSlots - 1) * 2) / totalSlots));
+  const parts = valid.map((c) => {
+    const full = c.personality ? `${c.name} (${c.personality})` : `${c.name} (${c.role || "friend"})`;
+    return full.length <= perSlot ? full : `${full.slice(0, Math.max(8, perSlot - 1)).trimEnd()}…`;
+  });
+  if (extra) {
+    parts.push(extra.length <= perSlot ? extra : `${extra.slice(0, Math.max(8, perSlot - 1)).trimEnd()}…`);
+  }
+  return parts.join("; ").slice(0, maxLength);
 }
 
 function characterKey(userId, characterId) {
@@ -146,4 +159,10 @@ export async function saveCloudCharacter(userId, rawCharacter) {
 export async function deleteCloudCharacter(userId, characterId) {
   if (!validCharacterId(characterId)) throw new Error("A valid character ID is required.");
   await charactersStore().delete(characterKey(userId, characterId));
+}
+
+export async function deleteAllCloudCharacters(userId) {
+  const store = charactersStore();
+  const { blobs } = await store.list({ prefix: `${userPrefix(userId)}/` });
+  await Promise.all(blobs.map(({ key }) => store.delete(key)));
 }

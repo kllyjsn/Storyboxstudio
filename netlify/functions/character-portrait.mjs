@@ -1,4 +1,4 @@
-import { isSameOrigin } from "../lib/auth.mjs";
+import { isSameOrigin, requireUser, withRefreshedSession } from "../lib/auth.mjs";
 import { buildCharacterPortraitPrompt } from "../lib/characters.mjs";
 import {
   IMAGE_MODEL,
@@ -17,6 +17,13 @@ export default async (req, context) => {
   }
   if (!isSameOrigin(req)) {
     return jsonResponse({ error: "Invalid request." }, 403);
+  }
+  const auth = await requireUser(req);
+  if (auth.error) {
+    return jsonResponse(
+      { error: "Sign in with your parent account to paint a character portrait." },
+      401
+    );
   }
   if (!(await checkIllustrationRateLimit(req, context))) {
     return jsonResponse({ error: "You have reached the hourly illustration limit. Try again later." }, 429);
@@ -61,14 +68,19 @@ export default async (req, context) => {
         }
       }
     }
-    return new Response(bytes, {
-      status: 200,
-      headers: {
-        "Content-Type": mediaType,
-        "Cache-Control": "no-store",
-        "X-Storybox-Image-Model": IMAGE_MODEL,
-      },
-    });
+    return withRefreshedSession(
+      new Response(bytes, {
+        status: 200,
+        headers: {
+          "Content-Type": mediaType,
+          "Cache-Control": "no-store",
+          "X-Storybox-Image-Model": IMAGE_MODEL,
+          "X-Storybox-Portrait-Generated-At": new Date().toISOString(),
+          "X-Storybox-Moderation": "passed",
+        },
+      }),
+      auth
+    );
   } catch (err) {
     const status = err?.status && Number.isInteger(err.status) ? err.status : 500;
     return jsonResponse(
