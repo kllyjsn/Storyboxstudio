@@ -220,6 +220,7 @@ def extract_json_object(raw: str) -> dict[str, Any]:
 def generate_episode_script(series: dict[str, Any], episode: dict[str, Any], out_dir: Path, target_beats: int, target_bridges: int) -> dict[str, Any]:
     script_path = out_dir / "script.json"
     bible_hash = content_digest(
+        SCRIPT_MODEL,
         series.get("visual_bible", ""),
         episode.get("title", ""),
         episode.get("premise", ""),
@@ -236,7 +237,7 @@ def generate_episode_script(series: dict[str, Any], episode: dict[str, Any], out
             return cached
 
     acts = episode.get("acts", [])
-    prompt = f"""You are the showrunner for "{series['series_title']}", a calm, warm, wholesome watercolor bedtime animated series for children ages 3-8 (in the gentle spirit of Puffin Rock and Beatrix Potter).
+    prompt = f"""You are the showrunner for "{series['series_title']}", a calm, warm, wholesome original watercolor bedtime animated series for children ages 3-8.
 
 Create a complete {series.get('target_minutes', 10)}-minute episode screenplay in strict JSON for Episode {episode['episode_number']}: "{episode['title']}".
 Premise: {episode['premise']}
@@ -251,6 +252,7 @@ Requirements:
 - `"camera_move"` must be one of `["push_in", "detail_cut", "pull_back", "pan_right", "pan_left"]`.
 - `"visual_prompt"`: vivid 16:9 watercolor scene description (2-3 sentences, no text/letters/watermarks).
 - `"bridge_prompt"`: when `"bridge_to_next"` is true, a 1-sentence smooth non-looping 5-second transition from this beat into the next beat; otherwise `""`.
+- Create wholly original characters, locations, dialogue, and imagery. Never reference, imitate, or name any existing franchise, studio, book, film, or protected character.
 
 Return ONLY valid JSON with this exact shape:
 {{
@@ -287,9 +289,18 @@ Return ONLY valid JSON with this exact shape:
     content = resp["choices"][0]["message"]["content"]
     script = extract_json_object(content)
     beats = script.get("beats", [])
-    min_beats = max(4, int(math.ceil(target_beats * 0.85)))
-    if len(beats) < min_beats:
-        raise RuntimeError(f"Expected at least {min_beats} beats for target {target_beats}, got {len(beats)}")
+    if len(beats) != target_beats:
+        raise RuntimeError(f"Expected exactly {target_beats} beats, got {len(beats)}")
+    word_count = sum(
+        len(str(line.get("text") or "").split())
+        for beat in beats
+        for line in beat.get("lines", [])
+    )
+    min_words = int(series.get("target_minutes", 10) * 130)
+    if word_count < min_words:
+        raise RuntimeError(
+            f"Expected at least {min_words} spoken words for a {series.get('target_minutes', 10)}-minute episode, got {word_count}"
+        )
     # Ensure final beat never requests a bridge past the end
     beats[-1]["bridge_to_next"] = False
     beats[-1]["bridge_prompt"] = ""
@@ -309,7 +320,20 @@ def generate_watercolor_plate(visual_bible: str, prompt: str, out_png: Path, wid
     )
     sig = content_digest(IMAGE_MODEL, f"{width}x{height}", full_prompt)
     hash_path = out_png.with_suffix(".sha256")
+    provenance_path = out_png.with_suffix(".provenance.json")
+    provenance = {
+        "model": IMAGE_MODEL,
+        "prompt": full_prompt,
+        "aspect_ratio": "16:9",
+        "resolution": f"{width}x{height}",
+        "content_hash": sig,
+    }
     if out_png.exists() and out_png.stat().st_size > 20000 and hash_path.exists() and hash_path.read_text(encoding="utf-8").strip() == sig:
+        if not provenance_path.exists():
+            provenance_path.write_text(
+                json.dumps({**provenance, "generated_at_utc": "unknown (restored from cached artifact)"}, indent=2),
+                encoding="utf-8",
+            )
         return 0.0
     out_png.parent.mkdir(parents=True, exist_ok=True)
     data = http_json(
@@ -341,14 +365,10 @@ def generate_watercolor_plate(visual_bible: str, prompt: str, out_png: Path, wid
     )
     raw_path.unlink(missing_ok=True)
     hash_path.write_text(sig, encoding="utf-8")
-    out_png.with_suffix(".provenance.json").write_text(
+    provenance_path.write_text(
         json.dumps(
             {
-                "model": IMAGE_MODEL,
-                "prompt": full_prompt,
-                "aspect_ratio": "16:9",
-                "resolution": f"{width}x{height}",
-                "content_hash": sig,
+                **provenance,
                 "generated_at_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
             },
             indent=2,
@@ -857,7 +877,7 @@ def write_srt(out_srt: Path, beat_timings: list[dict[str, Any]]) -> None:
             cursor = float(bt["start"])
             for lt in line_timings:
                 line_text = str(lt.get("text") or "").strip()
-                line_dur = max(0.3, float(lt.get("duration") or 0.3))
+                line_dur = max(0.001, float(lt.get("duration") or 0.001))
                 pause_after = max(0.0, float(lt.get("pause_after") or 0.0))
                 if not line_text:
                     cursor += line_dur + pause_after
@@ -1268,6 +1288,16 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
             timings_path.write_text(json.dumps(line_timings, indent=2), encoding="utf-8")
             beat_hash_path.write_text(beat_sig, encoding="utf-8")
         beat_wavs.append(beat_wav)
+
+    expected_total_sec = float(series.get("target_minutes", 10)) * 60.0
+    narration_total_sec = sum(probe_duration(path) for path in beat_wavs) + max(0, len(beat_wavs) - 1) * 0.5
+    rendered_total_sec = TITLE_CARD_SEC + narration_total_sec + END_CARD_SEC
+    if rendered_total_sec < expected_total_sec * 0.95:
+        raise RuntimeError(
+            f"Narration is too short for the {series.get('target_minutes', 10)}-minute target "
+            f"({rendered_total_sec:.1f}s rendered vs >= {expected_total_sec * 0.95:.1f}s required). "
+            "Regenerate or expand script.json before rendering."
+        )
 
     print("[5/5] Mastering -14 LUFS audio & rendering 1080p 30fps YouTube MP4…", flush=True)
     result = stitch_episode_video(work_dir, series, episode, script, plates, bridges, beat_wavs)

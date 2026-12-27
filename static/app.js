@@ -13,6 +13,7 @@ const state = {
   youtubeFactoryAdmin: false,
   youtubeFactoryCatalog: null,
   pendingFactoryVisualBible: "",
+  pendingFactoryPresetSignature: "",
   preferences: null,
   cloudOwner: null,
   cloudStories: new Map(),
@@ -1849,7 +1850,11 @@ $("#story-form").addEventListener("submit", async (event) => {
     const storyPreferences = preferencePayload(form);
     const story = {
       ...result,
-      visual_bible: state.pendingFactoryVisualBible || result.visual_bible || "",
+      visual_bible:
+        state.pendingFactoryPresetSignature &&
+        state.pendingFactoryPresetSignature === currentFactoryPresetSignature()
+          ? state.pendingFactoryVisualBible
+          : result.visual_bible || "",
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       nickname: payload.nickname || "",
@@ -1859,6 +1864,7 @@ $("#story-form").addEventListener("submit", async (event) => {
       _familyPreferences: state.account ? storyPreferences : undefined,
     };
     state.pendingFactoryVisualBible = "";
+    state.pendingFactoryPresetSignature = "";
     const wasRepeat = state.repeatSubmission;
     state.repeatSubmission = false;
     trackPilotEvent("story_created");
@@ -3655,6 +3661,7 @@ async function launchFactoryEpisodeInStudio(episodeId) {
     const minInput = document.querySelector(`input[name="minutes"][value="${CSS.escape(String(p.minutes))}"]`);
     if (minInput) minInput.checked = true;
     state.pendingFactoryVisualBible = p.visualBible || "";
+    state.pendingFactoryPresetSignature = currentFactoryPresetSignature();
     if ($("#visual-bible")) $("#visual-bible").value = p.visualBible || "";
     showView("create");
     setStatus(
@@ -3664,6 +3671,20 @@ async function launchFactoryEpisodeInStudio(episodeId) {
   } catch (err) {
     statusEl.textContent = err.message || "Could not load episode preset.";
   }
+}
+
+function currentFactoryPresetSignature() {
+  const checkedMood = document.querySelector('input[name="mood"]:checked')?.value || "";
+  const checkedMinutes = document.querySelector('input[name="minutes"]:checked')?.value || "";
+  return JSON.stringify([
+    $("#nickname")?.value || "",
+    $("#age")?.value || "",
+    $("#interests")?.value || "",
+    $("#characters")?.value || "",
+    $("#lesson")?.value || "",
+    checkedMood,
+    checkedMinutes,
+  ]);
 }
 
 async function initialize() {
