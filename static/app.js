@@ -804,7 +804,6 @@ function startWritingStudio() {
   const studio = $("#creation-studio");
   studio.hidden = false;
   studio.setAttribute("aria-hidden", "false");
-  $("#story-form").setAttribute("aria-busy", "true");
   $("#generation-recovery").hidden = true;
   showWritingStage(0);
   $("#generate-button span:first-child").textContent = "Creating your story…";
@@ -817,7 +816,6 @@ function stopWritingStudio() {
   }
   $("#creation-studio").hidden = true;
   $("#creation-studio").setAttribute("aria-hidden", "true");
-  $("#story-form").setAttribute("aria-busy", "false");
   $("#generate-button span:first-child").textContent = "Create their story";
 }
 
