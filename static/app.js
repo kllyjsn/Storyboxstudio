@@ -2140,7 +2140,7 @@ async function resumePendingMovieJobs(story) {
     pollMovieJobToCompletion(story, entry.spreadIndex, entry.jobToken)
       .then(() => {
         if (state.currentStory?.id === story.id) {
-          state.currentStory = saveStory({ ...state.currentStory, hasMovie: true });
+          state.currentStory = saveStory({ ...state.currentStory, hasMovie: true, movieApproved: false });
           setStatus($("#movie-status"), "Resumed clip finished! Review and approve your movie when ready.");
           renderMoviePilotStudio(state.currentStory).catch(() => {});
         }
@@ -2406,6 +2406,9 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
       video.src = movieUrl;
       video.currentTime = 0;
       video.load();
+    } else if (video.error) {
+      showWatercolorFallback();
+      return;
     }
     if (modalState.playing) {
       video.play().catch(() => {
