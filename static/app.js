@@ -1392,12 +1392,20 @@ $("#narrate-button").addEventListener("click", async () => {
     if (state.account) {
       try {
         setStatus(status, "Saving narration to your private family library…", true);
-        if (!state.cloudStoryIds.has(storyWithAudio.id)) {
+        const stillExistsLocally = () => getStories().some((item) => item.id === storyWithAudio.id);
+        if (stillExistsLocally() && !state.cloudStoryIds.has(storyWithAudio.id)) {
           await saveCloudStory({ ...storyWithAudio, hasAudio: false });
         }
-        await uploadCloudAudio(storyWithAudio, blob);
-        await saveCloudStory(storyWithAudio);
-        state.cloudStoryIds.add(storyWithAudio.id);
+        if (stillExistsLocally()) {
+          await uploadCloudAudio(storyWithAudio, blob);
+        }
+        if (stillExistsLocally()) {
+          await saveCloudStory(storyWithAudio);
+          state.cloudStoryIds.add(storyWithAudio.id);
+        } else {
+          await deleteCloudStory(storyWithAudio.id).catch(() => {});
+          state.cloudStoryIds.delete(storyWithAudio.id);
+        }
       } catch {
         message = "Ready to listen and saved on this device, but the family library could not be updated.";
       }
