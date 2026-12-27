@@ -402,7 +402,7 @@
       const imgSrc = safeImages[idx] || "";
       const chapterNum = Number.isInteger(spread.chapterIndex) ? spread.chapterIndex + 1 : idx + 1;
       const heading = spread.chapterTitle || `Chapter ${chapterNum}`;
-      const chunks = paginateTextForPrint(spread.text || "", imgSrc ? 620 : 1250, 1250);
+      const chunks = paginateTextForPrint(spread.text || "", imgSrc ? 520 : 1050, 1050);
       chunks.forEach((chunk, chunkIdx) => {
         interiorPages.push({
           chapterNum,
@@ -413,7 +413,6 @@
       });
     });
 
-    const totalPages = interiorPages.length + 2;
     const pageW = 1275;
     const pageH = 1650;
     const margin = 104;
@@ -423,6 +422,42 @@
     canvas.height = pageH;
     const ctx = canvas.getContext("2d");
     if (!ctx) throw new Error("Canvas 2D context unavailable.");
+
+    // Expand any spread whose wrapped lines exceed available vertical space onto continuation pages
+    const finalInteriorPages = [];
+    for (const page of interiorPages) {
+      const hasImg = Boolean(page.imgSrc);
+      ctx.font = "600 42px Georgia, serif";
+      const headingLines = wrapCanvasText(ctx, page.heading, contentW);
+      const headingHeight = headingLines.length * 50;
+      const artHeight = hasImg ? Math.round(contentW * 0.5625) + 88 : 28;
+      const fontSize = hasImg ? 29 : 32;
+      const lineHeight = hasImg ? 48 : 52;
+      ctx.font = `400 ${fontSize}px Georgia, serif`;
+      const allLines = wrapCanvasText(ctx, page.text, contentW);
+      const maxTextY = pageH - 148;
+      const firstStartY = 190 + headingHeight + artHeight;
+      const firstCapacity = Math.max(2, Math.floor((maxTextY - firstStartY) / lineHeight));
+      const contStartY = 190 + 50 + 28;
+      const contCapacity = Math.max(4, Math.floor((maxTextY - contStartY) / 52));
+      let offset = 0;
+      let part = 0;
+      while (offset < allLines.length || part === 0) {
+        const cap = part === 0 ? firstCapacity : contCapacity;
+        const slice = allLines.slice(offset, offset + cap);
+        finalInteriorPages.push({
+          chapterNum: page.chapterNum,
+          heading: part === 0 ? page.heading : `${page.heading.replace(/ \(continued\)$/, "")} (continued)`,
+          imgSrc: part === 0 ? page.imgSrc : "",
+          lines: slice,
+        });
+        offset += slice.length;
+        part += 1;
+        if (!slice.length) break;
+      }
+    }
+
+    const totalPages = finalInteriorPages.length + 2;
 
     const paintPageBase = () => {
       ctx.fillStyle = "#fbf7ef";
@@ -442,46 +477,47 @@
     ctx.fillText("STORYBOX STUDIO KEEPSAKE BOOK", pageW / 2, 170);
 
     ctx.fillStyle = "#2d251e";
-    ctx.font = "600 62px Georgia, serif";
-    const coverTitleLines = wrapCanvasText(ctx, title, contentW - 40).slice(0, 3);
-    let y = 265;
+    ctx.font = "600 58px Georgia, serif";
+    const coverTitleLines = wrapCanvasText(ctx, title, contentW - 40);
+    let y = 260;
     for (const line of coverTitleLines) {
       ctx.fillText(line, pageW / 2, y);
-      y += 74;
+      y += 68;
     }
 
     const coverImg = await loadImageForCanvas(coverImageSrc);
     if (coverImg) {
       const artW = contentW;
-      const artH = Math.round(artW * 0.58);
-      drawRoundedImage(ctx, coverImg, margin, y + 28, artW, artH, 22);
-      y += artH + 92;
+      const artH = Math.round(artW * 0.56);
+      drawRoundedImage(ctx, coverImg, margin, y + 20, artW, artH, 22);
+      y += artH + 80;
     } else {
-      y += 90;
+      y += 70;
     }
 
     if (summary) {
       ctx.fillStyle = "#5c5146";
-      ctx.font = "italic 30px Georgia, serif";
-      const summaryLines = wrapCanvasText(ctx, summary, contentW - 80).slice(0, 5);
+      ctx.font = "italic 28px Georgia, serif";
+      const summaryLines = wrapCanvasText(ctx, summary, contentW - 80);
       for (const line of summaryLines) {
+        if (y > pageH - 170) break;
         if (line) ctx.fillText(line, pageW / 2, y);
-        y += 44;
+        y += 40;
       }
     }
 
     ctx.fillStyle = "#7a6d60";
     ctx.font = "500 24px -apple-system, BlinkMacSystemFont, sans-serif";
     ctx.fillText(
-      `${minutes}-minute family picture book · ${interiorPages.length} ${interiorPages.length === 1 ? "page" : "pages"}`,
+      `${minutes}-minute family picture book · ${finalInteriorPages.length} ${finalInteriorPages.length === 1 ? "page" : "pages"}`,
       pageW / 2,
       pageH - 120
     );
     jpegPages.push({ bytes: await canvasToJpegBytes(canvas), width: pageW, height: pageH });
 
     // 2. Interior spread pages
-    for (let idx = 0; idx < interiorPages.length; idx += 1) {
-      const page = interiorPages[idx];
+    for (let idx = 0; idx < finalInteriorPages.length; idx += 1) {
+      const page = finalInteriorPages[idx];
       paintPageBase();
       ctx.textAlign = "left";
       ctx.fillStyle = "#a85a3b";
@@ -490,7 +526,7 @@
 
       ctx.fillStyle = "#2d251e";
       ctx.font = "600 42px Georgia, serif";
-      const headingLines = wrapCanvasText(ctx, page.heading, contentW).slice(0, 2);
+      const headingLines = wrapCanvasText(ctx, page.heading, contentW);
       let cursorY = 190;
       for (const line of headingLines) {
         ctx.fillText(line, margin, cursorY);
@@ -511,10 +547,7 @@
       const fontSize = spreadImg ? 29 : 32;
       const lineHeight = spreadImg ? 48 : 52;
       ctx.font = `400 ${fontSize}px Georgia, serif`;
-      const bodyLines = wrapCanvasText(ctx, page.text, contentW);
-      const maxTextY = pageH - 150;
-      for (const line of bodyLines) {
-        if (cursorY > maxTextY) break;
+      for (const line of page.lines) {
         if (line) {
           ctx.fillText(line, margin, cursorY);
           cursorY += lineHeight;
