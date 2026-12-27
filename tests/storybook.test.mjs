@@ -857,8 +857,18 @@ test("Characters library sanitizes inputs, builds original portrait prompts, and
     id: "char-luna-1",
     name: "Luna",
     appearance: "Preschool-age girl who is too young for preschool with freckles and curly hair",
+    portraitUrl: "/art/characters/pippa.webp",
   });
   assert.equal(preschoolHero.name, "Luna");
+  assert.equal(preschoolHero.portraitUrl, "/art/characters/pippa.webp");
+  assert.equal(preschoolHero.hasPortrait, true);
+  const badUrlChar = sanitizeCharacter({
+    id: "char-bad-url",
+    name: "Milo",
+    appearance: "Red fox kit in a striped scarf",
+    portraitUrl: "https://evil.example.com/fox.png",
+  });
+  assert.equal(badUrlChar.portraitUrl, "");
   const shortCastLongExtra = composeCharactersPromptSummary(
     [pippa],
     "a tiny silver clockwork mouse who collects fallen autumn leaves by the quiet creek"

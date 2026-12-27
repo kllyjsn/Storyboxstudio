@@ -47,6 +47,12 @@ function assertNoChildIdentifiers(fields) {
   }
 }
 
+export function sanitizePortraitUrl(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  return /^\/art\/characters\/[a-z0-9-]{1,40}\.webp$/.test(trimmed) ? trimmed : "";
+}
+
 export function sanitizeCharacter(value) {
   if (!value || typeof value !== "object" || !validCharacterId(value.id)) {
     throw new Error("A valid character ID is required.");
@@ -61,6 +67,7 @@ export function sanitizeCharacter(value) {
   const palette = cleanString(value.palette, 120);
   const personality = cleanString(value.personality, 160);
   assertNoChildIdentifiers([name, appearance, outfit, palette, personality]);
+  const portraitUrl = sanitizePortraitUrl(value.portraitUrl);
   return {
     id: value.id,
     name,
@@ -69,7 +76,8 @@ export function sanitizeCharacter(value) {
     outfit,
     palette,
     personality,
-    hasPortrait: value.hasPortrait === true,
+    hasPortrait: value.hasPortrait === true || Boolean(portraitUrl),
+    portraitUrl,
     portraitStale: value.portraitStale === true,
     portraitModel: cleanString(value.portraitModel, 80),
     portraitGeneratedAt: cleanString(value.portraitGeneratedAt, 40),

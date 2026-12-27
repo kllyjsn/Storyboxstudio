@@ -18,6 +18,7 @@ const state = {
   selectedCharacterIds: new Set(),
   pendingCharacterPortraitBlob: null,
   pendingCharacterPortraitUrl: null,
+  pendingCharacterStaticPortraitUrl: "",
   pendingCharacterPortraitMeta: null,
   characterFormGeneration: 0,
   characterPortraitRemoved: false,
@@ -666,7 +667,10 @@ function showView(name) {
   }
   $$(".view").forEach((view) => view.classList.toggle("active", view.dataset.view === name));
   $$("[data-view-link]").forEach((link) => link.classList.toggle("active", link.dataset.viewLink === name));
-  if (name === "characters") renderCharactersGallery();
+  if (name === "characters") {
+    renderCharacterStage();
+    renderCharactersGallery();
+  }
   if (name === "library") renderLibrary();
   if (name === "factory") loadYouTubeFactoryCatalog();
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -4115,12 +4119,91 @@ function writeLocalCharacters(characters) {
 
 const MAX_SELECTED_CAST_CHARACTERS = 4;
 
+const STARTER_CHARACTERS = [
+  {
+    id: "starter-pippa",
+    name: "Pippa",
+    role: "Child hero",
+    appearance: "Six-year-old girl with curly chestnut hair, rosy cheeks, and bright curious eyes",
+    outfit: "Ochre knit beanie, sage green cardigan, denim overalls, brown boots, and a brass pocket compass",
+    palette: "Warm honey gold, moss green, cream paper, and terracotta",
+    personality: "Curious, brave, kind, always ready for gentle discoveries",
+    portraitUrl: "/art/characters/pippa.webp",
+    hasPortrait: true,
+    isStarter: true,
+  },
+  {
+    id: "starter-bramble",
+    name: "Bramble",
+    role: "Animal companion",
+    appearance: "Scruffy warm-brown terrier puppy with floppy ears and bright friendly eyes",
+    outfit: "Stitched terracotta-red neckerchief",
+    palette: "Warm honey gold, moss green, cream paper, and terracotta",
+    personality: "Loyal, playful, wiggly, always sniffing out clues",
+    portraitUrl: "/art/characters/bramble.webp",
+    hasPortrait: true,
+    isStarter: true,
+  },
+  {
+    id: "starter-barnaby",
+    name: "Barnaby",
+    role: "Wise guide",
+    appearance: "Round speckled tawny owl with cozy feathers and gentle eyes",
+    outfit: "Tiny round brass spectacles, soft twilight-blue knit scarf, and a glowing brass lantern",
+    palette: "Moonlight indigo, lantern amber, soft lavender, and starlight cream",
+    personality: "Calm, wise, warm-hearted storyteller",
+    portraitUrl: "/art/characters/barnaby.webp",
+    hasPortrait: true,
+    isStarter: true,
+  },
+  {
+    id: "starter-milo",
+    name: "Milo",
+    role: "Playful sidekick",
+    appearance: "Little russet-red fox kit with big ears and a fluffy cream-tipped tail",
+    outfit: "Striped forest-green and cream knit scarf and a rolled-up paper treasure map",
+    palette: "Warm honey gold, moss green, cream paper, and terracotta",
+    personality: "Clever, cheerful, full of playful ideas",
+    portraitUrl: "/art/characters/milo.webp",
+    hasPortrait: true,
+    isStarter: true,
+  },
+  {
+    id: "starter-clover",
+    name: "Clover",
+    role: "Child hero",
+    appearance: "Joyful five-year-old child with dark braided hair, warm brown skin, and a sunny smile",
+    outfit: "Sky-blue hooded raincoat, honey-yellow rain boots, and a starry navy umbrella",
+    palette: "Seafoam green, sunlit coral, sandy cream, and ocean slate",
+    personality: "Imaginative, joyful, loves puddle-jumping adventures",
+    portraitUrl: "/art/characters/clover.webp",
+    hasPortrait: true,
+    isStarter: true,
+  },
+  {
+    id: "starter-lumi",
+    name: "Lumi",
+    role: "Magical friend",
+    appearance: "Tiny gentle firefly sprite with translucent honey-gold watercolor wings and warm golden stardust",
+    outfit: "Miniature acorn cap and soft green leaf cloak",
+    palette: "Moonlight indigo, lantern amber, soft lavender, and starlight cream",
+    personality: "Whisper-soft, encouraging, lights the way when it gets dark",
+    portraitUrl: "/art/characters/lumi.webp",
+    hasPortrait: true,
+    isStarter: true,
+  },
+];
+
+function getAllCastableCharacters() {
+  return [...state.characters, ...STARTER_CHARACTERS];
+}
+
 function writeLocalUnsyncedCharacters(characters) {
-  writeLocalCharacters((Array.isArray(characters) ? characters : []).filter((c) => c && !c.synced));
+  writeLocalCharacters((Array.isArray(characters) ? characters : []).filter((c) => c && !c.synced && !c.isStarter));
 }
 
 function getSelectedCastCharacters() {
-  return state.characters.filter((c) => state.selectedCharacterIds.has(c.id));
+  return getAllCastableCharacters().filter((c) => state.selectedCharacterIds.has(c.id));
 }
 
 function composeSelectedCharactersPrompt(selected, extraText = "") {
@@ -4166,7 +4249,7 @@ function revokeUrlSet(urlSet) {
   urlSet.clear();
 }
 
-function setCharacterPortraitPreview(blob) {
+function setCharacterPortraitPreview(blob, staticUrl = "") {
   const img = $("#character-portrait-img");
   const placeholder = $("#character-portrait-placeholder");
   const clearBtn = $("#clear-character-portrait-btn");
@@ -4178,6 +4261,11 @@ function setCharacterPortraitPreview(blob) {
     const url = URL.createObjectURL(blob);
     state.pendingCharacterPortraitUrl = url;
     img.src = url;
+    img.classList.remove("hidden");
+    placeholder?.classList.add("hidden");
+    clearBtn?.classList.remove("hidden");
+  } else if (staticUrl && img) {
+    img.src = staticUrl;
     img.classList.remove("hidden");
     placeholder?.classList.add("hidden");
     clearBtn?.classList.remove("hidden");
@@ -4201,31 +4289,39 @@ function resetCharacterForm() {
   if ($("#save-character-btn")) $("#save-character-btn").textContent = "Save character";
   $("#cancel-character-edit-btn")?.classList.add("hidden");
   state.pendingCharacterPortraitBlob = null;
+  state.pendingCharacterStaticPortraitUrl = "";
   state.pendingCharacterPortraitMeta = null;
   state.characterPortraitRemoved = false;
   setCharacterPortraitPreview(null);
 }
 
-async function loadCharacterIntoForm(character) {
+async function loadCharacterIntoForm(character, { asNewCopy = false } = {}) {
   if (!character) return;
   state.characterFormGeneration += 1;
   const gen = state.characterFormGeneration;
-  if ($("#character-id")) $("#character-id").value = character.id;
+  if ($("#character-id")) $("#character-id").value = asNewCopy ? "" : character.id;
   if ($("#character-name")) $("#character-name").value = character.name || "";
   if ($("#character-role")) $("#character-role").value = character.role || "Child hero";
   if ($("#character-appearance")) $("#character-appearance").value = character.appearance || "";
   if ($("#character-outfit")) $("#character-outfit").value = character.outfit || "";
   if ($("#character-palette")) $("#character-palette").value = character.palette || "";
   if ($("#character-personality")) $("#character-personality").value = character.personality || "";
-  if ($("#character-form-heading")) $("#character-form-heading").textContent = `Edit ${character.name}`;
-  if ($("#save-character-btn")) $("#save-character-btn").textContent = "Update character";
+  if ($("#character-form-heading")) {
+    $("#character-form-heading").textContent = asNewCopy
+      ? `Customize ${character.name}`
+      : `Edit ${character.name}`;
+  }
+  if ($("#save-character-btn")) {
+    $("#save-character-btn").textContent = asNewCopy ? "Save my version" : "Update character";
+  }
   $("#cancel-character-edit-btn")?.classList.remove("hidden");
   state.pendingCharacterPortraitBlob = null;
+  state.pendingCharacterStaticPortraitUrl = character.portraitUrl || "";
   state.pendingCharacterPortraitMeta = null;
   state.characterPortraitRemoved = false;
-  const blob = await getLocalCharacterPortrait(character.id).catch(() => null);
+  const blob = asNewCopy ? null : await getLocalCharacterPortrait(character.id).catch(() => null);
   if (gen !== state.characterFormGeneration) return;
-  setCharacterPortraitPreview(blob || null);
+  setCharacterPortraitPreview(blob || null, blob ? "" : character.portraitUrl || "");
   $("#character-form")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
 }
 
@@ -4248,8 +4344,9 @@ async function loadCharacters() {
           byId.set(cloudChar.id, { ...cloudChar, synced: true });
         }
         // Remove any previously selected IDs that were deleted on another device
+        const starterIds = new Set(STARTER_CHARACTERS.map((c) => c.id));
         state.selectedCharacterIds = new Set(
-          [...state.selectedCharacterIds].filter((id) => byId.has(id))
+          [...state.selectedCharacterIds].filter((id) => byId.has(id) || starterIds.has(id))
         );
         if (syncBadge) syncBadge.textContent = "Synced with your parent account";
       }
@@ -4259,8 +4356,9 @@ async function loadCharacters() {
   } else {
     // Never keep signed-in cloud characters in localStorage after sign-out
     writeLocalUnsyncedCharacters(localOnlyChars);
+    const starterIds = new Set(STARTER_CHARACTERS.map((c) => c.id));
     state.selectedCharacterIds = new Set(
-      [...state.selectedCharacterIds].filter((id) => byId.has(id))
+      [...state.selectedCharacterIds].filter((id) => byId.has(id) || starterIds.has(id))
     );
     if (syncBadge) syncBadge.textContent = "Saved on this device";
   }
@@ -4268,24 +4366,109 @@ async function loadCharacters() {
     String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || ""))
   );
   writeLocalUnsyncedCharacters(state.characters);
+  renderCharacterStage();
   await renderCreateCastPicker();
   await renderCharactersGallery();
+}
+
+function renderCharacterStage() {
+  const stage = $("#character-stage-grid");
+  if (!stage) return;
+  const note = $("#character-stage-cast-note");
+  const selectedCount = state.selectedCharacterIds.size;
+  if (note) {
+    note.textContent =
+      selectedCount > 0
+        ? `${selectedCount} selected for your next story · ${STARTER_CHARACTERS.length} ready on stage`
+        : `${STARTER_CHARACTERS.length} watercolor characters ready`;
+  }
+  stage.innerHTML = "";
+  STARTER_CHARACTERS.forEach((character) => {
+    const selected = state.selectedCharacterIds.has(character.id);
+    const actor = document.createElement("article");
+    actor.className = `stage-actor${selected ? " selected" : ""}`;
+
+    const portraitWrap = document.createElement("div");
+    portraitWrap.className = "stage-actor-portrait";
+    portraitWrap.title = `Customize ${character.name}`;
+    const img = document.createElement("img");
+    img.src = character.portraitUrl;
+    img.alt = `${character.name} watercolor portrait`;
+    img.loading = "lazy";
+    portraitWrap.append(img);
+    if (selected) {
+      const badge = document.createElement("span");
+      badge.className = "stage-actor-badge";
+      badge.textContent = "Cast ✓";
+      portraitWrap.append(badge);
+    }
+    portraitWrap.addEventListener("click", () => {
+      loadCharacterIntoForm(character, { asNewCopy: true });
+      setStatus(
+        $("#character-form-status"),
+        `Loaded ${character.name}'s watercolor portrait and look into the builder. Tweak anything and click Save my version, or click Paint watercolor portrait for a custom look.`
+      );
+    });
+
+    const title = document.createElement("h3");
+    title.textContent = character.name;
+    const role = document.createElement("span");
+    role.className = "stage-actor-role";
+    role.textContent = character.role;
+    const blurb = document.createElement("p");
+    blurb.className = "stage-actor-blurb";
+    blurb.textContent = character.outfit || character.appearance;
+
+    const actions = document.createElement("div");
+    actions.className = "stage-actor-actions";
+
+    const useBtn = document.createElement("button");
+    useBtn.type = "button";
+    useBtn.className = selected ? "secondary-button compact" : "primary-button compact";
+    useBtn.textContent = selected ? "In your cast ✓" : "Use in story";
+    useBtn.addEventListener("click", async () => {
+      if (!state.selectedCharacterIds.has(character.id) && state.selectedCharacterIds.size >= MAX_SELECTED_CAST_CHARACTERS) {
+        const oldest = state.selectedCharacterIds.values().next().value;
+        if (oldest) state.selectedCharacterIds.delete(oldest);
+      }
+      state.selectedCharacterIds.add(character.id);
+      renderCharacterStage();
+      await renderCreateCastPicker();
+      showView("create");
+      setStatus(
+        $("#form-status"),
+        `Cast ${character.name} in your next story! Their watercolor look and palette will carry into illustrations and movies.`
+      );
+    });
+
+    const customizeBtn = document.createElement("button");
+    customizeBtn.type = "button";
+    customizeBtn.className = "text-button";
+    customizeBtn.textContent = "Customize";
+    customizeBtn.addEventListener("click", () => {
+      loadCharacterIntoForm(character, { asNewCopy: true });
+      setStatus(
+        $("#character-form-status"),
+        `Loaded ${character.name}'s watercolor portrait and look into the builder. Make them yours and click Save my version.`
+      );
+    });
+
+    actions.append(useBtn, customizeBtn);
+    actor.append(portraitWrap, title, role, blurb, actions);
+    stage.append(actor);
+  });
 }
 
 async function renderCreateCastPicker() {
   const container = $("#create-cast-chips");
   if (!container) return;
   revokeUrlSet(castChipPortraitUrls);
-  if (!state.characters.length) {
-    container.innerHTML =
-      '<p class="create-cast-empty">No saved characters yet. Build recurring heroes in the Characters tab to keep their look consistent across stories.</p>';
-    return;
-  }
+  const castable = getAllCastableCharacters();
   const portraits = await Promise.all(
-    state.characters.map((c) => getLocalCharacterPortrait(c.id).catch(() => null))
+    castable.map((c) => (c.isStarter ? Promise.resolve(null) : getLocalCharacterPortrait(c.id).catch(() => null)))
   );
   container.innerHTML = "";
-  state.characters.forEach((character, idx) => {
+  castable.forEach((character, idx) => {
     const selected = state.selectedCharacterIds.has(character.id);
     const chip = document.createElement("button");
     chip.type = "button";
@@ -4297,6 +4480,12 @@ async function renderCreateCastPicker() {
       const url = URL.createObjectURL(portraitBlob);
       castChipPortraitUrls.add(url);
       img.src = url;
+      img.alt = "";
+      img.className = "cast-chip-avatar";
+      chip.append(img);
+    } else if (character.portraitUrl) {
+      const img = document.createElement("img");
+      img.src = character.portraitUrl;
       img.alt = "";
       img.className = "cast-chip-avatar";
       chip.append(img);
@@ -4323,6 +4512,7 @@ async function renderCreateCastPicker() {
         }
         state.selectedCharacterIds.add(character.id);
       }
+      renderCharacterStage();
       renderCreateCastPicker();
     });
     container.append(chip);
@@ -4358,6 +4548,11 @@ async function renderCharactersGallery() {
       img.src = url;
       img.alt = `${character.name} watercolor portrait`;
       art.append(img);
+    } else if (character.portraitUrl) {
+      const img = document.createElement("img");
+      img.src = character.portraitUrl;
+      img.alt = `${character.name} watercolor portrait`;
+      art.append(img);
     } else {
       const monogram = document.createElement("div");
       monogram.className = "character-card-monogram";
@@ -4376,7 +4571,7 @@ async function renderCharactersGallery() {
       ${character.palette ? `<p class="character-card-detail"><strong>Palette:</strong> ${escapeHtml(character.palette)}</p>` : ""}
       ${character.personality ? `<p class="character-card-detail"><strong>Traits:</strong> ${escapeHtml(character.personality)}</p>` : ""}
       ${character.portraitStale ? `<p class="character-card-detail"><strong>Portrait note:</strong> Look updated — edit and repaint portrait to match.</p>` : ""}
-      ${character.hasPortrait && !portraitBlob ? `<p class="character-card-detail"><strong>Portrait:</strong> Saved on the device where it was painted.</p>` : ""}
+      ${character.hasPortrait && !portraitBlob && !character.portraitUrl ? `<p class="character-card-detail"><strong>Portrait:</strong> Saved on the device where it was painted.</p>` : ""}
     `;
 
     const actions = document.createElement("div");
@@ -4454,6 +4649,7 @@ $$("#character-palette-presets .palette-chip").forEach((chip) => {
 
 $("#clear-character-portrait-btn")?.addEventListener("click", () => {
   state.pendingCharacterPortraitBlob = null;
+  state.pendingCharacterStaticPortraitUrl = "";
   state.pendingCharacterPortraitMeta = null;
   state.characterPortraitRemoved = true;
   setCharacterPortraitPreview(null);
@@ -4506,6 +4702,7 @@ $("#paint-character-portrait-btn")?.addEventListener("click", async () => {
     const blob = await response.blob();
     if (requestGen !== state.characterFormGeneration) return;
     state.pendingCharacterPortraitBlob = blob;
+    state.pendingCharacterStaticPortraitUrl = "";
     state.pendingCharacterPortraitMeta = {
       portraitModel: response.headers.get("X-Storybox-Image-Model") || "",
       portraitGeneratedAt: response.headers.get("X-Storybox-Portrait-Generated-At") || new Date().toISOString(),
@@ -4574,6 +4771,11 @@ $("#character-form")?.addEventListener("submit", async (event) => {
       hasExistingPortrait &&
       (visualChanged || existing?.portraitStale)
   );
+  const inheritedPortraitUrl = state.characterPortraitRemoved
+    ? ""
+    : state.pendingCharacterPortraitBlob
+      ? ""
+      : state.pendingCharacterStaticPortraitUrl || existing?.portraitUrl || "";
   const character = {
     id,
     name: name.slice(0, 40),
@@ -4582,7 +4784,9 @@ $("#character-form")?.addEventListener("submit", async (event) => {
     outfit,
     palette,
     personality,
-    hasPortrait: Boolean(state.pendingCharacterPortraitBlob) || hasExistingPortrait,
+    hasPortrait:
+      Boolean(state.pendingCharacterPortraitBlob) || hasExistingPortrait || Boolean(inheritedPortraitUrl),
+    portraitUrl: inheritedPortraitUrl,
     portraitStale,
     portraitModel: state.pendingCharacterPortraitMeta?.portraitModel || (hasExistingPortrait ? existing?.portraitModel || "" : ""),
     portraitGeneratedAt:
