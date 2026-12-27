@@ -127,7 +127,12 @@
       ? selectedCharacters.filter((c) => c && typeof c.id === "string" && typeof c.name === "string").slice(0, maxCharacters)
       : [];
     const characterIds = safeCharacters.map((c) => c.id);
-    const characterNames = safeCharacters.map((c) => c.name.trim()).filter(Boolean);
+    const characterNames = safeCharacters
+      .map((c) => {
+        const name = c.name.trim();
+        return name ? `${name} (${c.isStarter ? "Storybox" : "Custom"})` : "";
+      })
+      .filter(Boolean);
     const rawInterests = `Exploring ${place.interestsPhrase}, ${quest.interestsPhrase}.`;
     const interests = rawInterests.slice(0, 240);
     const lesson = String(quest.lesson || "").slice(0, 180);

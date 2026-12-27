@@ -5639,7 +5639,7 @@ async function renderStoryCircleStep() {
       title.textContent = character.name;
       const caption = document.createElement("span");
       caption.className = "story-circle-card-caption";
-      caption.textContent = character.role || "Story friend";
+      caption.textContent = `${character.isStarter ? "Storybox" : "Custom"} · ${character.role || "Story friend"}`;
       card.append(title, caption);
       if (selected) {
         const check = document.createElement("span");
