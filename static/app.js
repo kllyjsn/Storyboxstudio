@@ -5569,17 +5569,6 @@ async function renderStoryCircleStep() {
       moodValue: storyCircleState.moodValue,
       maxCharacters: MAX_SELECTED_CAST_CHARACTERS,
     });
-    const existingCharacterNotes = $("#characters")?.value.trim();
-    if (existingCharacterNotes) {
-      draft.summaryLines.push({
-        label: "Parent character notes",
-        value: existingCharacterNotes,
-      });
-    }
-    const existingInterests = $("#interests")?.value.trim();
-    const existingLesson = $("#lesson")?.value.trim();
-    if (existingInterests) draft.summaryLines.push({ label: "Parent story ideas", value: existingInterests });
-    if (existingLesson) draft.summaryLines.push({ label: "Parent lesson", value: existingLesson });
     const summaryEl = $("#story-circle-summary");
     if (summaryEl) {
       summaryEl.innerHTML = draft.summaryLines
