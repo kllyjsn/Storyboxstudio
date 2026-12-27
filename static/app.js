@@ -3826,7 +3826,10 @@ $("#pdf-ready-print")?.addEventListener("click", () => {
   link.target = "_blank";
   link.rel = "noopener";
   link.click();
-  setStatus($("#pdf-ready-status"), "Opened the picture-book PDF. Print from the PDF viewer.");
+  setStatus(
+    $("#pdf-ready-status"),
+    "Your browser opened or downloaded the picture-book PDF. Print from the PDF viewer, or open the downloaded file to print."
+  );
 });
 $("#pdf-ready-share")?.addEventListener("click", async () => {
   if (!pdfReadyState?.file) return;
@@ -3840,7 +3843,7 @@ $("#pdf-ready-share")?.addEventListener("click", async () => {
     setStatus(status, "Shared your PDF picture book.");
   } catch (err) {
     if (err?.name === "AbortError") {
-      setStatus(status, "Share canceled. You can still tap Download PDF or Print now.");
+      setStatus(status, "Share canceled. You can still tap Download PDF or Open / download PDF to print.");
     } else {
       setStatus(status, "Could not open Share Sheet here — tap Download PDF instead.");
     }
