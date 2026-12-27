@@ -865,7 +865,8 @@ button.illustration-thumb { cursor: pointer; }
 .library-cover-tone-4 { background: #e9e6cf; }
 .library-cover-tone-4::after { background: rgb(185 211 217 / 68%); }
 .library-cover-kicker { position: absolute; top: 24px; left: 26px; color: rgb(45 37 30 / 68%); font-size: 10px; font-weight: 850; letter-spacing: .12em; text-transform: uppercase; }
-.library-cover strong { max-width: 88%; font-family: Georgia, serif; font-size: clamp(25px, 2.2vw, 33px); font-weight: 500; line-height: 1.08; text-wrap: balance; }
+.library-cover strong { max-width: 88%; font-family: Georgia, serif; font-size: clamp(25px, 2.2vw, 33px); font-weight: 500; line-height: 1.08; overflow-wrap: anywhere; text-wrap: balance; }
+.library-cover.is-long strong { font-size: clamp(18px, 1.8vw, 25px); line-height: 1.05; }
 .library-cover.has-art { min-height: 220px; padding: 0; background: var(--cream); }
 .library-cover.has-art img { position: absolute; width: 100%; height: 100%; inset: 0; object-fit: cover; transition: transform .35s ease; }
 .library-cover.has-art:hover img { transform: scale(1.025); }

@@ -1142,6 +1142,7 @@ test("My Stories renders playful visual covers with approved artwork and a title
   const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
 
   assert.match(app, /class="library-cover library-cover-tone-/);
+  assert.match(app, /length > 52 \? " is-long" : ""/);
   assert.match(app, /A Storybox story/);
   assert.match(app, /const coverTone = getLibraryCoverTone\(story\)/);
   assert.match(app, /hash = \(hash \* 31 \+ character\.codePointAt\(0\)\) >>> 0/);
@@ -1152,6 +1153,7 @@ test("My Stories renders playful visual covers with approved artwork and a title
   assert.match(css, /\.library-cover\.has-art img/);
   assert.match(css, /\.library-cover-art-title/);
   assert.match(css, /overflow-wrap: anywhere/);
+  assert.match(css, /\.library-cover\.is-long strong/);
   assert.match(css, /-webkit-line-clamp: 6/);
 });
 

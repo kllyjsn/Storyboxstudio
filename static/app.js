@@ -4686,7 +4686,7 @@ async function renderLibrary() {
     const coverTone = getLibraryCoverTone(story);
     return `
     <article class="library-card">
-      <button class="library-cover library-cover-tone-${coverTone}" id="library-cover-${index}" data-open-story="${story.id}" type="button" aria-label="Open ${escapeHtml(story.title)}">
+      <button class="library-cover library-cover-tone-${coverTone}${String(story.title || "").length > 52 ? " is-long" : ""}" id="library-cover-${index}" data-open-story="${story.id}" type="button" aria-label="Open ${escapeHtml(story.title)}">
         <span class="library-cover-swash" aria-hidden="true"></span>
         <span class="library-cover-kicker">A Storybox story</span>
         <strong>${escapeHtml(story.title)}</strong>
