@@ -9,6 +9,7 @@ import {
 } from "../netlify/lib/storybox.mjs";
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
 import illustrateChapter from "../netlify/functions/illustrate-chapter.mjs";
+import narrateStory from "../netlify/functions/narrate.mjs";
 import pilotMetrics, { ALLOWED_PILOT_EVENTS } from "../netlify/functions/pilot-metrics.mjs";
 
 test("buildIllustrationPrompt uses only parent-approved story text and child-safe rules", () => {
@@ -222,4 +223,30 @@ test("buildStorySpreads handles quoted dialogue and title abbreviations without 
   assert.equal(spreads.length, 2);
   assert.ok(!spreads[0].text.endsWith("Mr."));
   assert.match(spreads[0].text, /Mr\. Badger/);
+});
+
+test("narrate validates chapter_index bounds when narrating per chapter", async () => {
+  const chapters = [
+    { title: "One", text: "Hello forest." },
+    { title: "Two", text: "Goodnight moon." },
+  ];
+  const token = issueApprovalToken(
+    storyDigest("Bedtime Tale", chapters),
+    Math.floor(Date.now() / 1000)
+  );
+  const badChapter = await narrateStory(
+    new Request("https://storybox.example/api/narrate", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        title: "Bedtime Tale",
+        chapters,
+        voice: "Charon",
+        approval_token: token,
+        chapter_index: 5,
+      }),
+    }),
+    { ip: "127.0.0.1" }
+  );
+  assert.equal(badChapter.status, 400);
 });

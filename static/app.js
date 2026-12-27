@@ -276,6 +276,116 @@ function decodeBase64UrlHeader(value, json = false) {
   }
 }
 
+async function readErrorMessage(response, fallback) {
+  try {
+    const result = await response.json();
+    if (typeof result?.error === "string" && result.error.trim()) return result.error.trim();
+  } catch {
+    // Non-JSON gateway/timeout page (e.g. Netlify 504).
+  }
+  if (response.status === 504) {
+    return "That request took too long on the server. Please try again.";
+  }
+  return fallback;
+}
+
+function parseWavBuffer(buffer) {
+  const view = new DataView(buffer);
+  if (buffer.byteLength < 44) throw new Error("Audio response was incomplete.");
+  const tag = (offset) =>
+    String.fromCharCode(
+      view.getUint8(offset),
+      view.getUint8(offset + 1),
+      view.getUint8(offset + 2),
+      view.getUint8(offset + 3)
+    );
+  if (tag(0) !== "RIFF" || tag(8) !== "WAVE") {
+    throw new Error("Audio response was not a valid WAV file.");
+  }
+  let fmt = null;
+  let pcm = null;
+  let offset = 12;
+  while (offset + 8 <= buffer.byteLength) {
+    const chunkId = tag(offset);
+    const chunkSize = view.getUint32(offset + 4, true);
+    const dataStart = offset + 8;
+    const dataEnd = Math.min(buffer.byteLength, dataStart + chunkSize);
+    if (chunkId === "fmt " && dataEnd - dataStart >= 16) {
+      fmt = {
+        audioFormat: view.getUint16(dataStart, true),
+        numChannels: view.getUint16(dataStart + 2, true),
+        sampleRate: view.getUint32(dataStart + 4, true),
+        byteRate: view.getUint32(dataStart + 8, true),
+        blockAlign: view.getUint16(dataStart + 12, true),
+        bitsPerSample: view.getUint16(dataStart + 14, true),
+      };
+    } else if (chunkId === "data") {
+      pcm = new Uint8Array(buffer, dataStart, dataEnd - dataStart);
+    }
+    offset = dataStart + chunkSize + (chunkSize % 2);
+  }
+  if (!fmt || !pcm) throw new Error("Audio response was missing WAV audio data.");
+  return { fmt, pcm };
+}
+
+function stitchWavBuffers(buffers, pauseSeconds = 0.75) {
+  if (!buffers.length) throw new Error("No chapter audio was returned.");
+  const parsed = buffers.map(parseWavBuffer);
+  const { fmt } = parsed[0];
+  for (let i = 1; i < parsed.length; i += 1) {
+    const other = parsed[i].fmt;
+    if (
+      other.audioFormat !== fmt.audioFormat ||
+      other.numChannels !== fmt.numChannels ||
+      other.sampleRate !== fmt.sampleRate ||
+      other.bitsPerSample !== fmt.bitsPerSample
+    ) {
+      throw new Error("Chapter audio formats did not match.");
+    }
+  }
+  const blockAlign = fmt.blockAlign || Math.max(1, (fmt.numChannels * fmt.bitsPerSample) / 8);
+  const pauseFrames = Math.max(0, Math.round(fmt.sampleRate * pauseSeconds));
+  const pauseBytes = pauseFrames * blockAlign;
+  const totalPcmBytes =
+    parsed.reduce((sum, item) => sum + item.pcm.byteLength, 0) +
+    pauseBytes * Math.max(0, parsed.length - 1);
+
+  const output = new ArrayBuffer(44 + totalPcmBytes);
+  const view = new DataView(output);
+  const writeTag = (pos, str) => {
+    for (let i = 0; i < 4; i += 1) view.setUint8(pos + i, str.charCodeAt(i));
+  };
+  writeTag(0, "RIFF");
+  view.setUint32(4, 36 + totalPcmBytes, true);
+  writeTag(8, "WAVE");
+  writeTag(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, fmt.audioFormat, true);
+  view.setUint16(22, fmt.numChannels, true);
+  view.setUint32(24, fmt.sampleRate, true);
+  view.setUint32(28, fmt.sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, fmt.bitsPerSample, true);
+  writeTag(36, "data");
+  view.setUint32(40, totalPcmBytes, true);
+
+  const outBytes = new Uint8Array(output, 44);
+  const chapterStarts = [];
+  let cursor = 0;
+  const byteRate = fmt.sampleRate * blockAlign || 1;
+  parsed.forEach((item, index) => {
+    chapterStarts.push(cursor / byteRate);
+    outBytes.set(item.pcm, cursor);
+    cursor += item.pcm.byteLength;
+    if (index < parsed.length - 1) cursor += pauseBytes;
+  });
+
+  return {
+    blob: new Blob([output], { type: "audio/wav" }),
+    chapterStarts,
+  };
+}
+
 function trackPilotEvent(eventName) {
   return fetch("/api/pilot-metrics", {
     method: "POST",
@@ -495,7 +605,7 @@ async function uploadCloudAudio(story, blob) {
   if (!state.account || !blob || !story?.approvalToken) return false;
   const chunkSize = 3 * 1024 * 1024;
   const total = Math.ceil(blob.size / chunkSize);
-  if (total < 1 || total > 10) throw new Error("This audio file is too large to sync.");
+  if (total < 1 || total > 16) throw new Error("This audio file is too large to sync.");
   for (let part = 0; part < total; part += 1) {
     const response = await fetch(
       `/api/library-audio?id=${encodeURIComponent(story.id)}&part=${part}&total=${total}`,
@@ -1080,8 +1190,8 @@ $("#story-form").addEventListener("submit", async (event) => {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
     });
+    if (!response.ok) throw new Error(await readErrorMessage(response, "We could not create that story."));
     const result = await response.json();
-    if (!response.ok) throw new Error(result.error || "We could not create that story.");
     const storyPreferences = preferencePayload(form);
     const story = {
       ...result,
@@ -1132,9 +1242,14 @@ $("#approve-button").addEventListener("click", async () => {
         parent_confirmed: true,
       }),
     });
+    if (!response.ok) {
+      const errorMessage = await readErrorMessage(response, "We could not approve the story.");
+      if (state.currentStory !== story) return;
+      throw new Error(errorMessage);
+    }
     const result = await response.json();
     if (state.currentStory !== story) return;
-    if (!response.ok || !result.approval_token) throw new Error(result.error || "We could not approve the story.");
+    if (!result.approval_token) throw new Error("We could not approve the story.");
     const savedStory = getStories().find((item) => item.id === story.id);
     const contentChanged = Boolean(savedStory) && !hasSameStoryContent(story, savedStory);
     const approvedStory = {
@@ -1196,35 +1311,46 @@ $("#narrate-button").addEventListener("click", async () => {
   if (!activeStory?.approved || state.generating || state.narratingStory?.id === activeStory.id) return;
   const story = structuredClone(activeStory);
   const status = $("#audio-status");
+  const voice = $("#voice-select").value;
   state.narratingStory = story;
   clearAudio();
   renderApproval();
-  setStatus(status, "Narrating the approved story. Longer stories can take a few minutes…", true);
 
   try {
-    const response = await fetch("/api/narrate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        title: story.title,
-        chapters: story.chapters,
-        visual_bible: story.visual_bible || "",
-        approval_token: story.approvalToken,
-        voice: $("#voice-select").value,
-        story_id: story.id,
-      }),
-    });
-    if (!response.ok) {
-      const result = await response.json();
+    const chapterBuffers = [];
+    for (let chapterIndex = 0; chapterIndex < story.chapters.length; chapterIndex += 1) {
       if (!isSameApprovedStory(state.currentStory, story)) return;
-      if (response.status === 403) {
-        invalidateApproval(result.error || "Please approve the story again.");
-        return;
+      setStatus(
+        status,
+        `Narrating chapter ${chapterIndex + 1} of ${story.chapters.length}…`,
+        true
+      );
+      const response = await fetch("/api/narrate", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: story.title,
+          chapters: story.chapters,
+          visual_bible: story.visual_bible || "",
+          approval_token: story.approvalToken,
+          voice,
+          story_id: story.id,
+          chapter_index: chapterIndex,
+        }),
+      });
+      if (!response.ok) {
+        const errorMessage = await readErrorMessage(response, "We could not create the audio.");
+        if (!isSameApprovedStory(state.currentStory, story)) return;
+        if (response.status === 403) {
+          invalidateApproval(errorMessage || "Please approve the story again.");
+          return;
+        }
+        throw new Error(errorMessage);
       }
-      throw new Error(result.error || "We could not create the audio.");
+      chapterBuffers.push(await response.arrayBuffer());
     }
-    const blob = await response.blob();
     if (!isSameApprovedStory(state.currentStory, story)) return;
+    const { blob, chapterStarts } = stitchWavBuffers(chapterBuffers);
     trackPilotEvent("audio_created");
     showAudio(blob, state.currentStory);
     try {
@@ -1238,18 +1364,23 @@ $("#narrate-button").addEventListener("click", async () => {
     if (!isSameApprovedStory(state.currentStory, story)) {
       const savedStory = getStories().find((item) => item.id === story.id);
       if (isSameApprovedStory(savedStory, story)) {
-        const updatedStory = saveStory({ ...savedStory, hasAudio: true });
+        const updatedStory = saveStory({ ...savedStory, hasAudio: true, chapterAudioStarts: chapterStarts });
         await saveCloudStory(updatedStory).catch(() => {});
       } else {
         await deleteStoryAudio(story.id, true).catch(() => {});
       }
       return;
     }
-    const storyWithAudio = { ...state.currentStory, hasAudio: true };
+    const storyWithAudio = { ...state.currentStory, hasAudio: true, chapterAudioStarts: chapterStarts };
     state.currentStory = saveStory(storyWithAudio);
     let message = "Ready to listen. Play it here or from My stories, or download the WAV.";
     if (state.account) {
       try {
+        setStatus(status, "Saving narration to your private family library…", true);
+        if (!state.cloudStoryIds.has(story.id)) {
+          await saveCloudStory({ ...state.currentStory, hasAudio: false });
+        }
+        await uploadCloudAudio(state.currentStory, blob);
         await saveCloudStory(state.currentStory);
         state.cloudStoryIds.add(story.id);
       } catch {
@@ -1386,7 +1517,29 @@ $("#watch-storybook-button").addEventListener("click", (event) => {
   if (state.currentStory) openStorybookModal(state.currentStory, 0, event.currentTarget);
 });
 
-function spreadStartTimes(spreads, duration) {
+function spreadStartTimes(spreads, duration, chapterStarts = null) {
+  if (Array.isArray(chapterStarts) && chapterStarts.length > 0) {
+    const byChapter = new Map();
+    spreads.forEach((spread) => {
+      const list = byChapter.get(spread.chapterIndex) || [];
+      list.push(spread);
+      byChapter.set(spread.chapterIndex, list);
+    });
+    const starts = new Array(spreads.length).fill(0);
+    byChapter.forEach((chapterSpreads, chapterIndex) => {
+      const chStart = Number(chapterStarts[chapterIndex] ?? 0);
+      const chEnd = Number(chapterStarts[chapterIndex + 1] ?? duration);
+      const chDuration = Math.max(0.5, chEnd - chStart);
+      const weights = chapterSpreads.map((spread) => Math.max(20, spread.text?.length || 0));
+      const total = weights.reduce((sum, w) => sum + w, 0) || 1;
+      let offset = 0;
+      chapterSpreads.forEach((spread, idx) => {
+        starts[spread.index] = chStart + offset;
+        offset += (weights[idx] / total) * chDuration;
+      });
+    });
+    return starts;
+  }
   const weights = spreads.map((spread) =>
     Math.max(20, (spread.sceneInChapter === 0 ? (spread.chapterTitle?.length || 0) : 0) + (spread.text?.length || 0))
   );
@@ -1454,7 +1607,7 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
   if (seekAudio && modalState.hasAudio) {
     const audio = $("#storybook-audio");
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = spreadStartTimes(spreads, audio.duration);
+      const starts = spreadStartTimes(spreads, audio.duration, modalState?.story?.chapterAudioStarts);
       const target = clamped === 0 ? 0 : Math.min(Math.max(0, audio.duration - 0.05), (starts[clamped] || 0) + 0.05);
       audio.currentTime = target;
     }
@@ -1533,7 +1686,7 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null) 
   if (modalState.hasAudio && startIndex > 0) {
     const seekToStart = () => {
       if (!modalState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-      const starts = spreadStartTimes(spreads, audio.duration);
+      const starts = spreadStartTimes(spreads, audio.duration, modalState?.story?.chapterAudioStarts);
       const target = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
       audio.currentTime = target;
     };
@@ -1633,7 +1786,7 @@ $("#storybook-play").addEventListener("click", async () => {
   if (modalState.hasAudio) {
     const audio = $("#storybook-audio");
     if (audio.currentTime === 0 && modalState.index > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = spreadStartTimes(modalState.spreads, audio.duration);
+      const starts = spreadStartTimes(modalState.spreads, audio.duration, modalState.story?.chapterAudioStarts);
       audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
     }
     try {
@@ -1661,7 +1814,7 @@ $("#storybook-audio").addEventListener("timeupdate", () => {
   if (!modalState || !modalState.hasAudio) return;
   const audio = $("#storybook-audio");
   if (audio.paused || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-  const starts = spreadStartTimes(modalState.spreads, audio.duration);
+  const starts = spreadStartTimes(modalState.spreads, audio.duration, modalState.story?.chapterAudioStarts);
   let active = 0;
   for (let i = 0; i < starts.length; i += 1) {
     if (audio.currentTime + 0.04 >= starts[i]) active = i;
