@@ -50,10 +50,14 @@ export function hashVisitorId(visitorId) {
   return createHash("sha256").update(visitorId).digest("hex");
 }
 
-async function incrementCounterKey(store, key, eventName, transform = null) {
+async function incrementCounterKey(store, key, eventNames, transform = null) {
+  const names = Array.isArray(eventNames) ? eventNames : [eventNames];
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const existing = await store.getWithMetadata(key, { type: "json" });
-    let next = incrementCount(existing?.data || null, eventName);
+    let next = existing?.data || null;
+    for (const name of names) {
+      next = incrementCount(next, name);
+    }
     if (transform) next = transform(next, existing?.data || null);
     const writeOptions = existing?.etag ? { onlyIfMatch: existing.etag } : { onlyIfNew: true };
     const result = await store.setJSON(key, next, writeOptions);
@@ -93,12 +97,10 @@ export async function readDashboardData(store, now = new Date()) {
 export async function recordMetricEvent(store, eventName, visitorId = "", now = new Date()) {
   const date = now.toISOString().slice(0, 10);
   const dayKey = `day/${date}`;
-  const tasks = [
-    incrementCounterKey(store, "totals", eventName),
-    incrementCounterKey(store, dayKey, eventName),
-  ];
+  const isTrackableFunnel = FUNNEL_EVENTS.includes(eventName) && /^[a-f0-9-]{16,80}$/i.test(visitorId);
+  const tasks = [incrementCounterKey(store, "totals", eventName)];
 
-  if (FUNNEL_EVENTS.includes(eventName) && /^[a-f0-9-]{16,80}$/i.test(visitorId)) {
+  if (isTrackableFunnel) {
     const lifetimeHash = hashVisitorId(`lifetime:${eventName}:${visitorId}`);
     const dailyHash = hashVisitorId(`daily:${date}:${eventName}:${visitorId}`);
     const markerKey = `unique/${eventName}/${lifetimeHash}`;
@@ -119,15 +121,17 @@ export async function recordMetricEvent(store, eventName, visitorId = "", now = 
       })(),
       (async () => {
         const dailyMark = await store.set(dailyMarkerKey, now.toISOString(), { onlyIfNew: true });
-        if (!dailyMark?.modified) return;
+        const dayEvents = dailyMark?.modified ? [eventName, `unique_${eventName}`] : [eventName];
         try {
-          await incrementCounterKey(store, dayKey, `unique_${eventName}`);
+          await incrementCounterKey(store, dayKey, dayEvents);
         } catch (err) {
-          await store.delete(dailyMarkerKey).catch(() => {});
+          if (dailyMark?.modified) await store.delete(dailyMarkerKey).catch(() => {});
           throw err;
         }
       })()
     );
+  } else {
+    tasks.push(incrementCounterKey(store, dayKey, eventName));
   }
 
   const results = await Promise.allSettled(tasks);
