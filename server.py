@@ -533,6 +533,8 @@ def narrate():
         transcript = "\n\n".join(
             f"{chapter['title']}. {chapter['text']}" for chapter in chapters_to_narrate if chapter["text"]
         )
+        if not transcript.strip():
+            return jsonify({"error": "That chapter has no text to narrate."}), 400
         if OPENROUTER_API_KEY:
             audio = openrouter_audio(transcript, voice)
         elif GEMINI_API_KEY:

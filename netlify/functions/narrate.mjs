@@ -76,6 +76,9 @@ export default async (req, context) => {
       .filter((chapter) => chapter.text)
       .map((chapter) => `${chapter.title}. ${chapter.text}`)
       .join("\n\n");
+    if (!transcript.trim()) {
+      return jsonResponse({ error: "That chapter has no text to narrate." }, 400);
+    }
     const audio = await openrouterAudio(transcript, voice);
     let cloudSaved = false;
     let auth = null;

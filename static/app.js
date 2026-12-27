@@ -1332,12 +1332,19 @@ $("#narrate-button").addEventListener("click", async () => {
   renderApproval();
 
   try {
+    const narratableIndexes = story.chapters
+      .map((chapter, index) => (String(chapter?.text || "").trim() ? index : -1))
+      .filter((index) => index >= 0);
+    if (!narratableIndexes.length) {
+      throw new Error("Add story text before creating audio.");
+    }
     const chapterBuffers = [];
-    for (let chapterIndex = 0; chapterIndex < story.chapters.length; chapterIndex += 1) {
+    for (let step = 0; step < narratableIndexes.length; step += 1) {
+      const chapterIndex = narratableIndexes[step];
       if (!isSameApprovedStory(state.currentStory, story)) return;
       setStatus(
         status,
-        `Narrating chapter ${chapterIndex + 1} of ${story.chapters.length}…`,
+        `Narrating chapter ${step + 1} of ${narratableIndexes.length}…`,
         true
       );
       const response = await fetch("/api/narrate", {
@@ -1365,7 +1372,13 @@ $("#narrate-button").addEventListener("click", async () => {
       chapterBuffers.push(await response.arrayBuffer());
     }
     if (!isSameApprovedStory(state.currentStory, story)) return;
-    const { blob, chapterStarts } = stitchWavBuffers(chapterBuffers);
+    const { blob, chapterStarts: spokenStarts } = stitchWavBuffers(chapterBuffers);
+    const spokenByIndex = new Map(narratableIndexes.map((idx, i) => [idx, spokenStarts[i]]));
+    let lastStart = 0;
+    const chapterStarts = story.chapters.map((_, idx) => {
+      if (spokenByIndex.has(idx)) lastStart = spokenByIndex.get(idx);
+      return lastStart;
+    });
     trackPilotEvent("audio_created");
     showAudio(blob, state.currentStory);
     try {
