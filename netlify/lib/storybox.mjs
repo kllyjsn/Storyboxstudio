@@ -396,6 +396,7 @@ async function openrouterStructuredJson(prompt, schema, name, maxTokens) {
       ],
       temperature: 0.9,
       max_tokens: maxTokens,
+      reasoning: { effort: "minimal" },
       response_format: {
         type: "json_schema",
         json_schema: {
@@ -450,7 +451,7 @@ export async function openrouterStoryOutline(prompt) {
     prompt,
     OPENAI_STORY_OUTLINE_SCHEMA,
     "childrens_story_outline",
-    1200
+    2500
   );
   const chapters = Array.isArray(outline.chapters)
     ? outline.chapters.slice(0, 4).map((chapter) => ({

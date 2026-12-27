@@ -573,13 +573,17 @@ function getVisibleStories() {
 }
 
 function saveDraft(story) {
-  localStorage.setItem("storybox-draft", JSON.stringify(story));
+  const owner = state.account && state.cloudOwner ? state.cloudOwner : "device";
+  localStorage.setItem("storybox-draft", JSON.stringify({ ...story, _draftOwner: owner }));
   return story;
 }
 
 function getDraft() {
   try {
-    return JSON.parse(localStorage.getItem("storybox-draft") || "null");
+    const draft = JSON.parse(localStorage.getItem("storybox-draft") || "null");
+    if (!draft) return null;
+    const owner = state.account && state.cloudOwner ? state.cloudOwner : "device";
+    return draft._draftOwner === owner ? draft : null;
   } catch {
     localStorage.removeItem("storybox-draft");
     return null;
@@ -1223,6 +1227,14 @@ $("#story-form").addEventListener("submit", async (event) => {
     minutes: Number(form.get("minutes")),
     parent_confirmed: $("#parent-confirm").checked,
   };
+  const pendingDraft = getDraft();
+  if (
+    pendingDraft &&
+    pendingDraft.id !== state.currentStory?.id &&
+    !window.confirm("Replace the unfinished draft saved on this device?")
+  ) {
+    return;
+  }
   button.disabled = true;
   state.generating = true;
   startWritingStudio();
@@ -1276,7 +1288,7 @@ $("#story-form").addEventListener("submit", async (event) => {
       result = {
         ...outline,
         chapters,
-        parent_note: [outline.parent_note, ...reviewNotes].filter(Boolean).join(" "),
+        parent_note: [outline.parent_note, ...reviewNotes].filter(Boolean).join(" ").slice(0, 1000),
       };
     }
     const storyPreferences = preferencePayload(form);
@@ -1294,10 +1306,21 @@ $("#story-form").addEventListener("submit", async (event) => {
     state.repeatSubmission = false;
     trackPilotEvent("story_created");
     if (wasRepeat) trackPilotEvent("story_repeated");
-    renderStory(saveDraft(story));
+    let draftSaved = true;
+    try {
+      saveDraft(story);
+    } catch {
+      draftSaved = false;
+    }
+    renderStory(story);
     try {
       await savePreferences(storyPreferences, { cloud: false });
-      setStatus(status, "Draft ready. Review every chapter, then approve the story.");
+      setStatus(
+        status,
+        draftSaved
+          ? "Draft ready. Review every chapter, then approve the story."
+          : "Draft ready, but this browser could not save it for later. Review and approve it before leaving."
+      );
     } catch (error) {
       setStatus(status, `Draft ready, but your family setup was not saved. ${error.message}`);
     }
@@ -1350,7 +1373,7 @@ $("#approve-button").addEventListener("click", async () => {
         hasSameStoryContent(story, savedStory) && savedStory.illustrationsApproved === true,
     };
     state.currentStory = saveStory(approvedStory);
-    localStorage.removeItem("storybox-draft");
+    if (getDraft()?.id === approvedStory.id) localStorage.removeItem("storybox-draft");
     const approvedForSave = structuredClone(state.currentStory);
     trackPilotEvent("story_approved");
     if (state.account) {
