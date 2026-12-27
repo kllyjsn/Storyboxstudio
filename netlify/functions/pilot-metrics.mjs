@@ -99,9 +99,10 @@ export async function recordMetricEvent(store, eventName, visitorId = "", now = 
   ]);
 
   if (FUNNEL_EVENTS.includes(eventName) && /^[a-f0-9-]{16,80}$/i.test(visitorId)) {
-    const visitorHash = hashVisitorId(visitorId);
-    const markerKey = `unique/${eventName}/${visitorHash}`;
-    const dailyMarkerKey = `daily-unique/${date}/${eventName}/${visitorHash}`;
+    const lifetimeHash = hashVisitorId(`lifetime:${eventName}:${visitorId}`);
+    const dailyHash = hashVisitorId(`daily:${date}:${eventName}:${visitorId}`);
+    const markerKey = `unique/${eventName}/${lifetimeHash}`;
+    const dailyMarkerKey = `daily-unique/${date}/${eventName}/${dailyHash}`;
     const [lifetimeMark, dailyMark] = await Promise.all([
       store.set(markerKey, now.toISOString(), { onlyIfNew: true }),
       store.set(dailyMarkerKey, now.toISOString(), { onlyIfNew: true }),

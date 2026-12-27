@@ -273,6 +273,11 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   assert.equal(dashboard.conversions.visitToStory, 50);
   assert.equal(dashboard.conversions.visitToApproval, 50);
 
+  // Server-side visitor markers must be domain-separated per event and per day
+  const markerKeys = [...blobs.keys()].filter((k) => k.startsWith("unique/landing_visit/") || k.startsWith("unique/story_created/") || k.startsWith("daily-unique/"));
+  const markerHashes = markerKeys.map((k) => k.split("/").pop());
+  assert.equal(new Set(markerHashes).size, markerHashes.length);
+
   // Storage read failure must reject instead of returning empty funnel data
   const brokenStore = {
     async get() {
