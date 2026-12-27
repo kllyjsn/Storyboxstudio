@@ -3,6 +3,7 @@ import {
   requireUser,
   withRefreshedSession,
 } from "../lib/auth.mjs";
+import { getMoviePilotAccess } from "../lib/movie-pilot.mjs";
 import { jsonResponse } from "../lib/storybox.mjs";
 
 export default async (req) => {
@@ -10,6 +11,7 @@ export default async (req) => {
   if (!authEnabled()) return jsonResponse({ enabled: false, authenticated: false });
   const auth = await requireUser(req);
   if (auth.error) return jsonResponse({ enabled: true, authenticated: false });
+  const moviePilot = await getMoviePilotAccess(auth.user);
   return withRefreshedSession(jsonResponse({
     enabled: true,
     authenticated: true,
@@ -18,6 +20,7 @@ export default async (req) => {
       email: auth.user.email,
       firstName: auth.user.firstName || "",
     },
+    moviePilot,
   }), auth);
 };
 

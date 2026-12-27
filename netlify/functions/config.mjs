@@ -10,6 +10,7 @@ export default async (req) => {
     aiEnabled,
     audioEnabled: aiEnabled,
     illustrationsEnabled: aiEnabled,
+    moviePilotEnabled: aiEnabled && authEnabled(),
     accountEnabled: authEnabled(),
     voices: Object.entries(ALLOWED_VOICES).map(([id, description]) => ({ id, description })),
   });

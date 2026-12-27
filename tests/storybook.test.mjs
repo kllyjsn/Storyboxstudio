@@ -10,6 +10,19 @@ import {
   storyDigest,
 } from "../netlify/lib/storybox.mjs";
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
+import {
+  MOVIE_MODEL,
+  buildMovieClipPrompt,
+  getMoviePilotAccess,
+  isUnlimitedMovieUser,
+  issueMovieJobToken,
+  refundMoviePilotClip,
+  reserveMoviePilotClip,
+  selectHybridMovieShots,
+  validateFrameDataUrl,
+  verifyMovieJobToken,
+} from "../netlify/lib/movie-pilot.mjs";
+import movieClipHandler from "../netlify/functions/movie-clip.mjs";
 import illustrateChapter from "../netlify/functions/illustrate-chapter.mjs";
 import narrateStory from "../netlify/functions/narrate.mjs";
 import pilotMetrics, { ALLOWED_PILOT_EVENTS } from "../netlify/functions/pilot-metrics.mjs";
@@ -334,4 +347,132 @@ test("sanitizeCloudStory preserves valid chapterAudioStarts and drops malformed 
     chapterAudioStarts: [10, 5],
   });
   assert.equal(badTiming.chapterAudioStarts, undefined);
+});
+
+test("isUnlimitedMovieUser grants unlimited access only to verified kllyjsn@gmail.com", () => {
+  assert.equal(isUnlimitedMovieUser({ id: "u1", email: "kllyjsn@gmail.com", emailVerified: true }), true);
+  assert.equal(isUnlimitedMovieUser({ id: "u1", email: "  KLLYJSN@GMAIL.COM ", emailVerified: true }), true);
+  assert.equal(isUnlimitedMovieUser({ id: "u1", email: "kllyjsn@gmail.com", emailVerified: false }), false);
+  assert.equal(isUnlimitedMovieUser({ id: "u2", email: "parent@example.com", emailVerified: true }), false);
+  assert.equal(isUnlimitedMovieUser(null), false);
+});
+
+test("movie pilot quota reserves and refunds for standard parents while staying unlimited for kllyjsn@gmail.com", async () => {
+  const prevKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "test-key";
+  try {
+    const guest = await getMoviePilotAccess(null);
+    assert.equal(guest.eligible, false);
+    assert.equal(guest.requiresSignIn, true);
+    assert.equal(guest.model, MOVIE_MODEL);
+
+    const unlimitedUser = { id: "user-jason-test", email: "kllyjsn@gmail.com", emailVerified: true };
+    const unlimitedAccess = await getMoviePilotAccess(unlimitedUser);
+    assert.equal(unlimitedAccess.unlimited, true);
+    assert.equal(unlimitedAccess.eligible, true);
+    assert.equal(unlimitedAccess.remainingClips, null);
+    for (let i = 0; i < 6; i += 1) {
+      const res = await reserveMoviePilotClip(unlimitedUser);
+      assert.equal(res.allowed, true);
+      assert.equal(res.unlimited, true);
+    }
+
+    const invitedUser = { id: `user-invited-${Date.now()}`, email: "friend@example.com", emailVerified: true };
+    const initial = await getMoviePilotAccess(invitedUser);
+    assert.equal(initial.unlimited, false);
+    assert.equal(initial.eligible, true);
+    assert.equal(initial.remainingClips, 4);
+
+    for (let i = 0; i < 4; i += 1) {
+      const res = await reserveMoviePilotClip(invitedUser);
+      assert.equal(res.allowed, true);
+    }
+    const blocked = await reserveMoviePilotClip(invitedUser);
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.remainingClips, 0);
+
+    await refundMoviePilotClip(invitedUser);
+    const afterRefund = await getMoviePilotAccess(invitedUser);
+    assert.equal(afterRefund.remainingClips, 1);
+    assert.equal(afterRefund.eligible, true);
+  } finally {
+    if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = prevKey;
+  }
+});
+
+test("selectHybridMovieShots picks one hero spread per chapter (~40% mix)", () => {
+  const spreads = Array.from({ length: 8 }, (_, idx) => ({
+    index: idx,
+    chapterIndex: Math.floor(idx / 2),
+    chapterTitle: `Ch ${Math.floor(idx / 2) + 1}`,
+    text: "Warm lantern light by the quiet pond.",
+  }));
+  const shots = selectHybridMovieShots(spreads);
+  assert.deepEqual(shots, [0, 2, 4]);
+});
+
+test("issueMovieJobToken binds userId, pollingUrl, and TTL securely", () => {
+  const pollingUrl = "https://openrouter.ai/api/v1/videos/gen-vid-123";
+  const token = issueMovieJobToken({
+    userId: "user-1",
+    jobId: "gen-vid-123",
+    pollingUrl,
+    issuedAt: 1000,
+  });
+  const ok = verifyMovieJobToken(token, "user-1", 1100);
+  assert.equal(ok?.jobId, "gen-vid-123");
+  assert.equal(ok?.pollingUrl, pollingUrl);
+  assert.equal(verifyMovieJobToken(token, "user-2", 1100), null);
+  assert.equal(verifyMovieJobToken(token, "user-1", 1000 + 3600), null);
+  assert.equal(verifyMovieJobToken(`${token}tampered`, "user-1", 1100), null);
+
+  const ssrfToken = issueMovieJobToken({
+    userId: "user-1",
+    jobId: "gen-vid-evil",
+    pollingUrl: "https://evil.example.com/api/v1/videos/gen-vid-evil",
+    issuedAt: 1000,
+  });
+  assert.equal(verifyMovieJobToken(ssrfToken, "user-1", 1100), null);
+});
+
+test("validateFrameDataUrl and buildMovieClipPrompt enforce safe inputs", () => {
+  const pngData = `data:image/png;base64,${Buffer.alloc(256, 1).toString("base64")}`;
+  assert.equal(validateFrameDataUrl(pngData).startsWith("data:image/png;base64,"), true);
+  assert.throws(() => validateFrameDataUrl("https://example.com/img.png"), /approved watercolor/i);
+  assert.throws(() => validateFrameDataUrl("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="), /Unsupported/i);
+
+  const prompt = buildMovieClipPrompt({
+    title: "The Red Paper Boat",
+    chapters: [{ title: "Morning Kitchen", text: "Pippa folded a red paper boat while Bramble wagged his tail." }],
+    spreadIndex: 0,
+    visualBible: "Pippa wears an ochre beanie and sage cardigan.",
+  });
+  assert.match(prompt, /watercolor/i);
+  assert.match(prompt, /No text, letters/i);
+});
+
+test("movie-clip handler rejects unauthenticated callers with 401", async () => {
+  const prevKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "test-key";
+  try {
+    const postRes = await movieClipHandler(
+      new Request("https://storybox-studio.netlify.app/api/movie-clip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      })
+    );
+    assert.equal(postRes.status, 401);
+
+    const getRes = await movieClipHandler(
+      new Request("https://storybox-studio.netlify.app/api/movie-clip?job_token=abc", {
+        method: "GET",
+      })
+    );
+    assert.equal(getRes.status, 401);
+  } finally {
+    if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = prevKey;
+  }
 });

@@ -205,6 +205,22 @@
               <div class="status" id="illustration-status" role="status" aria-live="polite"></div>
               <div class="illustration-strip hidden" id="illustration-strip" aria-label="Chapter illustrations"></div>
             </div>
+            <div class="movie-box" id="movie-pilot-box">
+              <div class="movie-box-header">
+                <div>
+                  <h3>Hybrid watercolor movie <span class="movie-badge" id="movie-pilot-badge">Free invite-only pilot</span></h3>
+                  <p id="movie-pilot-lede">Animate your approved watercolor hero scenes with Mischief 2 and blend them with gentle watercolor pans, synced to narration.</p>
+                </div>
+              </div>
+              <div class="movie-shot-list hidden" id="movie-shot-list" aria-label="Movie storyboard shot list"></div>
+              <div class="storybook-box-actions">
+                <a class="secondary-button button-link hidden" id="movie-signin-link" href="/auth/login">Sign in as parent to unlock</a>
+                <button type="button" class="secondary-button" id="create-movie-button" disabled>Create pilot movie</button>
+                <button type="button" class="secondary-button hidden" id="approve-movie-button">Approve movie</button>
+                <button type="button" class="primary-button compact hidden" id="watch-movie-button">Watch movie</button>
+              </div>
+              <div class="status" id="movie-status" role="status" aria-live="polite"></div>
+            </div>
             <div class="export-steps">
               <strong>Put it on a Creative Tonie</strong>
               <ol>
@@ -413,6 +429,7 @@
       </div>
       <div class="storybook-stage" id="storybook-stage">
         <img id="storybook-image" class="storybook-image" alt="">
+        <video id="storybook-video" class="storybook-video hidden" muted playsinline loop preload="auto"></video>
         <div id="storybook-fallback" class="storybook-fallback hidden">
           <p>This chapter does not have an illustration yet.</p>
         </div>

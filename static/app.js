@@ -1,8 +1,15 @@
 const state = {
   currentStory: null,
-  config: { voices: [], audioEnabled: false, illustrationsEnabled: false, accountEnabled: false },
+  config: {
+    voices: [],
+    audioEnabled: false,
+    illustrationsEnabled: false,
+    moviePilotEnabled: false,
+    accountEnabled: false,
+  },
   configError: false,
   account: null,
+  moviePilot: null,
   preferences: null,
   cloudOwner: null,
   cloudStories: new Map(),
@@ -11,6 +18,8 @@ const state = {
   approvingStory: null,
   narratingStory: null,
   illustratingStory: null,
+  creatingMovieStory: null,
+  movieShotStates: new Map(),
   audioUrl: null,
   cloudStoryIds: new Set(),
 };
@@ -22,9 +31,12 @@ const AUDIO_DB_NAME = "storybox-audio";
 const AUDIO_STORE_NAME = "stories";
 const ILLUSTRATION_DB_NAME = "storybox-illustrations";
 const ILLUSTRATION_STORE_NAME = "chapters";
+const MOVIE_DB_NAME = "storybox-movies";
+const MOVIE_STORE_NAME = "clips";
 const libraryAudioUrls = new Set();
 const previewIllustrationUrls = new Set();
 const modalIllustrationUrls = new Set();
+const modalMovieUrls = new Set();
 let libraryRenderId = 0;
 let previewIllustrationRenderId = 0;
 let modalAudioUrl = null;
@@ -235,6 +247,100 @@ async function deleteLocalStoryIllustrations(storyId) {
       resolve();
     };
     transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+function openMovieDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(MOVIE_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(MOVIE_STORE_NAME)) {
+        request.result.createObjectStore(MOVIE_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function useMovieStore(mode, operation) {
+  const db = await openMovieDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(MOVIE_STORE_NAME, mode);
+    const request = operation(transaction.objectStore(MOVIE_STORE_NAME));
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    transaction.oncomplete = () => db.close();
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+const movieClipKey = (storyId, spreadIndex) => `${storyId}:clip:${spreadIndex}`;
+
+const saveLocalMovieClip = (storyId, spreadIndex, blob) =>
+  useMovieStore("readwrite", (store) => store.put(blob, movieClipKey(storyId, spreadIndex)));
+
+const getLocalMovieClip = (storyId, spreadIndex) =>
+  useMovieStore("readonly", (store) => store.get(movieClipKey(storyId, spreadIndex)));
+
+async function getStoryMovieClips(storyId, count) {
+  return Promise.all(
+    Array.from({ length: count }, (_, index) => getLocalMovieClip(storyId, index).catch(() => null))
+  );
+}
+
+async function deleteLocalStoryMovieClips(storyId) {
+  const db = await openMovieDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(MOVIE_STORE_NAME, "readwrite");
+    const store = transaction.objectStore(MOVIE_STORE_NAME);
+    const prefix = `${storyId}:`;
+    const cursorRequest = store.openCursor();
+    cursorRequest.onsuccess = () => {
+      const cursor = cursorRequest.result;
+      if (!cursor) return;
+      if (typeof cursor.key === "string" && cursor.key.startsWith(prefix)) {
+        cursor.delete();
+      }
+      cursor.continue();
+    };
+    cursorRequest.onerror = () => reject(cursorRequest.error);
+    transaction.oncomplete = () => {
+      db.close();
+      resolve();
+    };
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+function defaultMovieHeroShots(spreads) {
+  if (!Array.isArray(spreads) || !spreads.length) return [];
+  const chosen = [];
+  const seenChapters = new Set();
+  spreads.forEach((spread, index) => {
+    const ch = typeof spread?.chapterIndex === "number" ? spread.chapterIndex : index;
+    if (!seenChapters.has(ch)) {
+      seenChapters.add(ch);
+      chosen.push(index);
+    }
+  });
+  const targetCount = Math.max(1, Math.min(spreads.length, Math.round(spreads.length * 0.4)));
+  return chosen.slice(0, targetCount);
+}
+
+function getStoryMovieShots(story, spreads) {
+  if (Array.isArray(story?.movieHeroShots) && story.movieHeroShots.length > 0) {
+    return story.movieHeroShots.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < spreads.length);
+  }
+  return defaultMovieHeroShots(spreads);
+}
+
+function blobToDataUrl(blob) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(reader.error || new Error("Could not read illustration."));
+    reader.readAsDataURL(blob);
   });
 }
 
@@ -733,6 +839,7 @@ function renderApproval(message, loading = false) {
     setStatus($("#illustration-status"), "Story illustrations are not enabled on this preview yet.");
   }
   if (message !== undefined) setStatus($("#approval-status"), message, loading);
+  renderMoviePilotStudio(story).catch(() => {});
 }
 
 function clearPreviewIllustrations() {
@@ -816,7 +923,170 @@ async function renderPreviewIllustrations(story) {
     "hidden",
     !complete || story.illustrationsApproved !== true
   );
+  renderMoviePilotStudio(story).catch(() => {});
   return paintedCount;
+}
+
+async function renderMoviePilotStudio(story = state.currentStory) {
+  const box = $("#movie-pilot-box");
+  if (!box) return;
+  const badge = $("#movie-pilot-badge");
+  const shotList = $("#movie-shot-list");
+  const signinLink = $("#movie-signin-link");
+  const createBtn = $("#create-movie-button");
+  const approveBtn = $("#approve-movie-button");
+  const watchBtn = $("#watch-movie-button");
+  const pilot = state.moviePilot;
+  const busy = state.creatingMovieStory?.id === story?.id;
+
+  badge.classList.remove("unlimited");
+  if (pilot?.unlimited) {
+    badge.textContent = "Unlimited pilot access";
+    badge.classList.add("unlimited");
+  } else if (state.account && pilot) {
+    badge.textContent = pilot.eligible
+      ? `${pilot.remainingClips} free pilot clip${pilot.remainingClips === 1 ? "" : "s"} left`
+      : "Pilot clips used";
+  } else {
+    badge.textContent = "Free invite-only pilot";
+  }
+
+  const needsSignIn = !state.account && state.config.accountEnabled;
+  signinLink.classList.toggle("hidden", !needsSignIn);
+
+  if (!story || !story.approved || story.illustrationsApproved !== true) {
+    shotList.classList.add("hidden");
+    shotList.innerHTML = "";
+    createBtn.disabled = true;
+    createBtn.textContent = "Create pilot movie";
+    approveBtn.classList.add("hidden");
+    watchBtn.classList.add("hidden");
+    if (story?.approved && !story.illustrationsApproved) {
+      setStatus(
+        $("#movie-status"),
+        "Approve the watercolor storybook artwork above first to review your movie shot list."
+      );
+    } else {
+      setStatus($("#movie-status"), "");
+    }
+    return;
+  }
+
+  const { spreads } = getStoryDisplaySpreads(story);
+  const heroShots = getStoryMovieShots(story, spreads);
+  const heroSet = new Set(heroShots);
+  const savedClips = await getStoryMovieClips(story.id, spreads.length);
+  if (state.currentStory?.id !== story.id) return;
+
+  shotList.innerHTML = "";
+  spreads.forEach((spread, index) => {
+    const isHero = heroSet.has(index);
+    const hasClip = Boolean(savedClips[index]);
+    const liveState = state.movieShotStates.get(`${story.id}:${index}`);
+    const row = document.createElement("div");
+    row.className = "movie-shot-item";
+
+    const label = document.createElement("label");
+    label.className = "movie-shot-toggle";
+    const checkbox = document.createElement("input");
+    checkbox.type = "checkbox";
+    checkbox.checked = isHero;
+    checkbox.disabled = busy;
+    checkbox.addEventListener("change", () => {
+      const next = new Set(getStoryMovieShots(state.currentStory, spreads));
+      if (checkbox.checked) next.add(index);
+      else next.delete(index);
+      const updated = [...next].sort((a, b) => a - b);
+      state.currentStory = saveStory({
+        ...state.currentStory,
+        movieHeroShots: updated,
+        movieApproved: false,
+      });
+      renderMoviePilotStudio(state.currentStory).catch(() => {});
+    });
+    const text = document.createElement("span");
+    text.textContent = `${index + 1}. Ch. ${spread.chapterIndex + 1} · ${spread.chapterTitle}`;
+    label.append(checkbox, text);
+
+    const meta = document.createElement("div");
+    meta.className = "movie-shot-meta";
+    const pill = document.createElement("span");
+    if (liveState?.status === "pending") {
+      pill.className = "movie-shot-pill";
+      pill.textContent = "Animating with Mischief 2…";
+    } else if (liveState?.status === "failed") {
+      pill.className = "movie-shot-pill error";
+      pill.textContent = "Clip failed";
+    } else if (hasClip) {
+      pill.className = "movie-shot-pill ready";
+      pill.textContent = "Animated clip ready";
+    } else if (isHero) {
+      pill.className = "movie-shot-pill";
+      pill.textContent = "Mischief 2 · 10s";
+    } else {
+      pill.className = "movie-shot-pill pan";
+      pill.textContent = "Watercolor pan";
+    }
+    meta.append(pill);
+
+    if (liveState?.status === "failed" && !busy && state.account && pilot?.eligible) {
+      const retryBtn = document.createElement("button");
+      retryBtn.type = "button";
+      retryBtn.className = "text-button";
+      retryBtn.textContent = "Retry clip";
+      retryBtn.addEventListener("click", () => {
+        runMovieClipBatch(state.currentStory, [index]).catch(() => {});
+      });
+      meta.append(retryBtn);
+    }
+
+    row.append(label, meta);
+    shotList.append(row);
+  });
+  shotList.classList.remove("hidden");
+
+  const readyHeroCount = heroShots.filter((idx) => Boolean(savedClips[idx])).length;
+  const allHeroReady = heroShots.length > 0 && readyHeroCount === heroShots.length;
+  const canGenerate =
+    Boolean(state.account) &&
+    Boolean(pilot?.eligible) &&
+    state.config.moviePilotEnabled !== false &&
+    heroShots.length > 0 &&
+    !busy &&
+    !state.generating &&
+    !state.approvingStory;
+
+  createBtn.disabled = !canGenerate;
+  createBtn.textContent = busy
+    ? "Animating hero scenes…"
+    : readyHeroCount > 0 && !allHeroReady
+      ? `Animate remaining ${heroShots.length - readyHeroCount} clip${heroShots.length - readyHeroCount === 1 ? "" : "s"}`
+      : allHeroReady
+        ? "Re-animate selected clips"
+        : `Create pilot movie (${heroShots.length} clip${heroShots.length === 1 ? "" : "s"})`;
+
+  approveBtn.classList.toggle("hidden", !allHeroReady || story.movieApproved === true || busy);
+  watchBtn.classList.toggle("hidden", !allHeroReady || busy);
+  watchBtn.textContent = story.movieApproved === true ? "Watch movie" : "Preview movie";
+
+  if (!busy && !$("#movie-status").textContent) {
+    if (needsSignIn) {
+      setStatus(
+        $("#movie-status"),
+        "Sign in with your parent account to animate your approved hero scenes in the free pilot."
+      );
+    } else if (story.movieApproved === true && allHeroReady) {
+      setStatus(
+        $("#movie-status"),
+        "Hybrid movie approved and saved on this device. Watch it here or from My stories."
+      );
+    } else if (allHeroReady) {
+      setStatus(
+        $("#movie-status"),
+        "All hero clips are ready. Preview the hybrid movie and approve it to add it to My stories."
+      );
+    }
+  }
 }
 
 function clearAudio() {
@@ -853,6 +1123,8 @@ function invalidateApproval(message) {
     hasAudio: false,
     hasIllustrations: false,
     illustrationsApproved: false,
+    hasMovie: false,
+    movieApproved: false,
   };
   clearAudio();
   clearPreviewIllustrations();
@@ -1040,6 +1312,9 @@ async function mergeCloudStories(cloudStories, cloudOwner) {
         hasIllustrations: sameContent && localStory?.hasIllustrations === true,
         illustrationLayout: sameContent ? localStory?.illustrationLayout : undefined,
         illustrationsApproved: sameContent && localStory?.illustrationsApproved === true,
+        hasMovie: sameContent && localStory?.hasMovie === true,
+        movieApproved: sameContent && localStory?.movieApproved === true,
+        movieHeroShots: sameContent && Array.isArray(localStory?.movieHeroShots) ? localStory.movieHeroShots : undefined,
       });
     }
   });
@@ -1067,6 +1342,7 @@ function renderAccount() {
   $("#library-description").textContent = signedIn
     ? "Your private family library is available on every device where you sign in."
     : "Approved stories are saved on this device. Sign in as a parent to use them across devices.";
+  renderMoviePilotStudio(state.currentStory).catch(() => {});
 }
 
 async function loadAccount() {
@@ -1087,6 +1363,7 @@ async function loadAccount() {
     if (!response.ok) throw new Error("Account unavailable.");
     const result = await response.json();
     state.account = result.authenticated ? result.user : null;
+    state.moviePilot = result.authenticated ? result.moviePilot || null : null;
     if (state.account) {
       const cloudOwner = await accountFingerprint(state.account.id);
       state.cloudOwner = cloudOwner;
@@ -1103,6 +1380,7 @@ async function loadAccount() {
       await loadCloudPreferences();
     } else {
       state.cloudOwner = null;
+      state.moviePilot = null;
       try {
         const storedDraft = JSON.parse(localStorage.getItem("storybox-draft") || "null");
         if (storedDraft?._draftOwner && storedDraft._draftOwner !== "device") {
@@ -1701,7 +1979,167 @@ $("#approve-illustrations-button").addEventListener("click", async () => {
 });
 
 $("#watch-storybook-button").addEventListener("click", (event) => {
-  if (state.currentStory) openStorybookModal(state.currentStory, 0, event.currentTarget);
+  if (state.currentStory) openStorybookModal(state.currentStory, 0, event.currentTarget, { preferMovie: false });
+});
+
+async function animateSingleMovieClip(story, spreadIndex, layout) {
+  const key = `${story.id}:${spreadIndex}`;
+  state.movieShotStates.set(key, { status: "pending" });
+  renderMoviePilotStudio(state.currentStory).catch(() => {});
+
+  const illustrationBlob = await getLocalIllustration(story.id, spreadIndex, layout);
+  if (!illustrationBlob) {
+    throw new Error(`Scene ${spreadIndex + 1} needs an approved watercolor illustration first.`);
+  }
+  const frameDataUrl = await blobToDataUrl(illustrationBlob);
+  const submitRes = await fetch("/api/movie-clip", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      title: story.title,
+      chapters: story.chapters,
+      visual_bible: story.visual_bible || "",
+      spread_index: spreadIndex,
+      approval_token: story.approvalToken,
+      frame_data_url: frameDataUrl,
+    }),
+  });
+  const submitData = await readJsonOrError(submitRes, "Could not start movie clip generation.");
+  if (!submitRes.ok) {
+    throw new Error(submitData.error || "Could not start movie clip generation.");
+  }
+  if (state.moviePilot && !submitData.unlimited && typeof submitData.remaining_clips === "number") {
+    state.moviePilot.remainingClips = submitData.remaining_clips;
+    state.moviePilot.eligible = submitData.remaining_clips > 0;
+  }
+
+  const jobToken = submitData.job_token;
+  const maxPolls = 45;
+  for (let attempt = 0; attempt < maxPolls; attempt += 1) {
+    await new Promise((resolve) => window.setTimeout(resolve, 4000));
+    const pollRes = await fetch(`/api/movie-clip?job_token=${encodeURIComponent(jobToken)}`);
+    const contentType = (pollRes.headers.get("content-type") || "").toLowerCase();
+    if (pollRes.ok && contentType.startsWith("video/")) {
+      const clipBlob = await pollRes.blob();
+      await saveLocalMovieClip(story.id, spreadIndex, clipBlob);
+      state.movieShotStates.set(key, { status: "ready" });
+      return clipBlob;
+    }
+    const pollData = await readJsonOrError(pollRes, "Could not check movie clip status.");
+    if (!pollRes.ok) {
+      throw new Error(pollData.error || "Could not check movie clip status.");
+    }
+    if (pollData.status === "failed") {
+      throw new Error(pollData.error || "Movie clip generation failed.");
+    }
+  }
+  throw new Error("Movie clip timed out while rendering. Please retry this clip.");
+}
+
+async function runMovieClipBatch(story, targetIndices = null) {
+  if (!story?.approved || story.illustrationsApproved !== true) return;
+  if (!state.account || !state.moviePilot?.eligible) return;
+  const { layout, spreads } = getStoryDisplaySpreads(story);
+  const heroShots = getStoryMovieShots(story, spreads);
+  const savedClips = await getStoryMovieClips(story.id, spreads.length);
+  const queue = targetIndices
+    ? targetIndices.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < spreads.length)
+    : heroShots.filter((idx) => !savedClips[idx]);
+  const toRun = queue.length > 0 ? queue : heroShots;
+  if (!toRun.length) return;
+
+  state.creatingMovieStory = story;
+  setStatus(
+    $("#movie-status"),
+    `Animating ${toRun.length} hero scene${toRun.length === 1 ? "" : "s"} with Mischief 2 (~45s per clip)…`,
+    true
+  );
+  await renderMoviePilotStudio(story);
+
+  let completed = 0;
+  let failed = 0;
+  let cursor = 0;
+  const concurrency = Math.min(2, toRun.length);
+  async function worker() {
+    while (cursor < toRun.length) {
+      const spreadIndex = toRun[cursor++];
+      try {
+        await animateSingleMovieClip(story, spreadIndex, layout);
+        completed += 1;
+      } catch (err) {
+        failed += 1;
+        state.movieShotStates.set(`${story.id}:${spreadIndex}`, {
+          status: "failed",
+          error: err?.message || "Clip failed.",
+        });
+      }
+      if (state.currentStory?.id === story.id) {
+        setStatus(
+          $("#movie-status"),
+          `Animated ${completed} of ${toRun.length} hero scenes${failed ? ` (${failed} failed)` : ""}…`,
+          completed + failed < toRun.length
+        );
+        await renderMoviePilotStudio(state.currentStory);
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: concurrency }, () => worker()));
+  state.creatingMovieStory = null;
+
+  const refreshedClips = await getStoryMovieClips(story.id, spreads.length);
+  const anyReady = heroShots.some((idx) => Boolean(refreshedClips[idx]));
+  if (anyReady && state.currentStory?.id === story.id) {
+    state.currentStory = saveStory({
+      ...state.currentStory,
+      hasMovie: true,
+      movieHeroShots: heroShots,
+      movieApproved: false,
+    });
+    if (failed === 0) {
+      trackPilotEvent("movie_created");
+    }
+  }
+  if (state.currentStory?.id === story.id) {
+    setStatus(
+      $("#movie-status"),
+      failed > 0
+        ? `${completed} clip${completed === 1 ? "" : "s"} ready, ${failed} failed. Use “Retry clip” on only the failed scene.`
+        : "Hero clips are ready! Preview your hybrid movie and approve it before adding it to My stories."
+    );
+    await renderMoviePilotStudio(state.currentStory);
+  }
+}
+
+$("#create-movie-button").addEventListener("click", () => {
+  if (state.currentStory) runMovieClipBatch(state.currentStory).catch(() => {});
+});
+
+$("#approve-movie-button").addEventListener("click", async () => {
+  const story = state.currentStory;
+  if (!story?.approved || story.illustrationsApproved !== true) return;
+  const { spreads } = getStoryDisplaySpreads(story);
+  const heroShots = getStoryMovieShots(story, spreads);
+  const clips = await getStoryMovieClips(story.id, spreads.length);
+  if (!heroShots.length || heroShots.some((idx) => !clips[idx])) {
+    setStatus($("#movie-status"), "Finish every selected hero clip before approving the movie.");
+    return;
+  }
+  state.currentStory = saveStory({
+    ...story,
+    hasMovie: true,
+    movieHeroShots: heroShots,
+    movieApproved: true,
+  });
+  trackPilotEvent("movie_approved");
+  await renderMoviePilotStudio(state.currentStory);
+  renderLibrary();
+  setStatus($("#movie-status"), "Hybrid movie approved and ready in My stories.");
+});
+
+$("#watch-movie-button").addEventListener("click", (event) => {
+  if (state.currentStory) {
+    openStorybookModal(state.currentStory, 0, event.currentTarget, { preferMovie: true });
+  }
 });
 
 function spreadStartTimes(spreads, duration, chapterStarts = null) {
@@ -1751,15 +2189,21 @@ function setStorybookPlaying(playing) {
   modalState.playing = playing;
   $("#storybook-play").textContent = playing ? "Pause" : "Play";
   $("#storybook-image").classList.toggle("paused", !playing);
+  const video = $("#storybook-video");
+  if (video && !video.classList.contains("hidden")) {
+    if (playing) video.play().catch(() => {});
+    else video.pause();
+  }
 }
 
 function renderStorybookChapter(index, { seekAudio = false } = {}) {
   if (!modalState) return;
-  const { spreads, urls } = modalState;
+  const { spreads, urls, movieUrls, preferMovie } = modalState;
   const clamped = Math.max(0, Math.min(spreads.length - 1, index));
   modalState.index = clamped;
   const spread = spreads[clamped];
-  $("#storybook-chapter-label").textContent = `Scene ${clamped + 1} of ${spreads.length} · Chapter ${spread.chapterIndex + 1}`;
+  const movieUrl = preferMovie ? movieUrls?.[clamped] : null;
+  $("#storybook-chapter-label").textContent = `Scene ${clamped + 1} of ${spreads.length} · Chapter ${spread.chapterIndex + 1}${movieUrl ? " · Animated motion" : ""}`;
   $("#storybook-caption-title").textContent = spread.chapterTitle || `Chapter ${spread.chapterIndex + 1}`;
   $("#storybook-caption-text").textContent = spread.text || "";
   $("#storybook-prev").disabled = clamped === 0;
@@ -1770,9 +2214,25 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
   });
 
   const img = $("#storybook-image");
+  const video = $("#storybook-video");
   const fallback = $("#storybook-fallback");
   const url = urls[clamped];
-  if (url) {
+  if (movieUrl && video) {
+    fallback.classList.add("hidden");
+    img.classList.add("hidden");
+    video.classList.remove("hidden");
+    if (video.src !== movieUrl) {
+      video.src = movieUrl;
+      video.currentTime = 0;
+      video.load();
+    }
+    if (modalState.playing) video.play().catch(() => {});
+    else video.pause();
+  } else if (url) {
+    if (video) {
+      video.pause();
+      video.classList.add("hidden");
+    }
     fallback.classList.add("hidden");
     img.classList.remove("hidden");
     if (img.src !== url) {
@@ -1787,6 +2247,10 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
       img.className = `storybook-image motion-${clamped % 4}${modalState.playing ? "" : " paused"}`;
     }
   } else {
+    if (video) {
+      video.pause();
+      video.classList.add("hidden");
+    }
     img.classList.add("hidden");
     fallback.classList.remove("hidden");
   }
@@ -1806,7 +2270,7 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
   }
 }
 
-async function openStorybookModal(story, startIndex = 0, triggerElement = null) {
+async function openStorybookModal(story, startIndex = 0, triggerElement = null, { preferMovie = story?.movieApproved === true } = {}) {
   closeStorybookModal();
   modalTrigger = triggerElement;
   const { layout, spreads } = getStoryDisplaySpreads(story);
@@ -1815,6 +2279,13 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null) 
     if (!blob) return null;
     const url = URL.createObjectURL(blob);
     modalIllustrationUrls.add(url);
+    return url;
+  });
+  const clipBlobs = preferMovie ? await getStoryMovieClips(story.id, spreads.length) : [];
+  const movieUrls = clipBlobs.map((blob) => {
+    if (!blob) return null;
+    const url = URL.createObjectURL(blob);
+    modalMovieUrls.add(url);
     return url;
   });
 
@@ -1836,6 +2307,8 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null) 
     story,
     spreads,
     urls,
+    movieUrls,
+    preferMovie: Boolean(preferMovie && movieUrls.some(Boolean)),
     index: startIndex,
     playing: false,
     hasAudio: Boolean(audioBlob),
@@ -1903,12 +2376,21 @@ function closeStorybookModal() {
     audio.removeAttribute("src");
     audio.load();
   }
+  const video = $("#storybook-video");
+  if (video) {
+    video.pause();
+    video.removeAttribute("src");
+    video.load();
+    video.classList.add("hidden");
+  }
   if (modalAudioUrl) {
     URL.revokeObjectURL(modalAudioUrl);
     modalAudioUrl = null;
   }
   modalIllustrationUrls.forEach((url) => URL.revokeObjectURL(url));
   modalIllustrationUrls.clear();
+  modalMovieUrls.forEach((url) => URL.revokeObjectURL(url));
+  modalMovieUrls.clear();
   modalState = null;
   $("#storybook-modal").classList.add("hidden");
   setBackgroundInert(false);
@@ -2058,6 +2540,7 @@ async function renderLibrary() {
       <p>${escapeHtml(story.summary)}</p>
       ${story.hasAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
       <div class="library-actions">
+        ${story.movieApproved === true ? `<button class="primary-button compact" data-watch-movie="${story.id}">Watch movie</button>` : ""}
         ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
         <button class="text-button" data-open-story="${story.id}">Open story</button>
         <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
@@ -2065,9 +2548,14 @@ async function renderLibrary() {
     </article>
   `).join("");
 
+  $$("[data-watch-movie]").forEach((button) => button.addEventListener("click", () => {
+    const story = stories.find((item) => item.id === button.dataset.watchMovie);
+    if (story) openStorybookModal(story, 0, button, { preferMovie: true });
+  }));
+
   $$("[data-watch-story]").forEach((button) => button.addEventListener("click", () => {
     const story = stories.find((item) => item.id === button.dataset.watchStory);
-    if (story) openStorybookModal(story, 0, button);
+    if (story) openStorybookModal(story, 0, button, { preferMovie: false });
   }));
 
   $$("[data-open-story]").forEach((button) => button.addEventListener("click", () => {
@@ -2104,6 +2592,7 @@ async function renderLibrary() {
     }
     deleteLocalStoryAudio(button.dataset.deleteStory).catch(() => {});
     deleteLocalStoryIllustrations(button.dataset.deleteStory).catch(() => {});
+    deleteLocalStoryMovieClips(button.dataset.deleteStory).catch(() => {});
     state.cloudStoryIds.delete(button.dataset.deleteStory);
     state.cloudStories.delete(button.dataset.deleteStory);
     renderLibrary();
