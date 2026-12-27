@@ -6972,9 +6972,20 @@ function initPwaInstallBanner() {
 }
 
 function registerBedtimeServiceWorker() {
-  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) return;
+  const dropOfflineClaim = () => {
+    const copy = $("#pwa-install-copy");
+    if (copy && copy.textContent.includes("offline")) {
+      copy.textContent = "Launch full-screen at bedtime and control playback from your lock screen.";
+    }
+  };
+  if (typeof navigator === "undefined" || !("serviceWorker" in navigator)) {
+    dropOfflineClaim();
+    return;
+  }
   window.addEventListener("load", () => {
-    navigator.serviceWorker.register("/sw.js").catch(() => {});
+    navigator.serviceWorker.register("/sw.js").catch(() => {
+      dropOfflineClaim();
+    });
   });
 }
 
