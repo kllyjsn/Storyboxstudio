@@ -1992,7 +1992,8 @@ $("#story-form").addEventListener("submit", async (event) => {
   }
   const payloadSignature = JSON.stringify(payload);
   const recovery =
-    state.retryingGeneration && state.generationRecovery?.payloadSignature === payloadSignature
+    state.generationRecovery?.payloadSignature === payloadSignature &&
+    Date.now() - Number(state.generationRecovery.savedAt || 0) < 23 * 60 * 60 * 1000
       ? state.generationRecovery
       : null;
   state.retryingGeneration = false;
@@ -2035,6 +2036,7 @@ $("#story-form").addEventListener("submit", async (event) => {
       const reviewNotes = recovery?.reviewNotes ? [...recovery.reviewNotes] : [];
       state.generationRecovery = {
         payloadSignature,
+        savedAt: Date.now(),
         outline,
         chapters: structuredClone(chapters),
         reviewNotes: [...reviewNotes],
@@ -2057,6 +2059,7 @@ $("#story-form").addEventListener("submit", async (event) => {
         if (!chapterResponse.ok) {
           const err = new Error(await readErrorMessage(chapterResponse, `We could not write chapter ${chapterIndex + 1}.`));
           err.status = chapterResponse.status;
+          err.resetGenerationRecovery = chapterResponse.status === 400;
           throw err;
         }
         const chapter = await chapterResponse.json();
@@ -2066,6 +2069,7 @@ $("#story-form").addEventListener("submit", async (event) => {
         }
         state.generationRecovery = {
           payloadSignature,
+          savedAt: Date.now(),
           outline,
           chapters: structuredClone(chapters),
           reviewNotes: [...reviewNotes],
@@ -2167,13 +2171,16 @@ $("#story-form").addEventListener("submit", async (event) => {
     }
     if (window.innerWidth < 900) $("#preview-panel").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
+    if (error?.resetGenerationRecovery) state.generationRecovery = null;
     setStatus(status, error.message);
     const rateLimited = error?.status === 429;
     $("#retry-generation").hidden = rateLimited;
     const recoveryCopy = $("#generation-recovery p");
     if (recoveryCopy) {
       recoveryCopy.textContent = rateLimited
-        ? "This connection reached the hourly story limit. Your details are still in the form—try again a little later."
+        ? state.generationRecovery
+          ? "This connection reached the hourly story limit. Your completed chapters are saved here. Wait a little, then press Create their story to continue."
+          : "This connection reached the hourly story limit. Your details are still in the form—try again a little later."
         : "Try again now, or adjust the story ingredients first.";
     }
     $("#generation-recovery").hidden = false;
