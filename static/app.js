@@ -5446,7 +5446,17 @@ function speakStoryCircleCurrentStep() {
   stopStoryCircleSpeech();
   const heading = $("#story-circle-heading")?.textContent || "";
   const prompt = $("#story-circle-prompt")?.textContent || "";
-  const utterance = new SpeechSynthesisUtterance(`${heading} ${prompt}`.trim());
+  const totalSteps = globalThis.StoryboxStoryCircle?.STORY_CIRCLE_STEPS?.length || 4;
+  const choiceDescriptions =
+    storyCircleState.stepIndex < totalSteps
+      ? $$("#story-circle-choices .story-circle-card").map((card) => {
+          const title = card.querySelector("strong")?.textContent || "";
+          const caption = card.querySelector(".story-circle-card-caption")?.textContent || "";
+          return [title, caption].filter(Boolean).join(". ");
+        })
+      : $$("#story-circle-summary > div").map((row) => row.textContent.trim());
+  const choices = choiceDescriptions.length ? ` Your choices are: ${choiceDescriptions.join(". ")}.` : "";
+  const utterance = new SpeechSynthesisUtterance(`${heading} ${prompt}${choices}`.trim());
   utterance.rate = 0.94;
   storyCircleState.speaking = true;
   if (speakBtn) {
