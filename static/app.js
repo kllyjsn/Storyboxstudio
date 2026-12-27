@@ -3561,7 +3561,9 @@ function renderStorybookCaptionText(spread, index) {
         if (Number.isFinite(target)) {
           audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), target + 0.02);
           applyReadAlongHighlightIndex(sIdx);
-          audio.play().catch(() => {});
+          audio.play()
+            .then(() => setStorybookPlaying(true))
+            .catch(() => setStatus($("#storybook-status"), "Playback could not start. Press Play to try again."));
         }
       });
     }
