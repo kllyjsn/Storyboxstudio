@@ -5771,6 +5771,7 @@ async function applyStoryCircleToForm() {
   $("#lesson").value = draft.lesson;
   const moodRadio = $(`input[name="mood"][value="${draft.mood}"]`);
   if (moodRadio) moodRadio.checked = true;
+  if ($("#parent-confirm")) $("#parent-confirm").checked = false;
 
   await renderCreateCastPicker();
   renderCharacterStage();
