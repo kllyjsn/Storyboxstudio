@@ -3118,6 +3118,25 @@ function setStorybookPlaying(playing) {
   }
 }
 
+function scheduleNoAudioBridge() {
+  if (modalBridgeTimer) {
+    clearTimeout(modalBridgeTimer);
+    modalBridgeTimer = null;
+  }
+  if (!modalState || !modalState.playing || !modalState.preferMovie || modalState.hasAudio) return;
+  const idx = modalState.index;
+  if (!modalState.movieUrls?.[idx]) return;
+  if (modalState.bridgeStartedForIndex === idx) return;
+  const stepMs = Number(modalState.autoAdvanceStepMs) || 10000;
+  const bridgeMs = (state.moviePilot?.clipDurationSeconds || 5) * 1000;
+  const delayMs = Math.max(0, stepMs - bridgeMs);
+  modalBridgeTimer = window.setTimeout(() => {
+    if (modalState && modalState.playing && modalState.index === idx && modalState.bridgeStartedForIndex !== idx) {
+      activateModalBridgeVideo(idx);
+    }
+  }, delayMs);
+}
+
 function activateModalBridgeVideo(clamped) {
   if (!modalState || modalState.index !== clamped) return;
   const movieUrl = modalState.preferMovie ? modalState.movieUrls?.[clamped] : null;
@@ -3230,6 +3249,8 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
       const target = clamped === 0 ? 0 : Math.min(Math.max(0, audio.duration - 0.05), (starts[clamped] || 0) + 0.05);
       audio.currentTime = target;
     }
+  } else if (!modalState.hasAudio && modalState.playing && modalState.preferMovie) {
+    scheduleNoAudioBridge();
   }
 
   if (clamped === spreads.length - 1 && !modalState.completedTracked) {
@@ -3469,28 +3490,12 @@ $("#storybook-play").addEventListener("click", async () => {
       modalState.preferMovie && targetMinutes > 0
         ? Math.max(10000, Math.round((targetMinutes * 60 * 1000) / Math.max(1, modalState.spreads.length)))
         : 10000;
-    const scheduleBridgeForCurrent = () => {
-      if (modalBridgeTimer) {
-        clearTimeout(modalBridgeTimer);
-        modalBridgeTimer = null;
-      }
-      if (!modalState || !modalState.playing || !modalState.preferMovie) return;
-      const idx = modalState.index;
-      if (!modalState.movieUrls?.[idx]) return;
-      const bridgeMs = (state.moviePilot?.clipDurationSeconds || 5) * 1000;
-      const delayMs = Math.max(0, stepMs - bridgeMs);
-      modalBridgeTimer = window.setTimeout(() => {
-        if (modalState && modalState.playing && modalState.index === idx) {
-          activateModalBridgeVideo(idx);
-        }
-      }, delayMs);
-    };
-    scheduleBridgeForCurrent();
+    modalState.autoAdvanceStepMs = stepMs;
+    scheduleNoAudioBridge();
     modalTimer = window.setInterval(() => {
       if (!modalState || !modalState.playing) return;
       if (modalState.index < modalState.spreads.length - 1) {
         renderStorybookChapter(modalState.index + 1);
-        scheduleBridgeForCurrent();
       } else {
         stopStorybookAutoAdvance();
         setStorybookPlaying(false);
