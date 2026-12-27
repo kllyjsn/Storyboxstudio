@@ -1272,14 +1272,19 @@ async function renderMoviePilotStudio(story = state.currentStory) {
 
   approveBtn.classList.toggle("hidden", !allHeroReady || story.movieApproved === true || busy);
   watchBtn.classList.toggle("hidden", !allHeroReady || busy);
-  const canExport = allHeroReady && story.movieApproved === true && !busy && !activeMovieExport;
+  const canExport = allHeroReady && story.movieApproved === true && !busy;
+  const cachedMovieReady = Boolean(getCachedExportedMovieSync(story));
   if (downloadBtn) {
     downloadBtn.classList.toggle("hidden", !allHeroReady || story.movieApproved !== true || busy);
-    downloadBtn.disabled = !canExport;
+    downloadBtn.disabled = !canExport || (activeMovieExport && activeMovieExportButton !== downloadBtn);
+    if (!activeMovieExport) downloadBtn.textContent = "Download movie";
   }
   if (shareBtn) {
     shareBtn.classList.toggle("hidden", !allHeroReady || story.movieApproved !== true || busy);
-    shareBtn.disabled = !canExport;
+    shareBtn.disabled = !canExport || (activeMovieExport && activeMovieExportButton !== shareBtn);
+    if (!activeMovieExport) {
+      shareBtn.textContent = cachedMovieReady ? "Tap to share movie" : "Share movie";
+    }
   }
   const lengthLabel = allowedLengths.length > 0 || story.movieTargetMinutes ? `${activeMinutes}-min ` : "";
   watchBtn.textContent = story.movieApproved === true ? `Watch ${lengthLabel}movie` : `Preview ${lengthLabel}movie`;
@@ -2573,14 +2578,33 @@ $("#watch-movie-button").addEventListener("click", (event) => {
 });
 
 const exportedMovieCache = new Map();
+const latestExportedMovieByStoryId = new Map();
 let activeMovieExport = false;
+let activeMovieExportButton = null;
 let cancelMovieExportRequested = false;
 
 function invalidateExportedMovieCache(storyId) {
   if (!storyId) return;
+  latestExportedMovieByStoryId.delete(storyId);
   for (const key of exportedMovieCache.keys()) {
     if (key.startsWith(`${storyId}:`)) exportedMovieCache.delete(key);
   }
+}
+
+function getCachedExportedMovieSync(story) {
+  if (!story?.id) return null;
+  const entry = latestExportedMovieByStoryId.get(story.id);
+  if (!entry) return null;
+  if (
+    entry.storyDigest !== storyContentDigest(story) ||
+    entry.updatedAt !== (story.updatedAt || "") ||
+    entry.targetMinutes !== getStoryMovieTargetMinutes(story) ||
+    entry.scoreOn !== Boolean(cinemaScorePreferred)
+  ) {
+    latestExportedMovieByStoryId.delete(story.id);
+    return null;
+  }
+  return entry.file;
 }
 
 function getExportedMovieCacheKey(story, heroShots, clips, audioBlob) {
@@ -2621,7 +2645,7 @@ function pickMovieExportMime() {
   return candidates.find((mime) => MediaRecorder.isTypeSupported(mime)) || "";
 }
 
-async function exportApprovedMovieFile(story, statusEl) {
+async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null) {
   if (!story?.approved || story.movieApproved !== true) {
     throw new Error("Approve the movie before downloading or sharing it.");
   }
@@ -2639,11 +2663,21 @@ async function exportApprovedMovieFile(story, statusEl) {
     throw new Error("Narration audio could not be loaded for this story. Please try again or re-create audio first.");
   }
   if (!heroShots.length || heroShots.some((idx) => !clips[idx])) {
-    throw new Error("Re-animate missing hero scenes before exporting this movie.");
+    throw new Error(
+      "This movie's clips are saved on the device where you created them. Open this story on that device or re-animate missing scenes here first."
+    );
   }
   const cacheKey = getExportedMovieCacheKey(story, heroShots, clips, audioBlob);
   if (exportedMovieCache.has(cacheKey)) {
-    return { file: exportedMovieCache.get(cacheKey), fromCache: true };
+    const cachedFile = exportedMovieCache.get(cacheKey);
+    latestExportedMovieByStoryId.set(story.id, {
+      file: cachedFile,
+      storyDigest: digest,
+      updatedAt: story.updatedAt || "",
+      targetMinutes: getStoryMovieTargetMinutes(story),
+      scoreOn: Boolean(cinemaScorePreferred),
+    });
+    return { file: cachedFile, fromCache: true };
   }
 
   const mimeType = pickMovieExportMime();
@@ -2662,12 +2696,13 @@ async function exportApprovedMovieFile(story, statusEl) {
     return u;
   };
 
-  let audioCtx = null;
+  let audioCtx = prewarmedAudioCtx || null;
   let audioSource = null;
   let scoreSource = null;
   let recorder = null;
   let clipVideos = [];
   let imageBitmaps = [];
+  let videoHost = null;
   const mediaStream = canvas.captureStream(24);
   const cinema = globalThis.StoryboxCinema;
   const mood = cinema ? cinema.inferStoryMood(story) : null;
@@ -2679,8 +2714,12 @@ async function exportApprovedMovieFile(story, statusEl) {
 
   try {
     let decodedNarration = null;
-    if (typeof AudioContext !== "undefined") {
-      audioCtx = new AudioContext();
+    const AudioCtxCtor = window.AudioContext || window.webkitAudioContext;
+    if (AudioCtxCtor) {
+      if (!audioCtx) audioCtx = new AudioCtxCtor();
+      if (audioCtx.state === "suspended") {
+        await audioCtx.resume().catch(() => {});
+      }
       if (audioBlob) {
         decodedNarration = await audioCtx.decodeAudioData(await audioBlob.arrayBuffer());
         storyDurationSec = Math.max(1, decodedNarration.duration);
@@ -2723,13 +2762,26 @@ async function exportApprovedMovieFile(story, statusEl) {
       spreads.map(async (_, idx) => {
         const blob = illustrations[idx];
         if (!blob) return null;
-        try {
-          return await createImageBitmap(blob);
-        } catch {
-          return null;
+        if (typeof createImageBitmap === "function") {
+          try {
+            return await createImageBitmap(blob);
+          } catch {
+            // Fall through to HTMLImageElement for Safari compatibility
+          }
         }
+        return await new Promise((resolve) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = () => resolve(null);
+          img.src = makeUrl(blob);
+        });
       })
     );
+    videoHost = document.createElement("div");
+    videoHost.setAttribute("aria-hidden", "true");
+    videoHost.style.cssText =
+      "position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;overflow:hidden;";
+    document.body.append(videoHost);
     clipVideos = await Promise.all(
       spreads.map(async (_, idx) => {
         const blob = heroSet.has(idx) ? clips[idx] : null;
@@ -2738,10 +2790,23 @@ async function exportApprovedMovieFile(story, statusEl) {
         vid.muted = true;
         vid.loop = false;
         vid.playsInline = true;
+        vid.preload = "auto";
+        vid.setAttribute("playsinline", "");
+        vid.setAttribute("webkit-playsinline", "");
         vid.src = makeUrl(blob);
+        videoHost.append(vid);
         await new Promise((resolve) => {
-          vid.onloadeddata = () => resolve();
-          vid.onerror = () => resolve();
+          let settled = false;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            resolve();
+          };
+          const timer = window.setTimeout(finish, 4000);
+          vid.onloadeddata = finish;
+          vid.oncanplay = finish;
+          vid.onerror = finish;
           vid.load();
         });
         return vid;
@@ -2749,7 +2814,11 @@ async function exportApprovedMovieFile(story, statusEl) {
     );
 
     const chunks = [];
-    recorder = new MediaRecorder(mediaStream, { mimeType });
+    try {
+      recorder = new MediaRecorder(mediaStream, mimeType ? { mimeType } : undefined);
+    } catch {
+      recorder = new MediaRecorder(mediaStream);
+    }
     const recordingDone = new Promise((resolve, reject) => {
       recorder.ondataavailable = (event) => {
         if (event.data && event.data.size > 0) chunks.push(event.data);
@@ -2931,14 +3000,26 @@ async function exportApprovedMovieFile(story, statusEl) {
     if (recorder.state !== "inactive") recorder.stop();
     await recordingDone;
 
-    const ext = mimeType.includes("mp4") ? "mp4" : "webm";
+    const actualMime = recorder.mimeType || mimeType || "video/mp4";
+    const ext = actualMime.includes("mp4") ? "mp4" : "webm";
     const file = new File(chunks, `${movieFilenameBase(story)}.${ext}`, {
       type: ext === "mp4" ? "video/mp4" : "video/webm",
     });
+    if (!file.size) {
+      throw new Error("Movie export produced an empty file on this browser. Please try again.");
+    }
     exportedMovieCache.set(cacheKey, file);
+    latestExportedMovieByStoryId.set(story.id, {
+      file,
+      storyDigest: digest,
+      updatedAt: story.updatedAt || "",
+      targetMinutes: getStoryMovieTargetMinutes(story),
+      scoreOn: Boolean(cinemaScorePreferred),
+    });
     return { file, fromCache: false };
   } finally {
     clipVideos.forEach((vid) => vid?.pause());
+    videoHost?.remove();
     imageBitmaps.forEach((bmp) => bmp?.close?.());
     if (recorder && recorder.state !== "inactive") {
       try {
@@ -2967,35 +3048,37 @@ async function exportApprovedMovieFile(story, statusEl) {
   }
 }
 
-async function downloadOrShareApprovedMovie(story, { share = false, statusEl = $("#movie-status") } = {}) {
+async function downloadOrShareApprovedMovie(
+  story,
+  { share = false, statusEl = $("#movie-status"), buttonEl = null } = {}
+) {
   if (!story) return;
   if (activeMovieExport) {
-    cancelMovieExportRequested = true;
-    setStatus(statusEl, "Cancelling movie export…");
+    if (!buttonEl || buttonEl === activeMovieExportButton) {
+      cancelMovieExportRequested = true;
+      setStatus(statusEl, "Cancelling movie export…");
+    } else {
+      setStatus(statusEl, "A movie export is already running. Tap its button to cancel first.");
+      statusEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
     return;
   }
-  activeMovieExport = true;
-  cancelMovieExportRequested = false;
-  if (state.currentStory?.id === story.id) renderMoviePilotStudio(state.currentStory).catch(() => {});
-  setStatus(statusEl, share ? "Preparing movie file for your device Share Sheet…" : "Preparing movie download…", true);
-  try {
-    const { file, fromCache } = await exportApprovedMovieFile(story, statusEl);
+
+  // Fast synchronous path: keep the user's tap gesture alive for iOS/desktop navigator.share()
+  const cachedFile = getCachedExportedMovieSync(story);
+  if (cachedFile) {
     const canShareFile =
       share &&
       typeof navigator.share === "function" &&
-      (!navigator.canShare || navigator.canShare({ files: [file] }));
+      (!navigator.canShare || navigator.canShare({ files: [cachedFile] }));
     if (canShareFile) {
-      if (!fromCache) {
-        setStatus(statusEl, "Movie ready! Tap Share movie again to open your device Share Sheet.");
-        return;
-      }
       try {
         await navigator.share({
-          files: [file],
+          files: [cachedFile],
           title: story.title || "Storybox Studio movie",
           text: "Storybox Studio family movie",
         });
-        setStatus(statusEl, "Opened your device Share Sheet.");
+        setStatus(statusEl, "Shared via your device Share Sheet.");
         return;
       } catch (err) {
         if (err?.name === "AbortError") {
@@ -3004,6 +3087,54 @@ async function downloadOrShareApprovedMovie(story, { share = false, statusEl = $
         }
       }
     }
+    triggerFileDownload(cachedFile);
+    setStatus(
+      statusEl,
+      share
+        ? `Saved ${cachedFile.name} to your device so you can share it from Files or Photos.`
+        : `Downloaded ${cachedFile.name}.`
+    );
+    statusEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    return;
+  }
+
+  // Unlock AudioContext synchronously during the tap gesture for iOS Safari export audio
+  let prewarmedAudioCtx = null;
+  const AudioCtxCtor = window.AudioContext || window.webkitAudioContext;
+  if (AudioCtxCtor) {
+    try {
+      prewarmedAudioCtx = new AudioCtxCtor();
+      if (prewarmedAudioCtx.state === "suspended") {
+        prewarmedAudioCtx.resume().catch(() => {});
+      }
+    } catch {
+      prewarmedAudioCtx = null;
+    }
+  }
+
+  activeMovieExport = true;
+  activeMovieExportButton = buttonEl;
+  cancelMovieExportRequested = false;
+  const originalButtonLabel = buttonEl ? buttonEl.textContent : "";
+  if (buttonEl) buttonEl.textContent = "Preparing… (Cancel)";
+  if (state.currentStory?.id === story.id) renderMoviePilotStudio(state.currentStory).catch(() => {});
+  setStatus(statusEl, share ? "Preparing movie file for your device Share Sheet…" : "Preparing movie download…", true);
+  statusEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+
+  let readyToTapShare = false;
+  try {
+    const { file } = await exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx);
+    prewarmedAudioCtx = null;
+    const canShareFile =
+      share &&
+      typeof navigator.share === "function" &&
+      (!navigator.canShare || navigator.canShare({ files: [file] }));
+    if (canShareFile) {
+      readyToTapShare = true;
+      setStatus(statusEl, "Movie ready! Tap Share again to open your device Share Sheet.");
+      statusEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+      return;
+    }
     triggerFileDownload(file);
     setStatus(
       statusEl,
@@ -3011,36 +3142,59 @@ async function downloadOrShareApprovedMovie(story, { share = false, statusEl = $
         ? `Saved ${file.name} to your device so you can share it from Files or Photos.`
         : `Downloaded ${file.name}.`
     );
+    statusEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
   } catch (err) {
+    if (prewarmedAudioCtx) prewarmedAudioCtx.close().catch(() => {});
     setStatus(statusEl, err?.message || "Could not export the movie right now.");
+    statusEl?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
   } finally {
     activeMovieExport = false;
+    activeMovieExportButton = null;
     cancelMovieExportRequested = false;
+    if (buttonEl) {
+      buttonEl.textContent = readyToTapShare ? "Tap to share movie" : originalButtonLabel;
+    }
     if (state.currentStory?.id === story.id) renderMoviePilotStudio(state.currentStory).catch(() => {});
   }
 }
 
-$("#download-movie-button")?.addEventListener("click", () => {
+$("#download-movie-button")?.addEventListener("click", (event) => {
   if (state.currentStory) {
-    downloadOrShareApprovedMovie(state.currentStory, { share: false, statusEl: $("#movie-status") });
+    downloadOrShareApprovedMovie(state.currentStory, {
+      share: false,
+      statusEl: $("#movie-status"),
+      buttonEl: event.currentTarget,
+    });
   }
 });
 
-$("#share-movie-button")?.addEventListener("click", () => {
+$("#share-movie-button")?.addEventListener("click", (event) => {
   if (state.currentStory) {
-    downloadOrShareApprovedMovie(state.currentStory, { share: true, statusEl: $("#movie-status") });
+    downloadOrShareApprovedMovie(state.currentStory, {
+      share: true,
+      statusEl: $("#movie-status"),
+      buttonEl: event.currentTarget,
+    });
   }
 });
 
-$("#storybook-download-movie")?.addEventListener("click", () => {
+$("#storybook-download-movie")?.addEventListener("click", (event) => {
   if (modalState?.story) {
-    downloadOrShareApprovedMovie(modalState.story, { share: false, statusEl: $("#storybook-status") });
+    downloadOrShareApprovedMovie(modalState.story, {
+      share: false,
+      statusEl: $("#storybook-status"),
+      buttonEl: event.currentTarget,
+    });
   }
 });
 
-$("#storybook-share-movie")?.addEventListener("click", () => {
+$("#storybook-share-movie")?.addEventListener("click", (event) => {
   if (modalState?.story) {
-    downloadOrShareApprovedMovie(modalState.story, { share: true, statusEl: $("#storybook-status") });
+    downloadOrShareApprovedMovie(modalState.story, {
+      share: true,
+      statusEl: $("#storybook-status"),
+      buttonEl: event.currentTarget,
+    });
   }
 });
 
@@ -3639,12 +3793,24 @@ async function renderLibrary() {
 
   $$("[data-download-movie]").forEach((button) => button.addEventListener("click", () => {
     const story = stories.find((item) => item.id === button.dataset.downloadMovie);
-    if (story) downloadOrShareApprovedMovie(story, { share: false, statusEl: $("#library-export-status") });
+    if (story) {
+      downloadOrShareApprovedMovie(story, {
+        share: false,
+        statusEl: $("#library-export-status"),
+        buttonEl: button,
+      });
+    }
   }));
 
   $$("[data-share-movie]").forEach((button) => button.addEventListener("click", () => {
     const story = stories.find((item) => item.id === button.dataset.shareMovie);
-    if (story) downloadOrShareApprovedMovie(story, { share: true, statusEl: $("#library-export-status") });
+    if (story) {
+      downloadOrShareApprovedMovie(story, {
+        share: true,
+        statusEl: $("#library-export-status"),
+        buttonEl: button,
+      });
+    }
   }));
 
   $$("[data-watch-story]").forEach((button) => button.addEventListener("click", () => {
