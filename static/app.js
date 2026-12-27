@@ -3364,6 +3364,16 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
         : !includeArt
           ? " Text-only edition (watercolor illustrations are saved per device — approve artwork on this device to include it in the PDF)."
           : "";
+    if (
+      includeArt &&
+      missingArtCount > 0 &&
+      !window.confirm(
+        `${missingArtCount} of ${spreads.length} approved watercolor illustrations are not on this device. Continue with an incomplete picture book?`
+      )
+    ) {
+      if (statusEl) setStatus(statusEl, "Printing canceled. Open this story on the device where its artwork was created.");
+      return;
+    }
     const iframe = document.createElement("iframe");
     iframe.setAttribute("aria-hidden", "true");
     iframe.style.position = "fixed";
