@@ -6749,6 +6749,7 @@ function setMediaSessionAction(action, handler) {
 function updateMediaSessionPosition(source, audio) {
   if (
     activeMediaSessionSource !== source ||
+    (audio && activeMediaSessionAudio && activeMediaSessionAudio !== audio) ||
     typeof navigator === "undefined" ||
     !("mediaSession" in navigator) ||
     typeof navigator.mediaSession.setPositionState !== "function"
@@ -6767,9 +6768,10 @@ function updateMediaSessionPosition(source, audio) {
   }
 }
 
-function setMediaSessionPlaybackState(source, playbackState) {
+function setMediaSessionPlaybackState(source, playbackState, audio = null) {
   if (
     activeMediaSessionSource !== source ||
+    (audio && activeMediaSessionAudio && activeMediaSessionAudio !== audio) ||
     typeof navigator === "undefined" ||
     !("mediaSession" in navigator)
   ) {
@@ -6862,11 +6864,11 @@ function wireElementMediaSession(audio, source, getMeta, { onPlay = null, onPaus
     if (onPlay) onPlay();
   });
   audio.addEventListener("pause", () => {
-    setMediaSessionPlaybackState(source, "paused");
+    setMediaSessionPlaybackState(source, "paused", audio);
     if (onPause && !audio.ended) onPause();
   });
   audio.addEventListener("ended", () => {
-    setMediaSessionPlaybackState(source, "none");
+    setMediaSessionPlaybackState(source, "none", audio);
   });
   audio.addEventListener("timeupdate", () => {
     updateMediaSessionPosition(source, audio);
