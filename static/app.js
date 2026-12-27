@@ -309,8 +309,11 @@ function parseWavBuffer(buffer) {
     const chunkId = tag(offset);
     const chunkSize = view.getUint32(offset + 4, true);
     const dataStart = offset + 8;
-    const dataEnd = Math.min(buffer.byteLength, dataStart + chunkSize);
-    if (chunkId === "fmt " && dataEnd - dataStart >= 16) {
+    const dataEnd = dataStart + chunkSize;
+    if (dataEnd > buffer.byteLength) {
+      throw new Error("Audio response was truncated. Please try creating audio again.");
+    }
+    if (chunkId === "fmt " && chunkSize >= 16) {
       fmt = {
         audioFormat: view.getUint16(dataStart, true),
         numChannels: view.getUint16(dataStart + 2, true),
@@ -320,11 +323,17 @@ function parseWavBuffer(buffer) {
         bitsPerSample: view.getUint16(dataStart + 14, true),
       };
     } else if (chunkId === "data") {
-      pcm = new Uint8Array(buffer, dataStart, dataEnd - dataStart);
+      pcm = new Uint8Array(buffer, dataStart, chunkSize);
     }
-    offset = dataStart + chunkSize + (chunkSize % 2);
+    offset = dataEnd + (chunkSize % 2);
   }
-  if (!fmt || !pcm) throw new Error("Audio response was missing WAV audio data.");
+  if (!fmt || !pcm || pcm.byteLength === 0) {
+    throw new Error("Audio response was missing WAV audio data.");
+  }
+  const blockAlign = fmt.blockAlign || Math.max(1, (fmt.numChannels * fmt.bitsPerSample) / 8);
+  if (fmt.sampleRate < 8000 || fmt.numChannels < 1 || pcm.byteLength % blockAlign !== 0) {
+    throw new Error("Audio response was incomplete. Please try creating audio again.");
+  }
   return { fmt, pcm };
 }
 
