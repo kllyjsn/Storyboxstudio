@@ -295,6 +295,18 @@ export function selectHybridMovieShots(spreads) {
   return ordered.sort((a, b) => a - b);
 }
 
+const DIRECTOR_PII_RE =
+  /([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|https?:\/\/\S+|\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b|\b\d{1,5}\s+[A-Za-z0-9.\s]{2,24}\s+(?:street|st|avenue|ave|road|rd|lane|ln|drive|dr|boulevard|blvd|court|ct|way)\b)/i;
+
+export function sanitizeDirectorNotes(value) {
+  const cleaned = cleanText(value, 280);
+  if (!cleaned) return "";
+  if (DIRECTOR_PII_RE.test(cleaned)) {
+    throw new Error("Keep movie revision notes focused on visuals and motion—please remove addresses, emails, phone numbers, or links.");
+  }
+  return cleaned;
+}
+
 export function buildMovieClipPrompt({ title, chapters, spreadIndex, visualBible = "", directorNotes = "" }) {
   const spreads = buildStorySpreads(chapters);
   const spread = spreads[spreadIndex];
@@ -303,7 +315,7 @@ export function buildMovieClipPrompt({ title, chapters, spreadIndex, visualBible
   }
   const passage = cleanText(spread.text, 420);
   const guide = cleanText(visualBible, 360);
-  const notes = cleanText(directorNotes, 280);
+  const notes = sanitizeDirectorNotes(directorNotes);
   return [
     "Gentle, calm 2D hand-painted cold-press watercolor picture-book animation.",
     `Story: ${cleanText(title, 120)}. Scene: ${cleanText(spread.chapterTitle, 100)}.`,

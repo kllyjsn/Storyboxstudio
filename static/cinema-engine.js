@@ -209,7 +209,7 @@
       }
     }
     lines.push(current);
-    return lines.slice(0, 3);
+    return lines;
   }
 
   function drawTitleCard(ctx, width, height, story, alpha = 1, backdrop = null) {
@@ -234,12 +234,18 @@
     ctx.textBaseline = "middle";
     ctx.fillStyle = "rgba(248, 225, 176, 0.9)";
     ctx.font = `600 ${Math.round(height * 0.032)}px Georgia, serif`;
-    ctx.fillText("STORYBOX STUDIO PRESENTS", width / 2, height * 0.36);
+    ctx.fillText("STORYBOX STUDIO PRESENTS", width / 2, height * 0.3);
 
     ctx.fillStyle = "#fffaf0";
-    ctx.font = `700 ${Math.round(height * 0.072)}px Georgia, serif`;
-    const lines = wrapCanvasText(ctx, story?.title || "Bedtime Story", width * 0.76);
-    const lineHeight = Math.round(height * 0.09);
+    let fontSize = Math.round(height * 0.072);
+    ctx.font = `700 ${fontSize}px Georgia, serif`;
+    let lines = wrapCanvasText(ctx, story?.title || "Bedtime Story", width * 0.78);
+    while (lines.length > 3 && fontSize > Math.round(height * 0.04)) {
+      fontSize = Math.max(Math.round(height * 0.04), Math.round(fontSize * 0.86));
+      ctx.font = `700 ${fontSize}px Georgia, serif`;
+      lines = wrapCanvasText(ctx, story?.title || "Bedtime Story", width * 0.82);
+    }
+    const lineHeight = Math.round(fontSize * 1.24);
     const startY = height * 0.5 - ((lines.length - 1) * lineHeight) / 2;
     lines.forEach((line, idx) => {
       ctx.fillText(line, width / 2, startY + idx * lineHeight);
@@ -247,7 +253,7 @@
 
     ctx.fillStyle = "rgba(255, 248, 232, 0.78)";
     ctx.font = `italic ${Math.round(height * 0.03)}px Georgia, serif`;
-    ctx.fillText("An animated watercolor story film", width / 2, height * 0.69);
+    ctx.fillText("An animated watercolor story film", width / 2, height * 0.76);
     ctx.restore();
   }
 
@@ -273,15 +279,21 @@
     ctx.textBaseline = "middle";
     ctx.fillStyle = "#fffaf0";
     ctx.font = `italic 700 ${Math.round(height * 0.08)}px Georgia, serif`;
-    ctx.fillText("The End", width / 2, height * 0.43);
+    ctx.fillText("The End", width / 2, height * 0.38);
 
     ctx.fillStyle = "rgba(248, 225, 176, 0.88)";
-    ctx.font = `600 ${Math.round(height * 0.034)}px Georgia, serif`;
-    ctx.fillText(String(story?.title || "Storybox Studio"), width / 2, height * 0.56);
+    const titleFont = Math.round(height * 0.032);
+    ctx.font = `600 ${titleFont}px Georgia, serif`;
+    const titleLines = wrapCanvasText(ctx, story?.title || "Storybox Studio", width * 0.78);
+    const titleLineHeight = Math.round(titleFont * 1.28);
+    const titleStartY = height * 0.54 - ((titleLines.length - 1) * titleLineHeight) / 2;
+    titleLines.forEach((line, idx) => {
+      ctx.fillText(line, width / 2, titleStartY + idx * titleLineHeight);
+    });
 
     ctx.fillStyle = "rgba(255, 248, 232, 0.68)";
     ctx.font = `400 ${Math.round(height * 0.026)}px Georgia, serif`;
-    ctx.fillText("Created with love in Storybox Studio", width / 2, height * 0.65);
+    ctx.fillText("Created with love in Storybox Studio", width / 2, height * 0.72);
     ctx.restore();
   }
 
@@ -349,7 +361,7 @@
     }
     const profile = typeof moodOrId === "string" ? MOOD_PROFILES[moodOrId] || MOOD_PROFILES.meadow : moodOrId || MOOD_PROFILES.meadow;
     const sampleRate = 24000;
-    const safeDuration = Math.min(660, Math.max(1, durationSec));
+    const safeDuration = Math.min(900, Math.max(1, durationSec));
     const offline = new OfflineAudioContext(2, Math.ceil(safeDuration * sampleRate), sampleRate);
     const master = offline.createGain();
     master.gain.setValueAtTime(0.0001, 0);
@@ -370,6 +382,7 @@
     let enabled = true;
     let playing = false;
     let barIndex = 0;
+    let nextBarAt = 0;
 
     function ensureContext() {
       if (ctx || typeof AudioContext === "undefined") return ctx;
@@ -384,7 +397,12 @@
       if (!playing || !ctx || !master) return;
       const beatSec = 60 / profile.tempoBpm;
       const barSec = beatSec * 4;
-      const now = ctx.currentTime + 0.05;
+      const remainingSec = nextBarAt - ctx.currentTime;
+      if (remainingSec > 0.12) {
+        timer = window.setTimeout(scheduleNextBar, Math.max(60, Math.round((remainingSec - 0.08) * 1000)));
+        return;
+      }
+      const now = Math.max(ctx.currentTime + 0.05, nextBarAt);
       const chord = profile.padChords[barIndex % profile.padChords.length];
       chord.forEach((hz) => scheduleSoftNote(ctx, master, hz, now, barSec * 1.05, 0.032, "sine"));
 
@@ -396,7 +414,8 @@
         scheduleSoftNote(ctx, master, hz, noteTime, beatSec * 1.35, step % 4 === 0 ? 0.05 : 0.03, "triangle");
       }
       barIndex += 1;
-      timer = window.setTimeout(scheduleNextBar, Math.max(800, Math.round(barSec * 1000) - 80));
+      nextBarAt = now + barSec;
+      timer = window.setTimeout(scheduleNextBar, Math.max(600, Math.round((nextBarAt - ctx.currentTime - 0.08) * 1000)));
     }
 
     return {

@@ -1208,7 +1208,9 @@ async function renderMoviePilotStudio(story = state.currentStory) {
       retryBtn.className = "text-button";
       retryBtn.textContent = "Retry clip";
       retryBtn.addEventListener("click", () => {
-        runMovieClipBatch(state.currentStory, [index]).catch(() => {});
+        runMovieClipBatch(state.currentStory, [index], {
+          directorNotes: liveState?.directorNotes || "",
+        }).catch(() => {});
       });
       meta.append(retryBtn);
     }
@@ -1253,10 +1255,23 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   watchBtn.textContent = story.movieApproved === true ? `Watch ${lengthLabel}movie` : `Preview ${lengthLabel}movie`;
 
   const revisionBox = $("#movie-revision-box");
+  const revisionNotes = $("#movie-revision-notes");
   const revisionTarget = $("#movie-revision-target");
   const reviseBtn = $("#revise-movie-button");
-  const canRevise = Boolean(allHeroReady && state.account && pilot?.eligible && !busy);
+  const canRevise = Boolean(
+    story.approved === true &&
+      story.illustrationsApproved === true &&
+      allHeroReady &&
+      state.account &&
+      pilot?.eligible &&
+      !busy
+  );
   if (revisionBox) {
+    if (revisionBox.dataset.storyId !== story.id) {
+      revisionBox.dataset.storyId = story.id;
+      if (revisionNotes) revisionNotes.value = "";
+      if (revisionTarget) revisionTarget.value = "all";
+    }
     revisionBox.classList.toggle("hidden", !canRevise);
     if (canRevise && revisionTarget) {
       const prevVal = revisionTarget.value;
@@ -2212,11 +2227,11 @@ $("#watch-storybook-button").addEventListener("click", (event) => {
 
 const activeMoviePolls = new Set();
 
-async function pollMovieJobToCompletion(story, spreadIndex, jobToken) {
+async function pollMovieJobToCompletion(story, spreadIndex, jobToken, directorNotes = "") {
   const key = `${story.id}:${spreadIndex}`;
   if (activeMoviePolls.has(key)) return null;
   activeMoviePolls.add(key);
-  state.movieShotStates.set(key, { status: "pending" });
+  state.movieShotStates.set(key, { status: "pending", directorNotes });
   renderMoviePilotStudio(state.currentStory).catch(() => {});
 
   try {
@@ -2231,7 +2246,8 @@ async function pollMovieJobToCompletion(story, spreadIndex, jobToken) {
           contentDigest: storyContentDigest(story),
           model: pollRes.headers.get("X-Storybox-Movie-Model") || "tbc/mischief-2",
           resolution: "768p",
-          durationSeconds: 10,
+          durationSeconds: state.moviePilot?.clipDurationSeconds || 5,
+          directorNotes: directorNotes || null,
           costUsd: pollRes.headers.get("X-Storybox-Movie-Cost-Usd") || null,
           spreadIndex,
           createdAt: new Date().toISOString(),
@@ -2335,10 +2351,11 @@ async function animateSingleMovieClip(story, spreadIndex, layout, directorNotes 
     storyId: story.id,
     spreadIndex,
     jobToken,
+    directorNotes: directorNotes || "",
     contentDigest: storyContentDigest(story),
     savedAt: Date.now(),
   });
-  return pollMovieJobToCompletion(story, spreadIndex, jobToken);
+  return pollMovieJobToCompletion(story, spreadIndex, jobToken, directorNotes);
 }
 
 async function runMovieClipBatch(story, targetIndices = null, { directorNotes = "" } = {}) {
@@ -2372,8 +2389,8 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
   setStatus(
     $("#movie-status"),
     trimmedNotes
-      ? `Re-animating ${toRun.length} hero scene${toRun.length === 1 ? "" : "s"} with your notes (~30s per 5s clip)…`
-      : `Animating ${toRun.length} Sakuga hero scene${toRun.length === 1 ? "" : "s"} with Mischief 2 (~30s per 5s clip)…`,
+      ? `Re-animating ${toRun.length} hero scene${toRun.length === 1 ? "" : "s"} with your notes…`
+      : `Animating ${toRun.length} Sakuga hero scene${toRun.length === 1 ? "" : "s"} with Mischief 2…`,
     true
   );
   await renderMoviePilotStudio(story);
@@ -2393,6 +2410,7 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
         state.movieShotStates.set(`${story.id}:${spreadIndex}`, {
           status: "failed",
           error: err?.message || "Clip failed.",
+          directorNotes: trimmedNotes,
         });
       }
       if (state.currentStory?.id === story.id) {
@@ -2604,7 +2622,7 @@ async function exportApprovedMovieFile(story, statusEl) {
         audioSource.buffer = decodedNarration;
         audioSource.connect(dest);
       }
-      if (cinema) {
+      if (cinema && cinemaScorePreferred) {
         try {
           const scoreStarts = starts.map((s) => INTRO_SEC + s);
           const scoreBuffer = await cinema.renderOfflineCinemaScoreBuffer(totalDurationSec, mood, scoreStarts);
@@ -2931,6 +2949,7 @@ function stopStorybookAutoAdvance() {
 }
 
 let modalCinemaScore = null;
+let cinemaScorePreferred = true;
 let modalFxRaf = 0;
 
 function stopModalCinemaFx() {
@@ -2949,6 +2968,7 @@ function stopModalCinemaFx() {
 function startModalCinemaFx() {
   const cinema = globalThis.StoryboxCinema;
   const fxCanvas = $("#storybook-fx-canvas");
+  if (window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches) return;
   if (!cinema || !fxCanvas || !modalState?.preferMovie || !modalState.playing) return;
   if (modalFxRaf) return;
   fxCanvas.classList.remove("hidden");
@@ -3155,10 +3175,11 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
   };
   modalCinemaScore?.stop();
   modalCinemaScore = modalState.preferMovie && cinema ? cinema.createLiveCinemaScore(mood) : null;
+  if (modalCinemaScore) modalCinemaScore.setEnabled(cinemaScorePreferred);
   const scoreBtn = $("#storybook-toggle-score");
   if (scoreBtn) {
     scoreBtn.classList.toggle("hidden", !modalCinemaScore);
-    scoreBtn.textContent = "Music: On";
+    scoreBtn.textContent = cinemaScorePreferred ? "Music: On" : "Music: Off";
   }
 
   $("#storybook-title").textContent = story.title;
@@ -3298,8 +3319,10 @@ $("#toggle-captions").addEventListener("click", () => {
 $("#storybook-toggle-score")?.addEventListener("click", () => {
   if (!modalCinemaScore) return;
   const next = !modalCinemaScore.isEnabled();
+  cinemaScorePreferred = next;
   modalCinemaScore.setEnabled(next);
   $("#storybook-toggle-score").textContent = next ? "Music: On" : "Music: Off";
+  if (modalState?.story?.id) invalidateExportedMovieCache(modalState.story.id);
 });
 
 $("#storybook-play").addEventListener("click", async () => {
