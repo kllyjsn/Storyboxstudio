@@ -5290,11 +5290,22 @@ function renderPlaylistQueueList() {
   const titleEl = $("#playlist-now-playing");
   if (!listEl) return;
   const stories = getVisibleStories();
+  const currentId = playlistState.queueIds[playlistState.currentIndex];
   const validQueue = playlistState.queueIds
     .map((id) => stories.find((s) => s.id === id && s.hasAudio))
     .filter(Boolean);
   playlistState.queueIds = validQueue.map((s) => s.id);
-  if (playlistState.currentIndex >= validQueue.length) playlistState.currentIndex = 0;
+  if (currentId) {
+    const nextIdx = playlistState.queueIds.indexOf(currentId);
+    if (nextIdx !== -1) {
+      playlistState.currentIndex = nextIdx;
+    } else {
+      resetPlaylistAudioSource();
+      playlistState.currentIndex = Math.min(playlistState.currentIndex, Math.max(0, validQueue.length - 1));
+    }
+  } else if (playlistState.currentIndex >= validQueue.length) {
+    playlistState.currentIndex = 0;
+  }
   const currentStory = validQueue[playlistState.currentIndex];
   if (titleEl) {
     titleEl.textContent = currentStory
@@ -5360,7 +5371,20 @@ function syncBedtimePlaylistPanel(stories) {
     playlistState.initialized = true;
   } else {
     const available = new Set(audioStories.map((s) => s.id));
+    const currentId = playlistState.queueIds[playlistState.currentIndex];
     playlistState.queueIds = playlistState.queueIds.filter((id) => available.has(id));
+    if (currentId) {
+      const nextIdx = playlistState.queueIds.indexOf(currentId);
+      if (nextIdx !== -1) {
+        playlistState.currentIndex = nextIdx;
+      } else {
+        resetPlaylistAudioSource();
+        playlistState.currentIndex = Math.min(
+          playlistState.currentIndex,
+          Math.max(0, playlistState.queueIds.length - 1)
+        );
+      }
+    }
   }
   updatePlaylistTransportUi();
   updateLibraryPlaylistButtons();
