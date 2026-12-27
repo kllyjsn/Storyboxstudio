@@ -4358,7 +4358,7 @@ $("#character-form")?.addEventListener("submit", async (event) => {
         /\b\d{2,5}\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+(?:\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+){0,2}\s+(?:street|st\.?|avenue|ave\.?|road|rd\.?|lane|ln\.?|drive|dr\.?|boulevard|blvd\.?|court|ct\.?|way)\b/i.test(
           field
         ) ||
-        /\b[A-Za-z][A-Za-z'.-]{1,24}(?:\s+[A-Za-z][A-Za-z'.-]{1,24}){0,2}\s+(?:elementary school|middle school|high school|preschool(?!-age)|pre-school(?!-age)|daycare|montessori|academy)\b/i.test(
+        /\b[A-Z][a-z'.-]{1,24}(?:\s+[A-Z][a-z'.-]{1,24}){0,2}\s+(?:Elementary School|Middle School|High School|Preschool(?!-age)|Pre-School(?!-age)|Daycare|Montessori|Academy|elementary school|middle school|high school|preschool(?!-age)|pre-school(?!-age)|daycare|montessori|academy)\b/.test(
           field
         ))
   );
@@ -4399,11 +4399,6 @@ $("#character-form")?.addEventListener("submit", async (event) => {
     createdAt: existing?.createdAt || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
-  if (state.pendingCharacterPortraitBlob) {
-    await saveLocalCharacterPortrait(id, state.pendingCharacterPortraitBlob).catch(() => {});
-  } else if (state.characterPortraitRemoved) {
-    await deleteLocalCharacterPortrait(id).catch(() => {});
-  }
   let cloudNote = "";
   if (state.account) {
     try {
@@ -4422,6 +4417,11 @@ $("#character-form")?.addEventListener("submit", async (event) => {
     } catch {
       // Unsynced local copy is retained in localStorage
     }
+  }
+  if (state.pendingCharacterPortraitBlob) {
+    await saveLocalCharacterPortrait(id, state.pendingCharacterPortraitBlob).catch(() => {});
+  } else if (state.characterPortraitRemoved) {
+    await deleteLocalCharacterPortrait(id).catch(() => {});
   }
   state.characters = [character, ...state.characters.filter((item) => item.id !== id)];
   writeLocalUnsyncedCharacters(state.characters);

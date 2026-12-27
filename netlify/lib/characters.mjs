@@ -30,7 +30,7 @@ const CHARACTER_PII_PATTERN =
 const CHARACTER_ADDRESS_PATTERN =
   /\b\d{2,5}\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+(?:\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+){0,2}\s+(?:street|st\.?|avenue|ave\.?|road|rd\.?|lane|ln\.?|drive|dr\.?|boulevard|blvd\.?|court|ct\.?|way)\b/i;
 const CHARACTER_SCHOOL_PATTERN =
-  /\b[A-Za-z][A-Za-z'.-]{1,24}(?:\s+[A-Za-z][A-Za-z'.-]{1,24}){0,2}\s+(?:elementary school|middle school|high school|preschool(?!-age)|pre-school(?!-age)|daycare|montessori|academy)\b/i;
+  /\b[A-Z][a-z'.-]{1,24}(?:\s+[A-Z][a-z'.-]{1,24}){0,2}\s+(?:Elementary School|Middle School|High School|Preschool(?!-age)|Pre-School(?!-age)|Daycare|Montessori|Academy|elementary school|middle school|high school|preschool(?!-age)|pre-school(?!-age)|daycare|montessori|academy)\b/;
 
 function assertNoChildIdentifiers(fields) {
   for (const field of fields) {

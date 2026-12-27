@@ -90,4 +90,12 @@ export default async (req, context) => {
   }
 };
 
-export const config = { path: "/api/character-portrait" };
+export const config = {
+  path: "/api/character-portrait",
+  rateLimit: {
+    action: "rate_limit",
+    aggregateBy: ["domain", "ip"],
+    windowLimit: 24,
+    windowSize: 3600,
+  },
+};

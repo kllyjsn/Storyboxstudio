@@ -856,7 +856,7 @@ test("Characters library sanitizes inputs, builds original portrait prompts, and
   const preschoolHero = sanitizeCharacter({
     id: "char-luna-1",
     name: "Luna",
-    appearance: "Preschool-age girl with freckles and curly hair",
+    appearance: "Preschool-age girl who is too young for preschool with freckles and curly hair",
   });
   assert.equal(preschoolHero.name, "Luna");
   const shortCastLongExtra = composeCharactersPromptSummary(
