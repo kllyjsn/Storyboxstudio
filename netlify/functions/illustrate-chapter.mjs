@@ -5,6 +5,7 @@ import {
   getOpenRouterKey,
   jsonResponse,
   moderateIllustrationArtifact,
+  moderateIllustrationPromptInput,
   normalizeStoryForNarration,
   openrouterIllustration,
   parseJsonBody,
@@ -63,6 +64,7 @@ export default async (req, context) => {
       chapterIndex,
       visualBible,
     });
+    await moderateIllustrationPromptInput(prompt);
     const { bytes, mediaType } = await openrouterIllustration(prompt);
     await moderateIllustrationArtifact(prompt, bytes, mediaType);
     return new Response(bytes, {

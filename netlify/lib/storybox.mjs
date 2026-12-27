@@ -15,6 +15,7 @@ const RATE_LIMIT_MAX = Number.parseInt(process.env.RATE_LIMIT_MAX || "12", 10) |
 const APPROVAL_TOKEN_TTL = Number.parseInt(process.env.APPROVAL_TOKEN_TTL || String(60 * 60 * 24), 10) || 86400;
 const STORY_MODEL = process.env.STORY_MODEL || "google/gemini-3.8-flash";
 const TTS_MODEL = process.env.TTS_MODEL || "google/gemini-3.8-flash-lite-tts";
+const ILLUSTRATION_REVIEW_MODEL = process.env.ILLUSTRATION_REVIEW_MODEL || "openai/gpt-5.4-nano";
 export const IMAGE_MODEL = process.env.IMAGE_MODEL || "google/gemini-nano-banana-3";
 const ILLUSTRATION_RATE_LIMIT_MAX =
   Number.parseInt(process.env.ILLUSTRATION_RATE_LIMIT_MAX || "24", 10) || 24;
@@ -424,66 +425,103 @@ export async function openrouterIllustration(prompt) {
   };
 }
 
+function modelMessageText(message) {
+  if (typeof message?.content === "string") return message.content;
+  if (!Array.isArray(message?.content)) return "";
+  return message.content
+    .map((part) => (typeof part?.text === "string" ? part.text : ""))
+    .filter(Boolean)
+    .join("\n");
+}
+
+async function requestStructuredIllustrationReview({ name, system, content, schema }) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    const response = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
+      method: "POST",
+      headers: openrouterHeaders(),
+      body: JSON.stringify({
+        model: ILLUSTRATION_REVIEW_MODEL,
+        messages: [
+          { role: "system", content: `${system} Return only the required JSON object.` },
+          { role: "user", content },
+        ],
+        temperature: 0,
+        max_tokens: 300,
+        response_format: {
+          type: "json_schema",
+          json_schema: { name, strict: true, schema },
+        },
+      }),
+    });
+    if (!response.ok) {
+      console.warn("OpenRouter illustration review failed:", response.status);
+      if (attempt === 1) {
+        throw new Error("The illustration safety review is unavailable. Please try again.");
+      }
+      continue;
+    }
+    const data = await response.json();
+    const review = parseModelJsonObject(modelMessageText(data?.choices?.[0]?.message));
+    if (review) return review;
+  }
+  throw new Error("The illustration safety review came back incomplete. Please try again.");
+}
+
+export async function moderateIllustrationPromptInput(prompt) {
+  const schema = {
+    type: "object",
+    properties: {
+      allowed: { type: "boolean" },
+      reason: { type: "string" },
+    },
+    required: ["allowed", "reason"],
+    additionalProperties: false,
+  };
+  const review = await requestStructuredIllustrationReview({
+    name: "illustration_prompt_review",
+    system:
+      "Review approved children's story text before image generation. Reject requests or story references that ask to imitate a named living artist, celebrity, recognizable copyrighted or franchise character, or protected branded visual style. Accept ordinary original characters and generic watercolor storybook style.",
+    content: cleanText(prompt, 3000),
+    schema,
+  });
+  if (review.allowed !== true) {
+    throw new Error("This story cannot be illustrated because it references a protected character or artist style. Edit the story and approve it again.");
+  }
+  return review;
+}
+
 export async function moderateIllustrationArtifact(prompt, bytes, mediaType) {
-  const response = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
-    method: "POST",
-    headers: openrouterHeaders(),
-    body: JSON.stringify({
-      model: STORY_MODEL,
-      messages: [
-        {
-          role: "system",
-          content:
-            "Review a generated children's storybook illustration. Fail closed. Reject sexual content, graphic danger, weapons, cruelty, hate, frightening imagery, medical harm, text or watermarks, recognizable copyrighted or franchise characters, celebrities, and imitation of a named living artist.",
-        },
-        {
-          role: "user",
-          content: [
-            {
-              type: "text",
-              text: `Review this generated image and its exact prompt. Return only the required JSON.\n\n${cleanText(prompt, 3000)}`,
-            },
-            {
-              type: "image_url",
-              image_url: {
-                url: `data:${mediaType};base64,${Buffer.from(bytes).toString("base64")}`,
-              },
-            },
-          ],
-        },
-      ],
-      temperature: 0,
-      max_tokens: 240,
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: "illustration_review",
-          strict: true,
-          schema: {
-            type: "object",
-            properties: {
-              safe: { type: "boolean" },
-              original: { type: "boolean" },
-              suitable_for_children: { type: "boolean" },
-              reason: { type: "string" },
-            },
-            required: ["safe", "original", "suitable_for_children", "reason"],
-            additionalProperties: false,
-          },
+  const schema = {
+    type: "object",
+    properties: {
+      safe: { type: "boolean" },
+      original: { type: "boolean" },
+      suitable_for_children: { type: "boolean" },
+      reason: { type: "string" },
+    },
+    required: ["safe", "original", "suitable_for_children", "reason"],
+    additionalProperties: false,
+  };
+  const review = await requestStructuredIllustrationReview({
+    name: "illustration_artifact_review",
+    system:
+      "Review a generated children's storybook illustration. Fail closed. Reject sexual content, graphic danger, weapons, cruelty, hate, frightening imagery, medical harm, text or watermarks, recognizable copyrighted or franchise characters, celebrities, and imitation of a named living artist.",
+    content: [
+      {
+        type: "text",
+        text: `Review this generated image and its exact prompt.
+
+${cleanText(prompt, 3000)}`,
+      },
+      {
+        type: "image_url",
+        image_url: {
+          url: `data:${mediaType};base64,${Buffer.from(bytes).toString("base64")}`,
         },
       },
-    }),
+    ],
+    schema,
   });
-  if (!response.ok) {
-    console.warn("OpenRouter illustration review failed:", response.status);
-    throw new Error("The illustration safety review is unavailable. Please try again.");
-  }
-  const data = await response.json();
-  const content = data?.choices?.[0]?.message?.content;
-  const review = parseModelJsonObject(content);
-  if (!review) {
-    throw new Error("The illustration safety review came back incomplete. Please try again.");
-  }
   if (review.safe !== true || review.original !== true || review.suitable_for_children !== true) {
     throw new Error("That illustration did not pass the child-safety and originality review. Please try again.");
   }

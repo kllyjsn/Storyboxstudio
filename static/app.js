@@ -1034,7 +1034,14 @@ $("#approve-button").addEventListener("click", async () => {
         if (story._familyPreferences) {
           await savePreferences(story._familyPreferences, { cloud: true });
           const { _familyPreferences, ...approvedWithoutSetup } = approvedForSave;
-          cleanApprovedStory = saveStory(approvedWithoutSetup);
+          const currentSavedStory = getStories().find((item) => item.id === approvedForSave.id);
+          if (
+            currentSavedStory &&
+            currentSavedStory.updatedAt === approvedForSave.updatedAt &&
+            isSameApprovedStory(currentSavedStory, approvedForSave)
+          ) {
+            cleanApprovedStory = saveStory(approvedWithoutSetup);
+          }
         }
         if (isSameApprovedStory(state.currentStory, approvedForSave)) {
           state.currentStory = cleanApprovedStory;
