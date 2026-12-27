@@ -802,6 +802,24 @@ def format_yt_chapter_time(seconds: float) -> str:
     return f"{mins:02d}:{secs:02d}"
 
 
+def split_caption_chunks(text: str, max_words: int = 11, max_chars: int = 76) -> list[str]:
+    words = text.split()
+    if not words:
+        return []
+    chunks: list[str] = []
+    current: list[str] = []
+    for word in words:
+        candidate = " ".join(current + [word])
+        if current and (len(current) >= max_words or len(candidate) > max_chars):
+            chunks.append(" ".join(current))
+            current = [word]
+        else:
+            current.append(word)
+    if current:
+        chunks.append(" ".join(current))
+    return chunks
+
+
 def write_srt(out_srt: Path, beat_timings: list[dict[str, Any]]) -> None:
     entries = []
     idx = 1
@@ -809,8 +827,17 @@ def write_srt(out_srt: Path, beat_timings: list[dict[str, Any]]) -> None:
         text = " ".join(line["text"].strip() for line in bt.get("lines", []) if line.get("text")).strip()
         if not text:
             continue
-        entries.append(f"{idx}\n{format_srt_time(bt['start'])} --> {format_srt_time(bt['end'])}\n{text}\n")
-        idx += 1
+        chunks = split_caption_chunks(text)
+        total_weight = sum(max(1, len(c)) for c in chunks)
+        start = float(bt["start"])
+        span = max(0.5, float(bt["end"]) - start)
+        cursor = start
+        for ci, chunk in enumerate(chunks):
+            frac = max(1, len(chunk)) / total_weight
+            end = float(bt["end"]) if ci == len(chunks) - 1 else min(float(bt["end"]), cursor + span * frac)
+            entries.append(f"{idx}\n{format_srt_time(cursor)} --> {format_srt_time(end)}\n{chunk}\n")
+            cursor = end
+            idx += 1
     out_srt.write_text("\n".join(entries), encoding="utf-8")
 
 
@@ -820,13 +847,26 @@ def build_youtube_metadata(
     script: dict[str, Any],
     beat_timings: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    chapters = ["00:00 Opening Title"]
+    # YouTube requires the first chapter at 00:00 and every chapter >= 10 seconds long.
+    chapters: list[str] = []
+    last_sec = -10.0
     seen_acts: set[int] = set()
     for bt in beat_timings:
         act = int(bt.get("act", 1))
-        if act not in seen_acts:
-            seen_acts.add(act)
-            chapters.append(f"{format_yt_chapter_time(bt['start'])} {bt.get('chapter_title', f'Act {act}')}")
+        if act in seen_acts:
+            continue
+        seen_acts.add(act)
+        title = bt.get("chapter_title", f"Act {act}")
+        if not chapters:
+            chapters.append(f"00:00 {title}")
+            last_sec = 0.0
+            continue
+        start_sec = float(bt["start"])
+        if start_sec - last_sec >= 10.0:
+            chapters.append(f"{format_yt_chapter_time(start_sec)} {title}")
+            last_sec = start_sec
+    if not chapters:
+        chapters = [f"00:00 {episode.get('title', 'Opening')}"]
     desc_body = script.get("youtube_description", episode.get("premise", ""))
     full_description = (
         f"{desc_body}\n\n"
