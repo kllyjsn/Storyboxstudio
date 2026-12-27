@@ -110,6 +110,70 @@ const getLocalIllustration = async (storyId, index) => {
   return record.blob instanceof Blob ? record.blob : null;
 };
 
+function buildStorySpreads(chapters) {
+  if (!Array.isArray(chapters) || chapters.length === 0) return [];
+  const maxSpreads = 12;
+  const clean = (value, max) => (typeof value === "string" ? value.replace(/\s+/g, " ").trim().slice(0, max) : "");
+  const desiredPerChapter = chapters.map((chapter) => {
+    const text = clean(chapter?.text, 12000);
+    return text.length >= 750 ? 3 : 2;
+  });
+  let totalPlanned = desiredPerChapter.reduce((sum, count) => sum + count, 0);
+  while (totalPlanned > maxSpreads) {
+    const longestIdx = desiredPerChapter.findIndex((count) => count === 3);
+    if (longestIdx === -1) break;
+    desiredPerChapter[longestIdx] = 2;
+    totalPlanned -= 1;
+  }
+
+  const spreads = [];
+  chapters.forEach((chapter, chapterIndex) => {
+    const chapterTitle = clean(chapter?.title, 100) || `Chapter ${chapterIndex + 1}`;
+    const text = clean(chapter?.text, 12000);
+    const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+    const parts = Math.max(1, Math.min(desiredPerChapter[chapterIndex], sentences.length || 1));
+    const segments = [];
+    if (parts === 1 || sentences.length <= 1) {
+      segments.push(text);
+    } else {
+      const totalChars = sentences.reduce((sum, sentence) => sum + sentence.length, 0);
+      let cursor = 0;
+      for (let part = 0; part < parts; part += 1) {
+        const remainingParts = parts - part;
+        const remainingSentences = sentences.length - cursor;
+        if (remainingParts === 1 || remainingSentences <= remainingParts) {
+          segments.push(sentences.slice(cursor, part === parts - 1 ? sentences.length : cursor + 1).join(" "));
+          cursor = part === parts - 1 ? sentences.length : cursor + 1;
+          continue;
+        }
+        const targetChars = totalChars / parts;
+        const group = [];
+        let groupChars = 0;
+        while (cursor < sentences.length - (remainingParts - 1)) {
+          const next = sentences[cursor];
+          if (group.length > 0 && groupChars + next.length * 0.5 > targetChars) break;
+          group.push(next);
+          groupChars += next.length;
+          cursor += 1;
+        }
+        segments.push(group.join(" "));
+      }
+    }
+    segments.filter(Boolean).forEach((segmentText, sceneInChapter, all) => {
+      spreads.push({
+        index: spreads.length,
+        chapterIndex,
+        chapterTitle,
+        sceneInChapter,
+        scenesInChapter: all.length,
+        text: segmentText,
+      });
+    });
+  });
+
+  return spreads.map((spread) => ({ ...spread, total: spreads.length }));
+}
+
 async function getStoryIllustrations(storyId, count) {
   const results = await Promise.all(
     Array.from({ length: count }, (_, index) => getLocalIllustration(storyId, index).catch(() => null))
@@ -496,12 +560,14 @@ async function renderPreviewIllustrations(story) {
   previewIllustrationUrls.clear();
   const strip = $("#illustration-strip");
   strip.innerHTML = "";
-  if (!story || !story.chapters?.length) {
+  const spreads = buildStorySpreads(story?.chapters || []);
+  if (!story || !spreads.length) {
     strip.classList.add("hidden");
+    $("#approve-illustrations-button").classList.add("hidden");
     $("#watch-storybook-button").classList.add("hidden");
     return 0;
   }
-  const blobs = await getStoryIllustrations(story.id, story.chapters.length);
+  const blobs = await getStoryIllustrations(story.id, spreads.length);
   if (renderId !== previewIllustrationRenderId || state.currentStory?.id !== story.id) return 0;
   const paintedCount = blobs.filter(Boolean).length;
   const painting = state.illustratingStory?.id === story.id;
@@ -512,13 +578,14 @@ async function renderPreviewIllustrations(story) {
     return 0;
   }
   blobs.forEach((blob, index) => {
+    const spread = spreads[index];
     if (!blob) {
       if (painting) {
         const placeholder = document.createElement("div");
         placeholder.className = "painting-placeholder";
-        placeholder.setAttribute("aria-label", `Painting chapter ${index + 1}`);
+        placeholder.setAttribute("aria-label", `Painting scene ${index + 1}`);
         const label = document.createElement("span");
-        label.textContent = `Painting chapter ${index + 1}…`;
+        label.textContent = `Painting scene ${index + 1}…`;
         placeholder.append(label);
         strip.append(placeholder);
       }
@@ -530,20 +597,20 @@ async function renderPreviewIllustrations(story) {
     const tile = document.createElement(artworkApproved ? "button" : "figure");
     if (artworkApproved) {
       tile.type = "button";
-      tile.setAttribute("aria-label", `Watch from chapter ${index + 1}`);
+      tile.setAttribute("aria-label", `Watch from scene ${index + 1}`);
       tile.addEventListener("click", () => openStorybookModal(state.currentStory || story, index, tile));
     }
     tile.className = "illustration-thumb";
     const img = document.createElement("img");
     img.src = url;
-    img.alt = `${story.chapters[index]?.title || `Chapter ${index + 1}`} illustration`;
+    img.alt = `Scene ${index + 1}: ${spread.chapterTitle} watercolor illustration`;
     const label = document.createElement("span");
-    label.textContent = `${index + 1}. ${story.chapters[index]?.title || `Chapter ${index + 1}`}`;
+    label.textContent = `${index + 1}. Ch. ${spread.chapterIndex + 1} · ${spread.chapterTitle}`;
     tile.append(img, label);
     strip.append(tile);
   });
   strip.classList.remove("hidden");
-  const complete = paintedCount === story.chapters.length;
+  const complete = paintedCount === spreads.length;
   $("#approve-illustrations-button").classList.toggle(
     "hidden",
     !complete || story.illustrationsApproved === true
@@ -669,7 +736,7 @@ function renderStory(story) {
   if (story.hasIllustrations) {
     renderPreviewIllustrations(story).then((count) => {
       if (count > 0 && state.currentStory?.id === story.id) {
-        setStatus($("#illustration-status"), `${count} chapter illustration${count === 1 ? "" : "s"} ready to watch.`);
+        setStatus($("#illustration-status"), `${count} watercolor scene${count === 1 ? "" : "s"} saved for this storybook.`);
       }
     }).catch(() => {});
   }
@@ -1169,7 +1236,8 @@ $("#illustrate-button").addEventListener("click", async () => {
   const controller = new AbortController();
 
   try {
-    const existing = await getStoryIllustrations(story.id, story.chapters.length);
+    const spreads = buildStorySpreads(story.chapters);
+    const existing = await getStoryIllustrations(story.id, spreads.length);
     let painted = existing.filter(Boolean).length;
     const pending = existing
       .map((blob, index) => (blob ? null : index))
@@ -1183,7 +1251,7 @@ $("#illustrate-button").addEventListener("click", async () => {
         if (!isSameApprovedStory(state.currentStory, story)) return;
         setStatus(
           status,
-          `Two watercolor brushes are working · ${painted} of ${story.chapters.length} scenes ready…`,
+          `Three watercolor brushes are working · ${painted} of ${spreads.length} scenes ready…`,
           true
         );
         const response = await fetch("/api/illustrate-chapter", {
@@ -1194,7 +1262,7 @@ $("#illustrate-button").addEventListener("click", async () => {
             title: story.title,
             chapters: story.chapters,
             visual_bible: story.visual_bible || "",
-            chapter_index: index,
+            spread_index: index,
             approval_token: story.approvalToken,
           }),
         });
@@ -1230,13 +1298,13 @@ $("#illustrate-button").addEventListener("click", async () => {
       }
     };
 
-    const brushCount = Math.min(2, Math.max(1, pending.length));
+    const brushCount = Math.min(3, Math.max(1, pending.length));
     await Promise.all(Array.from({ length: brushCount }, () => paintNext()));
     if (!isSameApprovedStory(state.currentStory, story)) return;
     await renderPreviewIllustrations(state.currentStory);
     setStatus(
       status,
-      `All ${painted} chapter paintings are ready. Review each scene, then approve the artwork.`
+      `All ${painted} watercolor scenes are ready. Review each scene, then approve the artwork.`
     );
   } catch (error) {
     controller.abort();
@@ -1255,11 +1323,12 @@ $("#illustrate-button").addEventListener("click", async () => {
 $("#approve-illustrations-button").addEventListener("click", async () => {
   const story = state.currentStory;
   if (!story?.approved || !story.hasIllustrations) return;
-  const illustrations = await getStoryIllustrations(story.id, story.chapters.length);
+  const spreads = buildStorySpreads(story.chapters);
+  const illustrations = await getStoryIllustrations(story.id, spreads.length);
   if (illustrations.some((blob) => !blob)) {
     setStatus(
       $("#illustration-status"),
-      "Finish every chapter painting before approving the artwork."
+      "Finish every watercolor scene before approving the artwork."
     );
     return;
   }
@@ -1276,8 +1345,10 @@ $("#watch-storybook-button").addEventListener("click", (event) => {
   if (state.currentStory) openStorybookModal(state.currentStory, 0, event.currentTarget);
 });
 
-function chapterStartTimes(chapters, duration) {
-  const weights = chapters.map((chapter) => Math.max(20, (chapter.title?.length || 0) + (chapter.text?.length || 0)));
+function spreadStartTimes(spreads, duration) {
+  const weights = spreads.map((spread) =>
+    Math.max(20, (spread.sceneInChapter === 0 ? (spread.chapterTitle?.length || 0) : 0) + (spread.text?.length || 0))
+  );
   const total = weights.reduce((sum, w) => sum + w, 0) || 1;
   let elapsed = 0;
   return weights.map((weight) => {
@@ -1303,15 +1374,15 @@ function setStorybookPlaying(playing) {
 
 function renderStorybookChapter(index, { seekAudio = false } = {}) {
   if (!modalState) return;
-  const { story, urls } = modalState;
-  const clamped = Math.max(0, Math.min(story.chapters.length - 1, index));
+  const { spreads, urls } = modalState;
+  const clamped = Math.max(0, Math.min(spreads.length - 1, index));
   modalState.index = clamped;
-  const chapter = story.chapters[clamped];
-  $("#storybook-chapter-label").textContent = `Chapter ${clamped + 1} of ${story.chapters.length}`;
-  $("#storybook-caption-title").textContent = chapter.title || `Chapter ${clamped + 1}`;
-  $("#storybook-caption-text").textContent = chapter.text || "";
+  const spread = spreads[clamped];
+  $("#storybook-chapter-label").textContent = `Scene ${clamped + 1} of ${spreads.length} · Chapter ${spread.chapterIndex + 1}`;
+  $("#storybook-caption-title").textContent = spread.chapterTitle || `Chapter ${spread.chapterIndex + 1}`;
+  $("#storybook-caption-text").textContent = spread.text || "";
   $("#storybook-prev").disabled = clamped === 0;
-  $("#storybook-next").disabled = clamped === story.chapters.length - 1;
+  $("#storybook-next").disabled = clamped === spreads.length - 1;
 
   $$("#storybook-dots .storybook-dot").forEach((dot, dotIndex) => {
     dot.setAttribute("aria-selected", String(dotIndex === clamped));
@@ -1328,7 +1399,7 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
       window.setTimeout(() => {
         if (!modalState || modalState.index !== clamped) return;
         img.src = url;
-        img.alt = `${chapter.title || `Chapter ${clamped + 1}`} watercolor illustration`;
+        img.alt = `Scene ${clamped + 1}: ${spread.chapterTitle} watercolor illustration`;
         img.className = `storybook-image motion-${clamped % 4}${modalState.playing ? "" : " paused"}`;
       }, 120);
     } else {
@@ -1342,13 +1413,13 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
   if (seekAudio && modalState.hasAudio) {
     const audio = $("#storybook-audio");
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = chapterStartTimes(story.chapters, audio.duration);
+      const starts = spreadStartTimes(spreads, audio.duration);
       const target = clamped === 0 ? 0 : Math.min(Math.max(0, audio.duration - 0.05), (starts[clamped] || 0) + 0.05);
       audio.currentTime = target;
     }
   }
 
-  if (clamped === story.chapters.length - 1 && !modalState.completedTracked) {
+  if (clamped === spreads.length - 1 && !modalState.completedTracked) {
     modalState.completedTracked = true;
     trackPilotEvent("storybook_completed");
   }
@@ -1357,7 +1428,8 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
 async function openStorybookModal(story, startIndex = 0, triggerElement = null) {
   closeStorybookModal();
   modalTrigger = triggerElement;
-  const blobs = await getStoryIllustrations(story.id, story.chapters.length);
+  const spreads = buildStorySpreads(story.chapters);
+  const blobs = await getStoryIllustrations(story.id, spreads.length);
   const urls = blobs.map((blob) => {
     if (!blob) return null;
     const url = URL.createObjectURL(blob);
@@ -1381,6 +1453,7 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null) 
 
   modalState = {
     story,
+    spreads,
     urls,
     index: startIndex,
     playing: false,
@@ -1389,9 +1462,9 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null) 
   };
 
   $("#storybook-title").textContent = story.title;
-  $("#storybook-dots").innerHTML = story.chapters.map((_, i) => `
-    <button type="button" class="storybook-dot" role="tab" aria-selected="false" data-storybook-dot="${i}">
-      Chapter ${i + 1}
+  $("#storybook-dots").innerHTML = spreads.map((spread, i) => `
+    <button type="button" class="storybook-dot" role="tab" aria-selected="false" data-storybook-dot="${i}" aria-label="Scene ${i + 1}: Chapter ${spread.chapterIndex + 1}">
+      ${i + 1}
     </button>
   `).join("");
   $$("#storybook-dots .storybook-dot").forEach((dot) => {
@@ -1419,7 +1492,7 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null) 
   if (modalState.hasAudio && startIndex > 0) {
     const seekToStart = () => {
       if (!modalState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-      const starts = chapterStartTimes(story.chapters, audio.duration);
+      const starts = spreadStartTimes(spreads, audio.duration);
       const target = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
       audio.currentTime = target;
     };
@@ -1519,7 +1592,7 @@ $("#storybook-play").addEventListener("click", async () => {
   if (modalState.hasAudio) {
     const audio = $("#storybook-audio");
     if (audio.currentTime === 0 && modalState.index > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = chapterStartTimes(modalState.story.chapters, audio.duration);
+      const starts = spreadStartTimes(modalState.spreads, audio.duration);
       audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
     }
     try {
@@ -1533,7 +1606,7 @@ $("#storybook-play").addEventListener("click", async () => {
     stopStorybookAutoAdvance();
     modalTimer = window.setInterval(() => {
       if (!modalState || !modalState.playing) return;
-      if (modalState.index < modalState.story.chapters.length - 1) {
+      if (modalState.index < modalState.spreads.length - 1) {
         renderStorybookChapter(modalState.index + 1);
       } else {
         stopStorybookAutoAdvance();
@@ -1547,7 +1620,7 @@ $("#storybook-audio").addEventListener("timeupdate", () => {
   if (!modalState || !modalState.hasAudio) return;
   const audio = $("#storybook-audio");
   if (audio.paused || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-  const starts = chapterStartTimes(modalState.story.chapters, audio.duration);
+  const starts = spreadStartTimes(modalState.spreads, audio.duration);
   let active = 0;
   for (let i = 0; i < starts.length; i += 1) {
     if (audio.currentTime + 0.04 >= starts[i]) active = i;

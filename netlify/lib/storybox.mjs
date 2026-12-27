@@ -18,7 +18,7 @@ const TTS_MODEL = process.env.TTS_MODEL || "google/gemini-3.8-flash-lite-tts";
 const ILLUSTRATION_REVIEW_MODEL = process.env.ILLUSTRATION_REVIEW_MODEL || "openai/gpt-5.4-nano";
 export const IMAGE_MODEL = process.env.IMAGE_MODEL || "google/gemini-nano-banana-3";
 const ILLUSTRATION_RATE_LIMIT_MAX =
-  Number.parseInt(process.env.ILLUSTRATION_RATE_LIMIT_MAX || "24", 10) || 24;
+  Number.parseInt(process.env.ILLUSTRATION_RATE_LIMIT_MAX || "48", 10) || 48;
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 function getOpenRouterBaseUrl() {
@@ -373,24 +373,104 @@ export async function openrouterStory(prompt) {
   };
 }
 
-export function buildIllustrationPrompt({ title, chapters, chapterIndex, visualBible = "" }) {
+export function buildStorySpreads(chapters) {
+  if (!Array.isArray(chapters) || chapters.length === 0) return [];
+  const maxSpreads = 12;
+  const desiredPerChapter = chapters.map((chapter) => {
+    const text = cleanText(chapter?.text, 12000);
+    return text.length >= 750 ? 3 : 2;
+  });
+  let totalPlanned = desiredPerChapter.reduce((sum, count) => sum + count, 0);
+  while (totalPlanned > maxSpreads) {
+    const longestIdx = desiredPerChapter.findIndex((count) => count === 3);
+    if (longestIdx === -1) break;
+    desiredPerChapter[longestIdx] = 2;
+    totalPlanned -= 1;
+  }
+
+  const spreads = [];
+  chapters.forEach((chapter, chapterIndex) => {
+    const chapterTitle = cleanText(chapter?.title, 100) || `Chapter ${chapterIndex + 1}`;
+    const text = cleanText(chapter?.text, 12000);
+    const sentences = text.split(/(?<=[.!?])\s+/).filter(Boolean);
+    const parts = Math.max(1, Math.min(desiredPerChapter[chapterIndex], sentences.length || 1));
+    const segments = [];
+    if (parts === 1 || sentences.length <= 1) {
+      segments.push(text);
+    } else {
+      const totalChars = sentences.reduce((sum, sentence) => sum + sentence.length, 0);
+      let cursor = 0;
+      for (let part = 0; part < parts; part += 1) {
+        const remainingParts = parts - part;
+        const remainingSentences = sentences.length - cursor;
+        if (remainingParts === 1 || remainingSentences <= remainingParts) {
+          segments.push(sentences.slice(cursor, part === parts - 1 ? sentences.length : cursor + 1).join(" "));
+          cursor = part === parts - 1 ? sentences.length : cursor + 1;
+          continue;
+        }
+        const targetChars = totalChars / parts;
+        const group = [];
+        let groupChars = 0;
+        while (cursor < sentences.length - (remainingParts - 1)) {
+          const next = sentences[cursor];
+          if (group.length > 0 && groupChars + next.length * 0.5 > targetChars) break;
+          group.push(next);
+          groupChars += next.length;
+          cursor += 1;
+        }
+        segments.push(group.join(" "));
+      }
+    }
+    segments.filter(Boolean).forEach((segmentText, sceneInChapter, all) => {
+      spreads.push({
+        index: spreads.length,
+        chapterIndex,
+        chapterTitle,
+        sceneInChapter,
+        scenesInChapter: all.length,
+        text: segmentText,
+      });
+    });
+  });
+
+  return spreads.map((spread) => ({ ...spread, total: spreads.length }));
+}
+
+export function buildIllustrationPrompt({
+  title,
+  chapters,
+  chapterIndex = 0,
+  spreadIndex = null,
+  visualBible = "",
+}) {
   const safeTitle = cleanText(title, 100) || "Children's Story";
-  const chapter = chapters[chapterIndex] || { title: "", text: "" };
+  const spreads = buildStorySpreads(chapters);
+  const spread =
+    Number.isInteger(spreadIndex) && spreads[spreadIndex]
+      ? spreads[spreadIndex]
+      : null;
+  const chapter = spread
+    ? chapters[spread.chapterIndex] || { title: "", text: "" }
+    : chapters[chapterIndex] || { title: "", text: "" };
   const opening = chapters[0] || chapter;
   const safeOpening = cleanText(opening.text, 280);
-  const safeChapterTitle = cleanText(chapter.title, 100);
-  const safeExcerpt = cleanText(chapter.text, 500);
+  const safeChapterTitle = cleanText(spread ? spread.chapterTitle : chapter.title, 100);
+  const safeExcerpt = cleanText(spread ? spread.text : chapter.text, 500);
   const safeVisualBible = cleanText(visualBible, 600);
   const continuity = safeVisualBible
     ? `Parent-approved visual continuity guide: ${safeVisualBible}`
-    : `Consistent story world and recurring character design anchored to the parent-approved story "${safeTitle}" (opening context: ${safeOpening}). Keep the exact same character appearance, clothing, colors, and palette across all chapters.`;
+    : `Consistent story world and recurring character design anchored to the parent-approved story "${safeTitle}" (opening context: ${safeOpening}). Keep the exact same character appearance, clothing, colors, and palette across all scenes.`;
+
+  const sceneLabel = spread
+    ? `Scene ${spread.index + 1} of ${spread.total} (Chapter ${spread.chapterIndex + 1} — ${safeChapterTitle}, moment ${spread.sceneInChapter + 1} of ${spread.scenesInChapter})`
+    : `Scene (chapter ${chapterIndex + 1} of ${chapters.length} — ${safeChapterTitle || `Chapter ${chapterIndex + 1}`})`;
 
   return [
     "Create a warm, hand-painted cold-press watercolor children's picture-book illustration in 16:9 widescreen composition.",
     "Art style: classic storybook watercolor and soft gouache on textured cream paper, gentle natural lighting, rounded expressive characters, calm cozy mood, uncluttered composition.",
     "Rules: strictly child-safe, wholesome, no text, no letters, no captions, no speech bubbles, no watermarks, no copyrighted characters.",
     continuity,
-    `Scene (chapter ${chapterIndex + 1} of ${chapters.length} — ${safeChapterTitle || `Chapter ${chapterIndex + 1}`}): ${safeExcerpt}`,
+    `${sceneLabel}: ${safeExcerpt}`,
   ].join("\n\n");
 }
 
