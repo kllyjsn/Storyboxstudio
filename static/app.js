@@ -1609,6 +1609,13 @@ $("#story-title").addEventListener("input", (event) => {
   persistDraftEdits();
 });
 
+$("#age")?.addEventListener("change", (event) => {
+  if (event.target.value === "1-2") {
+    const shortLength = $('input[name="minutes"][value="3"]');
+    if (shortLength) shortLength.checked = true;
+  }
+});
+
 async function loadConfig() {
   try {
     const response = await fetch("/api/config");

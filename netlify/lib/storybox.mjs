@@ -315,7 +315,7 @@ export function sanitizeSeriesContext(raw) {
 export function buildStoryPrompt({ nickname, age, interests, characters, lesson, mood, minutes, targetWords, seriesContext = null }) {
   const toddlerRules = age === "1-2"
     ? [
-        "- For ages 1-2: keep the story especially short and soothing, with simple concrete words and sentences under 10 words.",
+        "- For ages 1-2: keep each chapter calm, unhurried, and soothing, with simple concrete words and sentences under 10 words.",
         "- Repeat one warm refrain, name familiar objects and gentle sounds, and center one easy action per chapter.",
         "- Avoid suspense, separation, villains, abstract lessons, or complex plot turns. Use comfort, rhythm, and happy recognition.",
       ]
