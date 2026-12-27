@@ -1155,6 +1155,7 @@ test("My Stories renders playful visual covers with approved artwork and a title
   assert.match(app, /libraryCoverUrls\.forEach\(\(url\) => URL\.revokeObjectURL\(url\)\)/);
   assert.match(css, /\.library-cover\.has-art img/);
   assert.match(css, /\.library-cover-art-title/);
+  assert.match(css, /\.library-cover-art-title \{[^}]*background: rgb\(28 22 17 \/ 68%\)/);
   assert.match(css, /overflow-wrap: anywhere/);
   assert.match(css, /\.library-cover\.is-long strong/);
   assert.match(css, /\.library-cover\.has-art\.is-long \.library-cover-art-title/);
