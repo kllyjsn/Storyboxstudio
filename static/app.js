@@ -706,6 +706,8 @@ function renderApproval(message, loading = false) {
   approveButton.classList.toggle("primary-button", !approved);
   approveButton.classList.toggle("secondary-button", Boolean(approved));
   approveButton.disabled = !story || state.generating || approved || state.approvingStory === story;
+  $("#discard-draft-button").classList.toggle("hidden", !story || approved);
+  $("#discard-draft-button").disabled = state.generating || Boolean(state.approvingStory);
   const audioUnavailable = Boolean(state.config && state.config.audioEnabled === false);
   $("#narrate-button").disabled = !approved || audioUnavailable || state.generating || Boolean(state.approvingStory) || state.narratingStory?.id === story?.id;
   if (approved && audioUnavailable && !state.audioUrl) {
@@ -1245,7 +1247,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     const outlineResponse = await fetch("/api/generate-story", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, stage: "outline" }),
+      body: JSON.stringify({ ...payload, stage: payload.minutes === 3 ? undefined : "outline" }),
     });
     if (!outlineResponse.ok) {
       throw new Error(await readErrorMessage(outlineResponse, "We could not plan that story."));
@@ -1273,7 +1275,9 @@ $("#story-form").addEventListener("submit", async (event) => {
             ...payload,
             stage: "chapter",
             outline,
+            outline_token: outline.outline_token,
             chapter_index: chapterIndex,
+            prior_chapter_text: chapters.at(-1)?.text?.slice(-1500) || "",
           }),
         });
         if (!chapterResponse.ok) {
@@ -1334,6 +1338,17 @@ $("#story-form").addEventListener("submit", async (event) => {
     stopWritingStudio();
     renderApproval();
   }
+});
+
+$("#discard-draft-button").addEventListener("click", () => {
+  const draft = getDraft();
+  if (!draft || draft.id !== state.currentStory?.id || !window.confirm("Discard this unfinished draft?")) return;
+  localStorage.removeItem("storybox-draft");
+  state.currentStory = null;
+  clearAudio();
+  clearPreviewIllustrations();
+  $("#story-preview").classList.add("hidden");
+  $("#empty-preview").classList.remove("hidden");
 });
 
 $("#approve-button").addEventListener("click", async () => {

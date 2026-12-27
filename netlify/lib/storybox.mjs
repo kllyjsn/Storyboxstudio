@@ -335,22 +335,28 @@ export function buildStoryOutlinePrompt(profile) {
   ].join("\n");
 }
 
-export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords, age }) {
+export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords, profile, priorChapterText = "" }) {
   const chapter = outline.chapters[chapterIndex];
   return [
     "Write one chapter of an original children's audio story using this parent-reviewed plan.",
+    `Child nickname: ${profile.nickname || "do not use a name"}`,
+    `Child age range: ${profile.age}. Match vocabulary, sentence length, and emotional complexity to this age.`,
+    `Family interests or setting: ${profile.interests}`,
+    `Original characters requested: ${profile.characters || "invent fitting original characters"}`,
+    `Gentle lesson: ${profile.lesson || "kindness, curiosity, or confidence"}`,
+    `Mood: ${profile.mood}`,
     `Story title: ${outline.title}`,
     `Story summary: ${outline.summary}`,
     `Visual guide: ${outline.visual_bible}`,
     `All chapter plans: ${outline.chapters.map((item, index) => `${index + 1}. ${item.title}: ${item.beat}`).join(" | ")}`,
     `Write chapter ${chapterIndex + 1}: ${chapter.title}`,
     `Chapter beat: ${chapter.beat}`,
-    `Child age range: ${age}. Match vocabulary, sentence length, and emotional complexity to this age.`,
+    priorChapterText ? `Previous chapter ending for continuity: ${priorChapterText}` : "",
     `Target length: approximately ${targetWords} words.`,
     "Use age-appropriate, warm language and natural narration. Keep conflict mild.",
     "Do not add markdown, stage directions, lists, franchises, celebrities, living-author imitation, personal details, dangerous behavior, or secrets from trusted adults.",
     "Return the planned chapter title, complete prose, and a brief review_note for any moment a parent may want to review. Use \"None\" when there is no such moment.",
-  ].join("\n");
+  ].filter(Boolean).join("\n");
 }
 
 function openrouterHeaders() {

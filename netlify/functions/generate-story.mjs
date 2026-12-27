@@ -13,7 +13,18 @@ import {
   openrouterStoryChapter,
   openrouterStoryOutline,
   parseJsonBody,
+  issueApprovalToken,
+  storyDigest,
+  verifyApprovalToken,
 } from "../lib/storybox.mjs";
+
+function outlineDigest(outline) {
+  return storyDigest(
+    `${outline.title}\n${outline.summary}`,
+    outline.chapters.map((chapter) => ({ title: chapter.title, text: chapter.beat })),
+    outline.visual_bible
+  );
+}
 
 export default async (req, context) => {
   if (req.method !== "POST") {
@@ -79,7 +90,20 @@ export default async (req, context) => {
         minutes,
         targetWords: ALLOWED_LENGTHS[minutes],
       }));
-      return jsonResponse(outline);
+      const safeOutline = {
+        ...outline,
+        title: cleanText(outline.title, 100),
+        summary: cleanText(outline.summary, 1000),
+        visual_bible: cleanText(outline.visual_bible, 600),
+        chapters: outline.chapters.map((chapter) => ({
+          title: cleanText(chapter.title, 100),
+          beat: cleanText(chapter.beat, 800),
+        })),
+      };
+      return jsonResponse({
+        ...safeOutline,
+        outline_token: issueApprovalToken(outlineDigest(safeOutline), Math.floor(Date.now() / 1000)),
+      });
     }
     if (body.stage === "chapter") {
       const outline = body.outline;
@@ -107,12 +131,16 @@ export default async (req, context) => {
         visual_bible: cleanText(outline.visual_bible, 600),
         chapters,
       };
+      if (!verifyApprovalToken(body.outline_token, outlineDigest(safeOutline))) {
+        return jsonResponse({ error: "That story plan is no longer valid. Please create the story again." }, 400);
+      }
       const chapter = await openrouterStoryChapter(
         buildStoryChapterPrompt({
           outline: safeOutline,
           chapterIndex,
           targetWords: Math.round(ALLOWED_LENGTHS[minutes] / chapters.length),
-          age,
+          profile: { nickname, age, interests, characters, lesson, mood },
+          priorChapterText: cleanText(body.prior_chapter_text, 1500),
         }),
         chapters[chapterIndex].title
       );
