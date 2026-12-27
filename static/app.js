@@ -3325,6 +3325,10 @@ function stopReadAlongNoAudioTimer() {
 async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {}) {
   const reader = globalThis.StoryboxBookReader;
   if (!story || !reader) return;
+  if (story.approved !== true) {
+    if (statusEl) setStatus(statusEl, "Approve this story before printing a keepsake picture book.");
+    return;
+  }
   const originalLabel = buttonEl?.textContent || "";
   if (buttonEl) {
     buttonEl.disabled = true;
@@ -3373,7 +3377,7 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
     const cleanup = () => {
       if (iframe.parentNode) iframe.remove();
     };
-    const triggerPrint = () => {
+    const triggerPrint = async () => {
       try {
         const win = iframe.contentWindow;
         if (!win) throw new Error("Print frame unavailable");
@@ -3389,7 +3393,23 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
         }
       } catch {
         cleanup();
-        const bookBlob = new Blob([html], { type: "text/html;charset=utf-8" });
+        let fallbackHtml = html;
+        try {
+          const cssRes = await fetch("/print-book.css");
+          if (cssRes.ok) {
+            const cssText = await cssRes.text();
+            fallbackHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, { inlineCss: cssText });
+          } else {
+            fallbackHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
+              stylesheetHref: new URL("/print-book.css", window.location.origin).href,
+            });
+          }
+        } catch {
+          fallbackHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
+            stylesheetHref: new URL("/print-book.css", window.location.origin).href,
+          });
+        }
+        const bookBlob = new Blob([fallbackHtml], { type: "text/html;charset=utf-8" });
         const url = URL.createObjectURL(bookBlob);
         const tab = window.open(url, "_blank", "noopener");
         if (!tab) {
@@ -3463,8 +3483,7 @@ function getSpreadNarrationLeadIn(spread, index) {
   const prev = index > 0 ? modalState.spreads?.[index - 1] : null;
   const isFirstOfChapter = !prev || prev.chapterIndex !== spread.chapterIndex;
   if (!isFirstOfChapter) return "";
-  const num = Number.isInteger(spread.chapterIndex) ? spread.chapterIndex + 1 : 1;
-  return `Chapter ${num}. ${spread.chapterTitle || ""}.`;
+  return String(spread.chapterTitle || "").trim();
 }
 
 function updateReadAlongFromAudio() {
@@ -3529,6 +3548,7 @@ function renderStorybookCaptionText(spread, index) {
     modalState.currentSentences = sentences;
     modalState.sentenceTimings = timings;
   }
+  const hadFocus = textEl.contains(document.activeElement);
   textEl.innerHTML = "";
   sentences.forEach((sentence, sIdx) => {
     const el = document.createElement(modalState?.hasAudio ? "button" : "span");
@@ -3559,6 +3579,9 @@ function renderStorybookCaptionText(spread, index) {
     textEl.append(el);
     if (sIdx < sentences.length - 1) textEl.append(document.createTextNode(" "));
   });
+  if (hadFocus && modalState?.hasAudio) {
+    textEl.querySelector(".read-along-sentence")?.focus({ preventScroll: true });
+  }
   if (modalState?.hasAudio) {
     updateReadAlongFromAudio();
   } else if (modalState?.playing) {
@@ -4131,7 +4154,7 @@ async function renderLibrary() {
         ${story.movieApproved === true ? `<button class="secondary-button compact" data-download-movie="${story.id}">Download</button>` : ""}
         ${story.movieApproved === true ? `<button class="secondary-button compact" data-share-movie="${story.id}">Share</button>` : ""}
         ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
-        <button class="secondary-button compact" data-print-book="${story.id}">Print / PDF</button>
+        ${story.approved === true ? `<button class="secondary-button compact" data-print-book="${story.id}">Print / PDF</button>` : ""}
         <button class="text-button" data-open-story="${story.id}">Open story</button>
         <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
       </div>

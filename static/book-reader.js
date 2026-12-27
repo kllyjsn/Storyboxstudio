@@ -106,7 +106,12 @@
     return pages;
   }
 
-  function buildPrintableBookHtml(story, spreads, imageSources = [], { stylesheetHref = "/print-book.css" } = {}) {
+  function buildPrintableBookHtml(
+    story,
+    spreads,
+    imageSources = [],
+    { stylesheetHref = "/print-book.css", inlineCss = "" } = {}
+  ) {
     const safeTitle = escapeHtml(story?.title || "Storybox Storybook");
     const safeSummary = escapeHtml(story?.summary || "");
     const safeParentNote = escapeHtml(story?.parent_note || "");
@@ -120,9 +125,12 @@
         }));
     const safeImages = (Array.isArray(imageSources) ? imageSources : []).map(sanitizeImageSrc);
     const coverImage = safeImages.find(Boolean) || "";
-    const safeCssHref = /^\/[a-zA-Z0-9/_-]+\.css$/.test(String(stylesheetHref || ""))
-      ? stylesheetHref
+    const safeCssHref = /^(?:\/|https?:\/\/[^"'\s]+\/)[a-zA-Z0-9/_-]+\.css$/.test(String(stylesheetHref || ""))
+      ? escapeHtml(stylesheetHref)
       : "/print-book.css";
+    const styleTag = inlineCss
+      ? `<style>${String(inlineCss).replace(/<\/style>/gi, "<\\/style>")}</style>`
+      : `<link rel="stylesheet" href="${safeCssHref}">`;
 
     const interiorPages = [];
     list.forEach((spread, idx) => {
@@ -175,7 +183,7 @@
 <head>
   <meta charset="utf-8">
   <title>${safeTitle} — Storybox Studio Picture Book</title>
-  <link rel="stylesheet" href="${safeCssHref}">
+  ${styleTag}
 </head>
 <body>
   <section class="book-page cover-page">
