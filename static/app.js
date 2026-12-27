@@ -2148,7 +2148,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     const recoveryCopy = $("#generation-recovery p");
     if (recoveryCopy) {
       recoveryCopy.textContent = rateLimited
-        ? "This browser reached the hourly story limit. Your details are still saved here—try again a little later or adjust them first."
+        ? "This browser reached the hourly story limit. Your details are still in the form—try again a little later or adjust them first."
         : "Try again now, or adjust the story ingredients first.";
     }
     $("#generation-recovery").hidden = false;
