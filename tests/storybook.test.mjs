@@ -1241,3 +1241,30 @@ test("StoryboxStoryCircle defines 4 spoken-friendly steps, builds bounded parent
   assert.doesNotMatch(applyFn, /parent-confirm.*checked\s*=\s*true/);
   assert.match(applyFn, /parent-confirm.*checked\s*=\s*false/);
 });
+test("buildPdfFromJpegPages generates a valid binary PDF 1.4 and printStorybookPdf uses real PDF + same-document print", async () => {
+  await import("../static/book-reader.js");
+  const reader = globalThis.StoryboxBookReader;
+  const fakeJpeg1 = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+  const fakeJpeg2 = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x11, 0xff, 0xd9]);
+  const pdfBytes = reader.buildPdfFromJpegPages([
+    { bytes: fakeJpeg1, width: 1275, height: 1650 },
+    { bytes: fakeJpeg2, width: 1275, height: 1650 },
+  ]);
+  assert.ok(pdfBytes instanceof Uint8Array);
+  const text = Buffer.from(pdfBytes).toString("latin1");
+  assert.ok(text.startsWith("%PDF-1.4\n"));
+  assert.ok(text.includes("/Count 2 /Kids [3 0 R 6 0 R]"));
+  assert.ok(text.includes("/Filter /DCTDecode /Length 8"));
+  assert.ok(text.includes("/MediaBox [0 0 612 792]"));
+  assert.ok(text.endsWith("%%EOF\n"));
+
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  assert.match(html, /id="pdf-ready-modal"/);
+  assert.match(html, /id="pdf-ready-download"/);
+  assert.match(html, /id="pdf-ready-share"/);
+  assert.match(html, /id="pdf-ready-print"/);
+  assert.match(html, /id="print-book-root"/);
+  assert.match(app, /reader\.renderStorybookPdfBlob/);
+  assert.doesNotMatch(app, /iframe\.srcdoc\s*=\s*html/);
+});

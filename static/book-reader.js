@@ -203,11 +203,401 @@
 </html>`;
   }
 
+  function buildPdfFromJpegPages(pages) {
+    const encoder = new TextEncoder();
+    const chunks = [];
+    let offset = 0;
+    const pushBytes = (bytes) => {
+      chunks.push(bytes);
+      offset += bytes.length;
+    };
+    const pushStr = (str) => pushBytes(encoder.encode(str));
+
+    pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
+    const offsets = [0];
+    const pageList = Array.isArray(pages) ? pages : [];
+    const totalObjs = 2 + pageList.length * 3;
+    const kidRefs = pageList.map((_, idx) => `${3 + idx * 3} 0 R`).join(" ");
+
+    offsets[1] = offset;
+    pushStr("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+    offsets[2] = offset;
+    pushStr(`2 0 obj\n<< /Type /Pages /Count ${pageList.length} /Kids [${kidRefs}] >>\nendobj\n`);
+
+    pageList.forEach((page, idx) => {
+      const pageObj = 3 + idx * 3;
+      const contentObj = 4 + idx * 3;
+      const imageObj = 5 + idx * 3;
+      const ptW = Number(page.ptWidth) || 612;
+      const ptH = Number(page.ptHeight) || 792;
+      const pxW = Number(page.width) || 1275;
+      const pxH = Number(page.height) || 1650;
+      const jpegBytes = page.bytes instanceof Uint8Array ? page.bytes : new Uint8Array(page.bytes || []);
+
+      offsets[pageObj] = offset;
+      pushStr(
+        `${pageObj} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] /Resources << /XObject << /Im0 ${imageObj} 0 R >> >> /Contents ${contentObj} 0 R >>\nendobj\n`
+      );
+
+      const streamStr = `q\n${ptW} 0 0 ${ptH} 0 0 cm\n/Im0 Do\nQ\n`;
+      offsets[contentObj] = offset;
+      pushStr(
+        `${contentObj} 0 obj\n<< /Length ${streamStr.length} >>\nstream\n${streamStr}endstream\nendobj\n`
+      );
+
+      offsets[imageObj] = offset;
+      pushStr(
+        `${imageObj} 0 obj\n<< /Type /XObject /Subtype /Image /Width ${pxW} /Height ${pxH} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ${jpegBytes.length} >>\nstream\n`
+      );
+      pushBytes(jpegBytes);
+      pushStr("\nendstream\nendobj\n");
+    });
+
+    const xrefOffset = offset;
+    pushStr(`xref\n0 ${totalObjs + 1}\n`);
+    pushStr("0000000000 65535 f \n");
+    for (let i = 1; i <= totalObjs; i += 1) {
+      pushStr(`${String(offsets[i]).padStart(10, "0")} 00000 n \n`);
+    }
+    pushStr(`trailer\n<< /Size ${totalObjs + 1} /Root 1 0 R >>\nstartxref\n${xrefOffset}\n%%EOF\n`);
+
+    const output = new Uint8Array(offset);
+    let pos = 0;
+    for (const chunk of chunks) {
+      output.set(chunk, pos);
+      pos += chunk.length;
+    }
+    return output;
+  }
+
+  function loadImageForCanvas(src) {
+    return new Promise((resolve) => {
+      if (!src || typeof Image !== "function") {
+        resolve(null);
+        return;
+      }
+      const img = new Image();
+      img.crossOrigin = "anonymous";
+      const done = (value) => resolve(value);
+      img.onload = () => done(img);
+      img.onerror = () => done(null);
+      img.src = src;
+    });
+  }
+
+  function wrapCanvasText(ctx, text, maxWidth) {
+    const paragraphs = String(text || "")
+      .split(/\n+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const lines = [];
+    paragraphs.forEach((paragraph, pIdx) => {
+      const words = paragraph.split(/\s+/).filter(Boolean);
+      let line = "";
+      for (const word of words) {
+        const candidate = line ? `${line} ${word}` : word;
+        if (line && ctx.measureText(candidate).width > maxWidth) {
+          lines.push(line);
+          line = word;
+        } else {
+          line = candidate;
+        }
+      }
+      if (line) lines.push(line);
+      if (pIdx < paragraphs.length - 1) lines.push("");
+    });
+    return lines;
+  }
+
+  function drawRoundedImage(ctx, img, x, y, w, h, radius) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+    ctx.clip();
+
+    const imgAspect = img.naturalWidth / Math.max(1, img.naturalHeight);
+    const boxAspect = w / Math.max(1, h);
+    let drawW = w;
+    let drawH = h;
+    let drawX = x;
+    let drawY = y;
+    if (imgAspect > boxAspect) {
+      drawW = h * imgAspect;
+      drawX = x - (drawW - w) / 2;
+    } else {
+      drawH = w / imgAspect;
+      drawY = y - (drawH - h) / 2;
+    }
+    ctx.drawImage(img, drawX, drawY, drawW, drawH);
+    ctx.restore();
+
+    ctx.save();
+    ctx.strokeStyle = "#dfd4c3";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x + radius, y);
+    ctx.lineTo(x + w - radius, y);
+    ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+    ctx.lineTo(x + w, y + h - radius);
+    ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+    ctx.lineTo(x + radius, y + h);
+    ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+    ctx.lineTo(x, y + radius);
+    ctx.quadraticCurveTo(x, y, x + radius, y);
+    ctx.closePath();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function canvasToJpegBytes(canvas, quality = 0.88) {
+    return new Promise((resolve, reject) => {
+      canvas.toBlob(
+        async (blob) => {
+          if (!blob) {
+            reject(new Error("Could not render PDF page."));
+            return;
+          }
+          try {
+            const buf = await blob.arrayBuffer();
+            resolve(new Uint8Array(buf));
+          } catch (err) {
+            reject(err);
+          }
+        },
+        "image/jpeg",
+        quality
+      );
+    });
+  }
+
+  async function renderStorybookPdfBlob(story, spreads, imageSources = []) {
+    if (typeof document === "undefined") {
+      throw new Error("PDF rendering requires a browser canvas.");
+    }
+    const title = String(story?.title || "Storybox Storybook");
+    const summary = String(story?.summary || "");
+    const minutes = Number(story?.estimated_minutes) || 5;
+    const list = Array.isArray(spreads) && spreads.length
+      ? spreads
+      : (Array.isArray(story?.chapters) ? story.chapters : []).map((ch, idx) => ({
+          chapterIndex: idx,
+          chapterTitle: ch?.heading || ch?.title || `Chapter ${idx + 1}`,
+          text: ch?.text || "",
+        }));
+    const safeImages = (Array.isArray(imageSources) ? imageSources : []).map(sanitizeImageSrc);
+    const coverImageSrc = safeImages.find(Boolean) || "";
+
+    const interiorPages = [];
+    list.forEach((spread, idx) => {
+      const imgSrc = safeImages[idx] || "";
+      const chapterNum = Number.isInteger(spread.chapterIndex) ? spread.chapterIndex + 1 : idx + 1;
+      const heading = spread.chapterTitle || `Chapter ${chapterNum}`;
+      const chunks = paginateTextForPrint(spread.text || "", imgSrc ? 520 : 1050, 1050);
+      chunks.forEach((chunk, chunkIdx) => {
+        interiorPages.push({
+          chapterNum,
+          heading: chunkIdx === 0 ? heading : `${heading} (continued)`,
+          imgSrc: chunkIdx === 0 ? imgSrc : "",
+          text: chunk,
+        });
+      });
+    });
+
+    const pageW = 1275;
+    const pageH = 1650;
+    const margin = 104;
+    const contentW = pageW - margin * 2;
+    const canvas = document.createElement("canvas");
+    canvas.width = pageW;
+    canvas.height = pageH;
+    const ctx = canvas.getContext("2d");
+    if (!ctx) throw new Error("Canvas 2D context unavailable.");
+
+    // Expand any spread whose wrapped lines exceed available vertical space onto continuation pages
+    const finalInteriorPages = [];
+    for (const page of interiorPages) {
+      const hasImg = Boolean(page.imgSrc);
+      ctx.font = "600 42px Georgia, serif";
+      const headingLines = wrapCanvasText(ctx, page.heading, contentW);
+      const headingHeight = headingLines.length * 50;
+      const artHeight = hasImg ? Math.round(contentW * 0.5625) + 88 : 28;
+      const fontSize = hasImg ? 29 : 32;
+      const lineHeight = hasImg ? 48 : 52;
+      ctx.font = `400 ${fontSize}px Georgia, serif`;
+      const allLines = wrapCanvasText(ctx, page.text, contentW);
+      const maxTextY = pageH - 148;
+      const firstStartY = 190 + headingHeight + artHeight;
+      const firstCapacity = Math.max(2, Math.floor((maxTextY - firstStartY) / lineHeight));
+      const contStartY = 190 + 50 + 28;
+      const contCapacity = Math.max(4, Math.floor((maxTextY - contStartY) / 52));
+      let offset = 0;
+      let part = 0;
+      while (offset < allLines.length || part === 0) {
+        const cap = part === 0 ? firstCapacity : contCapacity;
+        const slice = allLines.slice(offset, offset + cap);
+        finalInteriorPages.push({
+          chapterNum: page.chapterNum,
+          heading: part === 0 ? page.heading : `${page.heading.replace(/ \(continued\)$/, "")} (continued)`,
+          imgSrc: part === 0 ? page.imgSrc : "",
+          lines: slice,
+        });
+        offset += slice.length;
+        part += 1;
+        if (!slice.length) break;
+      }
+    }
+
+    const totalPages = finalInteriorPages.length + 2;
+
+    const paintPageBase = () => {
+      ctx.fillStyle = "#fbf7ef";
+      ctx.fillRect(0, 0, pageW, pageH);
+      ctx.strokeStyle = "#e6dccb";
+      ctx.lineWidth = 3;
+      ctx.strokeRect(42, 42, pageW - 84, pageH - 84);
+    };
+
+    const jpegPages = [];
+
+    // 1. Cover page
+    paintPageBase();
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#a85a3b";
+    ctx.font = "700 22px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText("STORYBOX STUDIO KEEPSAKE BOOK", pageW / 2, 170);
+
+    ctx.fillStyle = "#2d251e";
+    ctx.font = "600 58px Georgia, serif";
+    const coverTitleLines = wrapCanvasText(ctx, title, contentW - 40);
+    let y = 260;
+    for (const line of coverTitleLines) {
+      ctx.fillText(line, pageW / 2, y);
+      y += 68;
+    }
+
+    const coverImg = await loadImageForCanvas(coverImageSrc);
+    if (coverImg) {
+      const artW = contentW;
+      const artH = Math.round(artW * 0.56);
+      drawRoundedImage(ctx, coverImg, margin, y + 20, artW, artH, 22);
+      y += artH + 80;
+    } else {
+      y += 70;
+    }
+
+    if (summary) {
+      ctx.fillStyle = "#5c5146";
+      ctx.font = "italic 28px Georgia, serif";
+      const summaryLines = wrapCanvasText(ctx, summary, contentW - 80);
+      for (const line of summaryLines) {
+        if (y > pageH - 170) break;
+        if (line) ctx.fillText(line, pageW / 2, y);
+        y += 40;
+      }
+    }
+
+    ctx.fillStyle = "#7a6d60";
+    ctx.font = "500 24px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.fillText(
+      `${minutes}-minute family picture book · ${finalInteriorPages.length} ${finalInteriorPages.length === 1 ? "page" : "pages"}`,
+      pageW / 2,
+      pageH - 120
+    );
+    jpegPages.push({ bytes: await canvasToJpegBytes(canvas), width: pageW, height: pageH });
+
+    // 2. Interior spread pages
+    for (let idx = 0; idx < finalInteriorPages.length; idx += 1) {
+      const page = finalInteriorPages[idx];
+      paintPageBase();
+      ctx.textAlign = "left";
+      ctx.fillStyle = "#a85a3b";
+      ctx.font = "700 20px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.fillText(`CHAPTER ${page.chapterNum}`, margin, 136);
+
+      ctx.fillStyle = "#2d251e";
+      ctx.font = "600 42px Georgia, serif";
+      const headingLines = wrapCanvasText(ctx, page.heading, contentW);
+      let cursorY = 190;
+      for (const line of headingLines) {
+        ctx.fillText(line, margin, cursorY);
+        cursorY += 50;
+      }
+
+      const spreadImg = page.imgSrc ? await loadImageForCanvas(page.imgSrc) : null;
+      if (spreadImg) {
+        const artW = contentW;
+        const artH = Math.round(artW * 0.5625);
+        drawRoundedImage(ctx, spreadImg, margin, cursorY + 14, artW, artH, 18);
+        cursorY += artH + 74;
+      } else {
+        cursorY += 28;
+      }
+
+      ctx.fillStyle = "#2d251e";
+      const fontSize = spreadImg ? 29 : 32;
+      const lineHeight = spreadImg ? 48 : 52;
+      ctx.font = `400 ${fontSize}px Georgia, serif`;
+      for (const line of page.lines) {
+        if (line) {
+          ctx.fillText(line, margin, cursorY);
+          cursorY += lineHeight;
+        } else {
+          cursorY += Math.round(lineHeight * 0.6);
+        }
+      }
+
+      ctx.strokeStyle = "#e6dccb";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(margin, pageH - 108);
+      ctx.lineTo(pageW - margin, pageH - 108);
+      ctx.stroke();
+
+      ctx.fillStyle = "#7a6d60";
+      ctx.font = "500 21px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.textAlign = "left";
+      ctx.fillText(title.slice(0, 52), margin, pageH - 72);
+      ctx.textAlign = "right";
+      ctx.fillText(`Page ${idx + 2} of ${totalPages}`, pageW - margin, pageH - 72);
+
+      jpegPages.push({ bytes: await canvasToJpegBytes(canvas), width: pageW, height: pageH });
+    }
+
+    // 3. Back page ("The End")
+    paintPageBase();
+    ctx.textAlign = "center";
+    ctx.fillStyle = "#a85a3b";
+    ctx.font = "400 54px Georgia, serif";
+    ctx.fillText("✦", pageW / 2, pageH / 2 - 120);
+    ctx.fillStyle = "#2d251e";
+    ctx.font = "600 68px Georgia, serif";
+    ctx.fillText("The End", pageW / 2, pageH / 2 - 20);
+    ctx.fillStyle = "#6e6154";
+    ctx.font = "italic 30px Georgia, serif";
+    ctx.fillText("Made privately for our family with Storybox Studio", pageW / 2, pageH / 2 + 52);
+    jpegPages.push({ bytes: await canvasToJpegBytes(canvas), width: pageW, height: pageH });
+
+    const pdfBytes = buildPdfFromJpegPages(jpegPages);
+    return new Blob([pdfBytes], { type: "application/pdf" });
+  }
+
   const api = {
     splitReadAlongSentences,
     computeSentenceTimings,
     activeSentenceIndexAtTime,
     buildPrintableBookHtml,
+    buildPdfFromJpegPages,
+    renderStorybookPdfBlob,
   };
 
   if (typeof module !== "undefined" && module.exports) {
