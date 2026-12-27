@@ -739,7 +739,7 @@ function applyFirstStorySpark(sparkName) {
     "Starting point ready. Add a nickname if you want, review the details, then confirm you are the parent or guardian."
   );
   trackPilotEvent("onboarding_recipe_used");
-  $("#nickname").focus({ preventScroll: true });
+  $("#nickname").focus();
 }
 
 function escapeHtml(value) {
