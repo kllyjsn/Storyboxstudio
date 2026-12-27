@@ -14,6 +14,10 @@ test("Netlify publishes no staff proof or uncleared concept artwork", () => {
   execFileSync(process.execPath, ["scripts/build_netlify.mjs"], { cwd: fileURLToPath(root) });
   const published = readdirSync(new URL("netlify-dist/", root), { recursive: true }).sort();
   assert.deepEqual(published, ["app.js", "index.html", "privacy.html", "styles.css", "terms.html"]);
+  assert.match(read("netlify-dist/index.html"), /<div class="hero hero-grid--single">/);
+  assert.doesNotMatch(read("netlify-dist/index.html"), /class="hero-art"/);
+  assert.match(read("netlify-dist/styles.css"), /\.hero-grid--single\s*\{\s*grid-template-columns: 1fr;/);
+  assert.doesNotMatch(read("static/index.html"), /hero-grid--single/);
 
   const provenance = JSON.parse(read("docs/art-provenance.json"));
   assert.equal(provenance.public_launch_cleared, false);

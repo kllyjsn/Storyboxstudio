@@ -7,7 +7,9 @@ const conceptArt = /<!-- INTERNAL-CONCEPT-ART:START -->[\s\S]*?<!-- INTERNAL-CON
 
 const files = await Promise.all(publicFiles.map(async (file) => {
   const body = await readFile(new URL(file, source), "utf8");
-  const publicBody = file === "index.html" ? body.replace(conceptArt, "") : body;
+  const publicBody = file === "index.html"
+    ? body.replace(conceptArt, "").replace('<div class="hero">', '<div class="hero hero-grid--single">')
+    : body;
   if (/INTERNAL-CONCEPT-ART|\/art\/|home-print-pdf|synthetic_fixtures/.test(publicBody)) {
     throw new Error(`Internal art or staff proof reference remains in ${file}.`);
   }

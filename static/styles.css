@@ -126,6 +126,10 @@ nav { display: flex; align-items: center; gap: 4px; }
   overflow: hidden;
 }
 
+.hero-grid--single {
+  grid-template-columns: 1fr;
+}
+
 .eyebrow {
   margin: 0 0 10px;
   color: var(--coral-dark);
