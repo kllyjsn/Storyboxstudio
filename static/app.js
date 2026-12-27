@@ -5460,12 +5460,13 @@ function speakStoryCircleCurrentStep() {
   }
 }
 
-function closeStoryCircle() {
+function closeStoryCircle({ restoreFocus = true } = {}) {
   storyCircleState.open = false;
   stopStoryCircleSpeech();
   revokeUrlSet(storyCirclePortraitUrls);
   $("#story-circle-panel")?.classList.add("hidden");
   $("#story-circle-launcher")?.classList.remove("hidden");
+  if (restoreFocus) $("#open-story-circle-btn")?.focus();
 }
 
 function openStoryCircle() {
@@ -5495,6 +5496,7 @@ function openStoryCircle() {
   trackPilotEvent("story_circle_opened");
   renderStoryCircleStep();
   $("#story-circle-panel")?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  $("#story-circle-heading")?.focus({ preventScroll: true });
 }
 
 async function renderStoryCircleStep() {
@@ -5556,6 +5558,7 @@ async function renderStoryCircleStep() {
         .map((line) => `<div><dt>${escapeHtml(line.label)}</dt><dd>${escapeHtml(line.value)}</dd></div>`)
         .join("");
     }
+    $("#story-circle-apply-btn")?.focus({ preventScroll: true });
     return;
   }
 
@@ -5777,12 +5780,12 @@ async function applyStoryCircleToForm() {
   await renderCreateCastPicker();
   renderCharacterStage();
   trackPilotEvent("story_circle_completed");
-  closeStoryCircle();
+  closeStoryCircle({ restoreFocus: false });
   setStatus(
     $("#form-status"),
     "Story Circle choices filled in below. Review the age and details, then confirm you are the parent or guardian before creating."
   );
-  $("#age")?.focus({ preventScroll: true });
+  $("#age")?.focus();
 }
 
 $("#open-story-circle-btn")?.addEventListener("click", () => openStoryCircle());
