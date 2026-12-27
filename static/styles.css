@@ -1981,6 +1981,19 @@ footer a { color: #fff; text-decoration: none; }
   gap: 12px;
 }
 
+.story-circle-loading {
+  grid-column: 1 / -1;
+  min-height: 148px;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  border: 1px dashed #d8c7af;
+  border-radius: 14px;
+  background: #fffaf4;
+  color: var(--ink-soft);
+  text-align: center;
+}
+
 .story-circle-card {
   position: relative;
   display: flex;

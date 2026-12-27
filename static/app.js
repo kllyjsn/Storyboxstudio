@@ -5583,10 +5583,13 @@ async function renderStoryCircleStep() {
 
   if (step.id === "characters") {
     const castable = getAllCastableCharacters();
+    if (nextBtn) nextBtn.disabled = true;
+    choicesEl.innerHTML = '<div class="story-circle-loading" role="status">Bringing your Storybox friends onto the stage…</div>';
     const portraits = await Promise.all(
       castable.map((c) => (c.isStarter ? Promise.resolve(null) : getLocalCharacterPortrait(c.id).catch(() => null)))
     );
     if (renderId !== storyCircleState.renderId || !storyCircleState.open) return;
+    choicesEl.innerHTML = "";
     castable.forEach((character, idx) => {
       const selected = storyCircleState.selectedCharacterIds.has(character.id);
       const card = document.createElement("button");
@@ -5650,6 +5653,7 @@ async function renderStoryCircleStep() {
       });
       choicesEl.append(card);
     });
+    if (nextBtn) nextBtn.disabled = false;
     return;
   }
 
