@@ -86,14 +86,16 @@ export default async (req, context) => {
           : `${prompt}
 
 Important: strictly no text, letters, signatures, or watermarks anywhere in the painting; keep characters completely original and gentle.`;
-      const rendered = await openrouterIllustration(renderPrompt);
       try {
+        const rendered = await openrouterIllustration(renderPrompt);
         artifactReview = await moderateIllustrationArtifact(renderPrompt, rendered.bytes, rendered.mediaType);
         bytes = rendered.bytes;
         mediaType = rendered.mediaType;
         break;
-      } catch (reviewErr) {
-        if (attempt === 1) throw reviewErr;
+      } catch (renderErr) {
+        if (attempt === 1 || String(renderErr?.message || "").includes("OPENROUTER_API_KEY")) {
+          throw renderErr;
+        }
       }
     }
     return new Response(bytes, {

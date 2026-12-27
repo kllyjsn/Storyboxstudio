@@ -1291,7 +1291,7 @@ $("#illustrate-button").addEventListener("click", async () => {
         if (!isSameApprovedStory(state.currentStory, story)) return;
         setStatus(
           status,
-          `Three watercolor brushes are working · ${painted} of ${spreads.length} scenes ready…`,
+          `Two watercolor brushes are working · ${painted} of ${spreads.length} scenes ready…`,
           true
         );
         const response = await fetch("/api/illustrate-chapter", {
@@ -1339,7 +1339,7 @@ $("#illustrate-button").addEventListener("click", async () => {
       }
     };
 
-    const brushCount = Math.min(3, Math.max(1, pending.length));
+    const brushCount = Math.min(2, Math.max(1, pending.length));
     await Promise.all(Array.from({ length: brushCount }, () => paintNext()));
     if (!isSameApprovedStory(state.currentStory, story)) return;
     await renderPreviewIllustrations(state.currentStory);

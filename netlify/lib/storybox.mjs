@@ -500,7 +500,7 @@ export async function openrouterIllustration(prompt) {
   });
   if (!response.ok) {
     console.warn("OpenRouter illustration request failed:", response.status);
-    if (response.status === 401 || response.status === 402 || response.status === 403) {
+    if (response.status === 401 || response.status === 402) {
       throw new Error("The illustration provider key is invalid or out of credits. Check OPENROUTER_API_KEY in Netlify.");
     }
     throw new Error("The illustrator is taking a break. Please try again.");
