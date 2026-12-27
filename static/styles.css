@@ -196,6 +196,23 @@ h1, h2, h3 { line-height: 1.12; }
   background: #1b1815;
 }
 
+.hero-transcript {
+  margin-top: 8px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.hero-transcript summary {
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--ink);
+}
+
+.hero-transcript p {
+  margin: 6px 0 0;
+  line-height: 1.5;
+}
+
 .hero-spread-caption {
   display: flex;
   align-items: baseline;
