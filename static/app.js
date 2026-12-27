@@ -6939,9 +6939,19 @@ function initPwaInstallBanner() {
     deferredPwaInstallPrompt = null;
     try {
       await promptEvent.prompt();
-      await promptEvent.userChoice;
-    } catch {}
-    banner.classList.add("hidden");
+      const choice = await promptEvent.userChoice;
+      if (choice?.outcome === "accepted") {
+        banner.classList.add("hidden");
+      } else {
+        installBtn.classList.add("hidden");
+        const copy = $("#pwa-install-copy");
+        if (copy) copy.textContent = "You can still install Storybox anytime from your browser menu (Add to Home Screen).";
+      }
+    } catch {
+      installBtn.classList.add("hidden");
+      const copy = $("#pwa-install-copy");
+      if (copy) copy.textContent = "Automatic install could not open here. Use your browser menu to Add to Home Screen.";
+    }
   });
 
   dismissBtn?.addEventListener("click", () => {
