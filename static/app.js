@@ -56,6 +56,7 @@ const CHARACTER_PORTRAIT_STORE_NAME = "portraits";
 const CHARACTERS_STORAGE_KEY = "storybox-characters-v1";
 const characterPortraitUrls = new Set();
 const castChipPortraitUrls = new Set();
+const storyCirclePortraitUrls = new Set();
 const libraryAudioUrls = new Set();
 const storyFeedbackResponses = new Map();
 const previewIllustrationUrls = new Set();
@@ -791,6 +792,7 @@ function showView(name) {
   if (name === "factory" && !state.youtubeFactoryAdmin) {
     name = "create";
   }
+  if (storyCircleState.open) closeStoryCircle({ restoreFocus: false });
   $$(".view").forEach((view) => view.classList.toggle("active", view.dataset.view === name));
   $$("[data-view-link]").forEach((link) => link.classList.toggle("active", link.dataset.viewLink === name));
   if (name === "characters") {
@@ -800,6 +802,7 @@ function showView(name) {
   if (name === "library") renderLibrary();
   if (name === "factory") loadYouTubeFactoryCatalog();
   if (name === "create") trackPilotEvent("create_opened");
+  else stopStoryCircleSpeech();
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -4991,6 +4994,7 @@ function getSelectedCastCharacters() {
 }
 
 function composeSelectedCharactersPrompt(selected, extraText = "") {
+  const maxLength = 480;
   const valid = selected.filter((c) => c && c.name);
   const extra = String(extraText || "").trim();
   const rawParts = valid.map((c) =>
@@ -4999,12 +5003,12 @@ function composeSelectedCharactersPrompt(selected, extraText = "") {
   if (extra) rawParts.push(extra);
   if (!rawParts.length) return "";
   const unclipped = rawParts.join("; ");
-  if (unclipped.length <= 180) return unclipped;
-  const perSlot = Math.max(18, Math.floor((180 - (rawParts.length - 1) * 2) / rawParts.length));
+  if (unclipped.length <= maxLength) return unclipped;
+  const perSlot = Math.max(18, Math.floor((maxLength - (rawParts.length - 1) * 2) / rawParts.length));
   return rawParts
     .map((full) => (full.length <= perSlot ? full : `${full.slice(0, Math.max(8, perSlot - 1)).trimEnd()}…`))
     .join("; ")
-    .slice(0, 180);
+    .slice(0, maxLength);
 }
 
 function composeSelectedCharactersVisualBible(selected) {
@@ -5178,6 +5182,13 @@ async function loadCharacters() {
   renderCharacterStage();
   await renderCreateCastPicker();
   await renderCharactersGallery();
+  if (storyCircleState.open) {
+    const validIds = new Set(getAllCastableCharacters().map((c) => c.id));
+    storyCircleState.selectedCharacterIds = new Set(
+      [...storyCircleState.selectedCharacterIds].filter((id) => validIds.has(id))
+    );
+    await renderStoryCircleStep();
+  }
 }
 
 function renderCharacterStage() {
@@ -5659,6 +5670,451 @@ $("#character-form")?.addEventListener("submit", async (event) => {
   await renderCharactersGallery();
   setStatus(statusEl, `Saved ${character.name}${cloudNote}. Click "Use in story" anytime to cast them!`);
 });
+
+const storyCircleState = {
+  open: false,
+  stepIndex: 0,
+  selectedCharacterIds: new Set(),
+  placeId: "",
+  questId: "",
+  moodValue: "",
+  renderId: 0,
+  speaking: false,
+};
+
+function stopStoryCircleSpeech() {
+  storyCircleState.speaking = false;
+  try {
+    if (typeof window !== "undefined" && "speechSynthesis" in window) {
+      window.speechSynthesis.cancel();
+    }
+  } catch {
+    // Ignore speech synthesis cancellation errors
+  }
+  const speakBtn = $("#story-circle-speak-btn");
+  if (speakBtn) {
+    speakBtn.textContent = "Read aloud";
+    speakBtn.setAttribute("aria-pressed", "false");
+  }
+}
+
+function speakStoryCircleCurrentStep() {
+  const speakBtn = $("#story-circle-speak-btn");
+  if (typeof window === "undefined" || !("speechSynthesis" in window) || typeof SpeechSynthesisUtterance !== "function") {
+    if (speakBtn) speakBtn.classList.add("hidden");
+    return;
+  }
+  if (storyCircleState.speaking) {
+    stopStoryCircleSpeech();
+    return;
+  }
+  stopStoryCircleSpeech();
+  const heading = $("#story-circle-heading")?.textContent || "";
+  const prompt = $("#story-circle-prompt")?.textContent || "";
+  const totalSteps = globalThis.StoryboxStoryCircle?.STORY_CIRCLE_STEPS?.length || 4;
+  const choiceDescriptions =
+    storyCircleState.stepIndex < totalSteps
+      ? $$("#story-circle-choices .story-circle-card").map((card) => {
+          const title = card.querySelector("strong")?.textContent || "";
+          const caption = card.querySelector(".story-circle-card-caption")?.textContent || "";
+          return [title, caption].filter(Boolean).join(". ");
+        })
+      : $$("#story-circle-summary > div").map((row) => row.textContent.trim());
+  const choices = choiceDescriptions.length ? ` Your choices are: ${choiceDescriptions.join(". ")}.` : "";
+  const utterance = new SpeechSynthesisUtterance(`${heading} ${prompt}${choices}`.trim());
+  utterance.rate = 0.94;
+  storyCircleState.speaking = true;
+  if (speakBtn) {
+    speakBtn.textContent = "Stop reading";
+    speakBtn.setAttribute("aria-pressed", "true");
+  }
+  utterance.onend = () => stopStoryCircleSpeech();
+  utterance.onerror = () => stopStoryCircleSpeech();
+  try {
+    window.speechSynthesis.speak(utterance);
+  } catch {
+    stopStoryCircleSpeech();
+  }
+}
+
+function closeStoryCircle({ restoreFocus = true } = {}) {
+  storyCircleState.open = false;
+  stopStoryCircleSpeech();
+  revokeUrlSet(storyCirclePortraitUrls);
+  $(".workspace")?.classList.remove("story-circle-active");
+  $("#story-form")?.classList.remove("story-circle-active");
+  $("#story-circle-panel")?.classList.add("hidden");
+  $("#story-circle-launcher")?.classList.remove("hidden");
+  if (restoreFocus) $("#open-story-circle-btn")?.focus();
+}
+
+function openStoryCircle() {
+  const sc = globalThis.StoryboxStoryCircle;
+  if (!sc) return;
+  const validIds = new Set(getAllCastableCharacters().map((c) => c.id));
+  storyCircleState.selectedCharacterIds = new Set(
+    [...state.selectedCharacterIds].filter((id) => validIds.has(id)).slice(0, MAX_SELECTED_CAST_CHARACTERS)
+  );
+  storyCircleState.placeId = "";
+  storyCircleState.questId = "";
+  storyCircleState.moodValue = "";
+  storyCircleState.stepIndex = 0;
+  storyCircleState.open = true;
+  if ($("#parent-confirm")) $("#parent-confirm").checked = false;
+  $(".workspace")?.classList.add("story-circle-active");
+  $("#story-form")?.classList.add("story-circle-active");
+  $("#story-circle-launcher")?.classList.add("hidden");
+  $("#story-circle-panel")?.classList.remove("hidden");
+  const speakBtn = $("#story-circle-speak-btn");
+  if (speakBtn) {
+    const canSpeak =
+      typeof window !== "undefined" &&
+      "speechSynthesis" in window &&
+      typeof SpeechSynthesisUtterance === "function";
+    speakBtn.classList.toggle("hidden", !canSpeak);
+    speakBtn.setAttribute("aria-pressed", "false");
+  }
+  trackPilotEvent("story_circle_opened");
+  renderStoryCircleStep();
+  $("#story-circle-panel")?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+  $("#story-circle-heading")?.focus({ preventScroll: true });
+}
+
+async function renderStoryCircleStep() {
+  const sc = globalThis.StoryboxStoryCircle;
+  const choicesEl = $("#story-circle-choices");
+  const reviewEl = $("#story-circle-review");
+  if (!sc || !choicesEl || !reviewEl) return;
+  const renderId = ++storyCircleState.renderId;
+  stopStoryCircleSpeech();
+  revokeUrlSet(storyCirclePortraitUrls);
+  setStatus($("#story-circle-status"), "");
+
+  const totalSteps = sc.STORY_CIRCLE_STEPS.length;
+  const stepIndex = Math.max(0, Math.min(storyCircleState.stepIndex, totalSteps));
+  const isReview = stepIndex >= totalSteps;
+
+  const stepLabel = $("#story-circle-step-label");
+  const progress = $("#story-circle-progress");
+  const heading = $("#story-circle-heading");
+  const prompt = $("#story-circle-prompt");
+  const backBtn = $("#story-circle-back-btn");
+  const nextBtn = $("#story-circle-next-btn");
+
+  if (stepLabel) {
+    stepLabel.textContent = isReview
+      ? "Story Circle · Parent review"
+      : `Story Circle · Question ${stepIndex + 1} of ${totalSteps}`;
+  }
+  if (progress) {
+    progress.setAttribute("aria-valuenow", String(stepIndex));
+    [...progress.querySelectorAll("span")].forEach((dot, idx) => {
+      dot.classList.toggle("done", idx < stepIndex);
+      dot.classList.toggle("current", !isReview && idx === stepIndex);
+    });
+  }
+  if (backBtn) backBtn.disabled = stepIndex === 0;
+  if (nextBtn) {
+    nextBtn.classList.toggle("hidden", isReview);
+    nextBtn.textContent = stepIndex === totalSteps - 1 ? "Review with parent →" : "Next question →";
+  }
+
+  if (isReview) {
+    if (heading) heading.textContent = "Ready for a parent check";
+    if (prompt) prompt.textContent = "Here is what you picked together. Review and confirm in the parent form next.";
+    choicesEl.classList.add("hidden");
+    reviewEl.classList.remove("hidden");
+    const castable = getAllCastableCharacters();
+    const selectedChars = castable.filter((c) => storyCircleState.selectedCharacterIds.has(c.id));
+    const draft = sc.buildStoryCircleDraft({
+      selectedCharacters: selectedChars,
+      placeId: storyCircleState.placeId,
+      questId: storyCircleState.questId,
+      moodValue: storyCircleState.moodValue,
+      maxCharacters: MAX_SELECTED_CAST_CHARACTERS,
+    });
+    const summaryEl = $("#story-circle-summary");
+    if (summaryEl) {
+      summaryEl.innerHTML = draft.summaryLines
+        .map((line) => `<div><dt>${escapeHtml(line.label)}</dt><dd>${escapeHtml(line.value)}</dd></div>`)
+        .join("");
+    }
+    $("#story-circle-apply-btn")?.focus({ preventScroll: true });
+    return;
+  }
+
+  const step = sc.STORY_CIRCLE_STEPS[stepIndex];
+  if (heading) heading.textContent = step.heading;
+  if (prompt) prompt.textContent = step.spokenPrompt;
+  reviewEl.classList.add("hidden");
+  choicesEl.classList.remove("hidden");
+  choicesEl.innerHTML = "";
+
+  if (step.id === "characters") {
+    const castable = getAllCastableCharacters();
+    if (nextBtn) nextBtn.disabled = true;
+    choicesEl.innerHTML = '<div class="story-circle-loading" role="status">Bringing your Storybox friends onto the stage…</div>';
+    const portraits = await Promise.all(
+      castable.map((c) => (c.isStarter ? Promise.resolve(null) : getLocalCharacterPortrait(c.id).catch(() => null)))
+    );
+    if (renderId !== storyCircleState.renderId || !storyCircleState.open) return;
+    choicesEl.innerHTML = "";
+    castable.forEach((character, idx) => {
+      const selected = storyCircleState.selectedCharacterIds.has(character.id);
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `story-circle-card${selected ? " selected" : ""}`;
+      card.setAttribute("aria-pressed", selected ? "true" : "false");
+      card.dataset.circleCharacter = character.id;
+      const portraitBlob = portraits[idx];
+      if (portraitBlob) {
+        const img = document.createElement("img");
+        const url = URL.createObjectURL(portraitBlob);
+        storyCirclePortraitUrls.add(url);
+        img.src = url;
+        img.alt = "";
+        img.className = "story-circle-card-portrait";
+        card.append(img);
+      } else if (character.portraitUrl) {
+        const img = document.createElement("img");
+        img.src = character.portraitUrl;
+        img.alt = "";
+        img.className = "story-circle-card-portrait";
+        card.append(img);
+      } else {
+        const fallback = document.createElement("span");
+        fallback.className = "story-circle-card-portrait";
+        fallback.setAttribute("aria-hidden", "true");
+        fallback.textContent = (character.name || "?").slice(0, 1).toUpperCase();
+        card.append(fallback);
+      }
+      const title = document.createElement("strong");
+      title.textContent = character.name;
+      const caption = document.createElement("span");
+      caption.className = "story-circle-card-caption";
+      caption.textContent = `${character.isStarter ? "Storybox" : "Custom"} · ${character.role || "Story friend"}`;
+      card.append(title, caption);
+      if (selected) {
+        const check = document.createElement("span");
+        check.className = "story-circle-check";
+        check.setAttribute("aria-hidden", "true");
+        check.textContent = "✓";
+        card.append(check);
+      }
+      card.addEventListener("click", () => {
+        if (storyCircleState.selectedCharacterIds.has(character.id)) {
+          storyCircleState.selectedCharacterIds.delete(character.id);
+        } else {
+          if (storyCircleState.selectedCharacterIds.size >= MAX_SELECTED_CAST_CHARACTERS) {
+            setStatus(
+              $("#story-circle-status"),
+              `Pick up to ${MAX_SELECTED_CAST_CHARACTERS} friends so everyone fits clearly in the pictures.`
+            );
+            return;
+          }
+          storyCircleState.selectedCharacterIds.add(character.id);
+        }
+        renderStoryCircleStep().then(() => {
+          choicesEl
+            .querySelector(`[data-circle-character="${CSS.escape(character.id)}"]`)
+            ?.focus({ preventScroll: true });
+        });
+      });
+      choicesEl.append(card);
+    });
+    if (nextBtn) nextBtn.disabled = false;
+    return;
+  }
+
+  if (step.id === "place") {
+    sc.STORY_CIRCLE_PLACES.forEach((place) => {
+      const selected = storyCircleState.placeId === place.id;
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `story-circle-card${selected ? " selected" : ""}`;
+      card.setAttribute("aria-pressed", selected ? "true" : "false");
+      card.dataset.circlePlace = place.id;
+      const art = document.createElement("span");
+      art.className = `story-circle-place-art story-circle-place-${place.tone}`;
+      art.setAttribute("aria-hidden", "true");
+      art.textContent = place.symbol;
+      const title = document.createElement("strong");
+      title.textContent = place.title;
+      const caption = document.createElement("span");
+      caption.className = "story-circle-card-caption";
+      caption.textContent = place.caption;
+      card.append(art, title, caption);
+      if (selected) {
+        const check = document.createElement("span");
+        check.className = "story-circle-check";
+        check.setAttribute("aria-hidden", "true");
+        check.textContent = "✓";
+        card.append(check);
+      }
+      card.addEventListener("click", () => {
+        storyCircleState.placeId = place.id;
+        renderStoryCircleStep().then(() => {
+          choicesEl
+            .querySelector(`[data-circle-place="${CSS.escape(place.id)}"]`)
+            ?.focus({ preventScroll: true });
+        });
+      });
+      choicesEl.append(card);
+    });
+    return;
+  }
+
+  if (step.id === "quest") {
+    sc.STORY_CIRCLE_QUESTS.forEach((quest) => {
+      const selected = storyCircleState.questId === quest.id;
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `story-circle-card${selected ? " selected" : ""}`;
+      card.setAttribute("aria-pressed", selected ? "true" : "false");
+      card.dataset.circleQuest = quest.id;
+      const badge = document.createElement("span");
+      badge.className = "story-circle-card-badge";
+      badge.setAttribute("aria-hidden", "true");
+      badge.textContent = quest.badge;
+      const title = document.createElement("strong");
+      title.textContent = quest.title;
+      const caption = document.createElement("span");
+      caption.className = "story-circle-card-caption";
+      caption.textContent = quest.caption;
+      card.append(badge, title, caption);
+      if (selected) {
+        const check = document.createElement("span");
+        check.className = "story-circle-check";
+        check.setAttribute("aria-hidden", "true");
+        check.textContent = "✓";
+        card.append(check);
+      }
+      card.addEventListener("click", () => {
+        storyCircleState.questId = quest.id;
+        renderStoryCircleStep().then(() => {
+          choicesEl
+            .querySelector(`[data-circle-quest="${CSS.escape(quest.id)}"]`)
+            ?.focus({ preventScroll: true });
+        });
+      });
+      choicesEl.append(card);
+    });
+    return;
+  }
+
+  if (step.id === "mood") {
+    sc.STORY_CIRCLE_MOODS.forEach((mood) => {
+      const selected = storyCircleState.moodValue === mood.value;
+      const card = document.createElement("button");
+      card.type = "button";
+      card.className = `story-circle-card${selected ? " selected" : ""}`;
+      card.setAttribute("aria-pressed", selected ? "true" : "false");
+      card.dataset.circleMood = mood.value;
+      const badge = document.createElement("span");
+      badge.className = "story-circle-card-badge";
+      badge.setAttribute("aria-hidden", "true");
+      badge.textContent = mood.badge;
+      const title = document.createElement("strong");
+      title.textContent = mood.title;
+      const caption = document.createElement("span");
+      caption.className = "story-circle-card-caption";
+      caption.textContent = mood.caption;
+      card.append(badge, title, caption);
+      if (selected) {
+        const check = document.createElement("span");
+        check.className = "story-circle-check";
+        check.setAttribute("aria-hidden", "true");
+        check.textContent = "✓";
+        card.append(check);
+      }
+      card.addEventListener("click", () => {
+        storyCircleState.moodValue = mood.value;
+        renderStoryCircleStep().then(() => {
+          choicesEl
+            .querySelector(`[data-circle-mood="${CSS.escape(mood.value)}"]`)
+            ?.focus({ preventScroll: true });
+        });
+      });
+      choicesEl.append(card);
+    });
+  }
+}
+
+async function applyStoryCircleToForm() {
+  const sc = globalThis.StoryboxStoryCircle;
+  if (!sc) return;
+  const castable = getAllCastableCharacters();
+  const selectedChars = castable.filter((c) => storyCircleState.selectedCharacterIds.has(c.id));
+  const draft = sc.buildStoryCircleDraft({
+    selectedCharacters: selectedChars,
+    placeId: storyCircleState.placeId,
+    questId: storyCircleState.questId,
+    moodValue: storyCircleState.moodValue,
+    maxCharacters: MAX_SELECTED_CAST_CHARACTERS,
+  });
+
+  state.selectedCharacterIds = new Set(draft.characterIds);
+  clearPendingSequel();
+  const mergeParentText = (existing, circleText, maxLength) => {
+    const current = String(existing || "").trim();
+    if (!current) return circleText;
+    if (current.includes(circleText)) return current.slice(0, maxLength);
+    const safeCircleText = String(circleText || "").slice(0, maxLength);
+    const parentBudget = Math.max(0, maxLength - safeCircleText.length - 2);
+    const keptParentText = current.slice(0, parentBudget).trim();
+    return keptParentText ? `${keptParentText}; ${safeCircleText}` : safeCircleText;
+  };
+  $("#interests").value = mergeParentText($("#interests").value, draft.interests, 240);
+  $("#lesson").value = mergeParentText($("#lesson").value, draft.lesson, 180);
+  const moodRadio = $(`input[name="mood"][value="${draft.mood}"]`);
+  if (moodRadio) moodRadio.checked = true;
+  if ($("#parent-confirm")) $("#parent-confirm").checked = false;
+
+  await renderCreateCastPicker();
+  renderCharacterStage();
+  trackPilotEvent("story_circle_completed");
+  closeStoryCircle({ restoreFocus: false });
+  setStatus(
+    $("#form-status"),
+    "Story Circle choices filled in below. Review the age and details, then confirm you are the parent or guardian before creating."
+  );
+  $("#age")?.focus();
+}
+
+$("#open-story-circle-btn")?.addEventListener("click", () => openStoryCircle());
+$("#story-circle-close-btn")?.addEventListener("click", () => closeStoryCircle());
+$("#story-circle-speak-btn")?.addEventListener("click", () => speakStoryCircleCurrentStep());
+$("#story-circle-back-btn")?.addEventListener("click", () => {
+  if (storyCircleState.stepIndex > 0) {
+    storyCircleState.stepIndex -= 1;
+    renderStoryCircleStep().then(() => $("#story-circle-heading")?.focus());
+  }
+});
+$("#story-circle-next-btn")?.addEventListener("click", () => {
+  const sc = globalThis.StoryboxStoryCircle;
+  const steps = sc?.STORY_CIRCLE_STEPS || [];
+  const totalSteps = steps.length || 4;
+  const currentStep = steps[storyCircleState.stepIndex];
+  if (currentStep?.id === "place" && !storyCircleState.placeId) {
+    setStatus($("#story-circle-status"), "Pick a place first, then tap Next.");
+    return;
+  }
+  if (currentStep?.id === "quest" && !storyCircleState.questId) {
+    setStatus($("#story-circle-status"), "Pick an adventure first, then tap Next.");
+    return;
+  }
+  if (currentStep?.id === "mood" && !storyCircleState.moodValue) {
+    setStatus($("#story-circle-status"), "Pick how the story should feel first.");
+    return;
+  }
+  if (storyCircleState.stepIndex < totalSteps) {
+    storyCircleState.stepIndex += 1;
+    renderStoryCircleStep().then(() => {
+      if (storyCircleState.stepIndex < totalSteps) $("#story-circle-heading")?.focus();
+    });
+  }
+});
+$("#story-circle-apply-btn")?.addEventListener("click", () => applyStoryCircleToForm());
 
 async function initialize() {
   trackFunnelVisit();

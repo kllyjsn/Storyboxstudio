@@ -30,6 +30,8 @@ export const ALLOWED_PILOT_EVENTS = new Set([
   "storybook_completed",
   "movie_created",
   "movie_approved",
+  "story_circle_opened",
+  "story_circle_completed",
   "onboarding_recipe_used",
   "generation_failed",
   "story_feedback_positive",
