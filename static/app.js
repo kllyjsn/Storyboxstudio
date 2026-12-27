@@ -68,6 +68,35 @@ let modalState = null;
 let modalTrigger = null;
 let writingStudioTimer = null;
 const DEVICE_PREFERENCES_KEY = "storybox-device-preferences";
+const GENERATION_RECOVERY_KEY = "storybox-generation-recovery";
+
+function readGenerationRecovery() {
+  try {
+    const recovery = JSON.parse(sessionStorage.getItem(GENERATION_RECOVERY_KEY) || "null");
+    if (
+      !recovery ||
+      typeof recovery.payloadSignature !== "string" ||
+      !recovery.outline ||
+      !Array.isArray(recovery.chapters) ||
+      !Array.isArray(recovery.reviewNotes) ||
+      Date.now() - Number(recovery.savedAt || 0) >= 23 * 60 * 60 * 1000
+    ) {
+      sessionStorage.removeItem(GENERATION_RECOVERY_KEY);
+      return null;
+    }
+    return recovery;
+  } catch {
+    return null;
+  }
+}
+
+function writeGenerationRecovery(recovery) {
+  state.generationRecovery = recovery;
+  try {
+    if (recovery) sessionStorage.setItem(GENERATION_RECOVERY_KEY, JSON.stringify(recovery));
+    else sessionStorage.removeItem(GENERATION_RECOVERY_KEY);
+  } catch {}
+}
 
 function openAudioDb() {
   return new Promise((resolve, reject) => {
@@ -1900,10 +1929,7 @@ $("#generate-another").addEventListener("click", () => {
   }
   const firstStoryGuide = $("#first-story-guide");
   if (firstStoryGuide) firstStoryGuide.hidden = true;
-  state.generationRecovery = null;
-  try {
-    sessionStorage.removeItem("storybox-generation-recovery");
-  } catch {}
+  writeGenerationRecovery(null);
   state.repeatSubmission = true;
   $("#story-form").requestSubmit();
 });
@@ -1997,13 +2023,14 @@ $("#story-form").addEventListener("submit", async (event) => {
     return;
   }
   const payloadSignature = JSON.stringify(payload);
+  const availableRecovery = state.generationRecovery || readGenerationRecovery();
   const recovery =
-    state.generationRecovery?.payloadSignature === payloadSignature &&
-    Date.now() - Number(state.generationRecovery.savedAt || 0) < 23 * 60 * 60 * 1000
-      ? state.generationRecovery
+    availableRecovery?.payloadSignature === payloadSignature &&
+    Date.now() - Number(availableRecovery.savedAt || 0) < 23 * 60 * 60 * 1000
+      ? availableRecovery
       : null;
   state.retryingGeneration = false;
-  if (!recovery) state.generationRecovery = null;
+  if (!recovery) writeGenerationRecovery(null);
   trackPilotEvent("story_submitted");
   button.disabled = true;
   state.generating = true;
@@ -2040,13 +2067,13 @@ $("#story-form").addEventListener("submit", async (event) => {
       }
       const chapters = recovery?.chapters ? structuredClone(recovery.chapters) : [];
       const reviewNotes = recovery?.reviewNotes ? [...recovery.reviewNotes] : [];
-      state.generationRecovery = {
+      writeGenerationRecovery({
         payloadSignature,
         savedAt: Date.now(),
         outline,
         chapters: structuredClone(chapters),
         reviewNotes: [...reviewNotes],
-      };
+      });
       for (let chapterIndex = chapters.length; chapterIndex < outline.chapters.length; chapterIndex += 1) {
         showWritingStage(chapterIndex < 2 ? 1 : chapterIndex < 3 ? 2 : 3);
         setStatus(status, `Writing chapter ${chapterIndex + 1} of ${outline.chapters.length}…`, true);
@@ -2073,13 +2100,13 @@ $("#story-form").addEventListener("submit", async (event) => {
         if (chapter.review_note && !/^none[.!]?$/i.test(chapter.review_note.trim())) {
           reviewNotes.push(chapter.review_note.trim().slice(0, 180));
         }
-        state.generationRecovery = {
+        writeGenerationRecovery({
           payloadSignature,
           savedAt: Date.now(),
           outline,
           chapters: structuredClone(chapters),
           reviewNotes: [...reviewNotes],
-        };
+        });
       }
       showWritingStage(3, true);
       result = {
@@ -2151,7 +2178,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     };
     state.pendingFactoryVisualBible = "";
     state.pendingFactoryPresetSignature = "";
-    state.generationRecovery = null;
+    writeGenerationRecovery(null);
     clearPendingSequel();
     const wasRepeat = state.repeatSubmission;
     state.repeatSubmission = false;
@@ -2177,7 +2204,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     }
     if (window.innerWidth < 900) $("#preview-panel").scrollIntoView({ behavior: "smooth", block: "start" });
   } catch (error) {
-    if (error?.resetGenerationRecovery) state.generationRecovery = null;
+    if (error?.resetGenerationRecovery) writeGenerationRecovery(null);
     setStatus(status, error.message);
     const rateLimited = error?.status === 429;
     $("#retry-generation").hidden = rateLimited;
@@ -2209,7 +2236,7 @@ $("#retry-generation").addEventListener("click", () => {
 
 $("#edit-generation-details").addEventListener("click", () => {
   $("#generation-recovery").hidden = true;
-  state.generationRecovery = null;
+  writeGenerationRecovery(null);
   $("#interests").focus();
 });
 
