@@ -11,7 +11,7 @@ The Flask staff proof is an offline, fixed six-scene mock, not a public book or 
 npm test
 ```
 
-The local layout sample is intentionally unapproved and does not include the adult-review sentence. It includes the PDF, a per-page asset/geometry/ppi manifest, a 150 dpi contact sheet and five sample PNGs. The six RGB source PNGs are deterministic, AI-authored procedural illustrations made with Pillow (`scripts/make_synthetic_fixtures.py`), not live image-provider output. Export reads the sources without modifying them. It uses an offline 2× enlargement with subtle fine grain and no external service. Newsreader regular and italic come from [the OFL font project](https://github.com/productiontype/Newsreader) at 400 weight and optical size 17; the OFL is bundled with the font files.
+The local layout sample is intentionally unapproved and does not include the adult-review sentence. It includes the PDF, a per-page asset/geometry/ppi manifest, a 150 dpi contact sheet and five sample PNGs. The six RGB source PNGs are deterministic, AI-authored procedural illustrations made with Pillow (`scripts/make_synthetic_fixtures.py`), not live image-provider output. Export reads the sources without modifying them. The manifest reports both native ppi and effective ppi after local 2× Pillow LANCZOS interpolation. Interpolation raises the placed pixel count but does not add native detail or qualify as a watercolor-safe press upscale. Newsreader regular and italic come from [the OFL font project](https://github.com/productiontype/Newsreader) at 400 weight and optical size 17; the OFL is bundled with the font files.
 
 ## Staff workflow
 

@@ -123,9 +123,10 @@ def place_plate(pdf, profile_ref, provider, scene_id, layout):
     image = scene.image
     if abs(image.width / image.height / (w / h) - 1) > 0.005:
         raise ValueError(f"{scene_id} does not match the {layout} aspect ratio; flag to Creative.")
-    resolution = (image.width * 72 / w, image.height * 72 / h)
-    if min(resolution) < 240:
-        raise ValueError(f"{scene_id} is below the 240 ppi floor.")
+    native_ppi = (scene.source_size[0] * 72 / w, scene.source_size[1] * 72 / h)
+    upscaled_ppi = (image.width * 72 / w, image.height * 72 / h)
+    if min(upscaled_ppi) < 240:
+        raise ValueError(f"{scene_id} is below the 240 ppi floor after local enlargement.")
 
     name = f"Plate-{layout}-{scene_id}"
     image_info = {
@@ -158,9 +159,10 @@ def place_plate(pdf, profile_ref, provider, scene_id, layout):
         "source_mime": scene.source_mime,
         "placed_pixels": image.size,
         "box_pt_top_left": box,
-        "effective_ppi": [round(axis, 2) for axis in resolution],
-        "meets_300_ppi_target": min(resolution) >= 300,
-        "upscaler": scene.upscale_settings,
+        "native_ppi": [round(axis, 2) for axis in native_ppi],
+        "upscaled_effective_ppi": [round(axis, 2) for axis in upscaled_ppi],
+        "meets_300_upscaled_ppi_target": min(upscaled_ppi) >= 300,
+        "upscale_note": scene.upscale_note,
     }
 
 

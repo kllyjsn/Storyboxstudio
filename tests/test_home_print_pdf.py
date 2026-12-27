@@ -119,7 +119,7 @@ class HomePrintPdfTests(unittest.TestCase):
                     x, y, w, h = image_boxes[index]
                     manifest_page = self.manifest["pages"][index - 1]
                     self.assertEqual(manifest_page["box_pt_top_left"], (x, y, w, h))
-                    self.assertTrue(min(manifest_page["effective_ppi"]) >= 300)
+                    self.assertTrue(min(manifest_page["upscaled_effective_ppi"]) >= 300)
                     transform = [list(operands) for operands, operator in operations if operator == b"cm"]
                     self.assertIn([w, 0, 0, h, x, 612-y-h], transform)
                     image, = page["/Resources"]["/XObject"].values()
@@ -134,6 +134,29 @@ class HomePrintPdfTests(unittest.TestCase):
                     self.assertTrue(all(len(line) <= 52 for line in lines))
                     self.assertTrue(len(lines) == 1 or len(lines[-1].split()) >= 2)
         self.assertEqual(len(used_fonts), 2)
+
+    def test_manifest_distinguishes_native_and_interpolated_ppi(self):
+        dimensions = {
+            "Cover": ((1536, 864), 192.0, 384.0),
+            "A": ((1536, 864), 157.54, 315.08),
+            "B": ((1152, 864), 192.0, 384.0),
+            "C": ((1152, 864), 230.4, 460.8),
+        }
+        for page in self.manifest["pages"]:
+            if page["layout"] in dimensions:
+                with self.subTest(page=page["page"]):
+                    source_size, native, interpolated = dimensions[page["layout"]]
+                    self.assertEqual(page["source_pixels"], source_size)
+                    self.assertEqual(page["placed_pixels"], tuple(axis * 2 for axis in source_size))
+                    self.assertEqual(page["native_ppi"], [native, native])
+                    self.assertEqual(page["upscaled_effective_ppi"], [interpolated, interpolated])
+                    self.assertEqual(
+                        page["upscale_note"],
+                        "Local offline 2x Pillow LANCZOS interpolation only (not watercolor-safe press upscale)",
+                    )
+            else:
+                self.assertNotIn("native_ppi", page)
+                self.assertNotIn("upscaled_effective_ppi", page)
 
     def test_300_dpi_renders_leave_the_entire_edge_band_white(self):
         edge = 113

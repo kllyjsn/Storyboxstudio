@@ -4,10 +4,9 @@ from dataclasses import dataclass
 from functools import lru_cache
 from hashlib import sha256
 from pathlib import Path
-from random import Random
 from types import MappingProxyType
 
-from PIL import Image, ImageChops, ImageCms, UnidentifiedImageError
+from PIL import Image, ImageCms, UnidentifiedImageError
 
 
 FIXTURE_DIR = Path(__file__).resolve().parents[1] / "data" / "synthetic_fixtures"
@@ -23,7 +22,7 @@ ALLOWED_SYNTHETIC_SCENES = MappingProxyType({
     )
 })
 SCENE_IDS = tuple(ALLOWED_SYNTHETIC_SCENES)
-UPSCALE_SETTINGS = "Pillow offline 2x Lanczos + deterministic fine paper grain"
+UPSCALE_NOTE = "Local offline 2x Pillow LANCZOS interpolation only (not watercolor-safe press upscale)"
 IMAGE_FORMATS = {"image/png": "PNG", "image/jpeg": "JPEG", "image/webp": "WEBP"}
 
 
@@ -63,7 +62,7 @@ class SceneImage:
     image: Image.Image
     source_size: tuple[int, int]
     source_mime: str
-    upscale_settings: str
+    upscale_note: str
 
 
 class ImageProvider(ABC):
@@ -97,13 +96,7 @@ class SyntheticFixtureImageProvider(ImageProvider):
         source = decode_fixture(raw_bytes, mime)
         try:
             scaled = source.resize((source.width * 2, source.height * 2), Image.Resampling.LANCZOS)
-            # Restore subtle high-frequency paper tooth lost to interpolation.
-            rng = Random("storybox proof paper")
-            grain = bytes(round(rng.gauss(128, 1.6)) for _ in range(256))
-            noise = Image.frombytes("L", scaled.size, rng.randbytes(scaled.width * scaled.height).translate(grain))
-            channels = [ImageChops.add(channel, noise, offset=-128) for channel in scaled.split()]
-            result = Image.merge("RGB", channels)
-            result.info["icc_profile"] = srgb_profile()
-            return SceneImage(result, source.size, mime, UPSCALE_SETTINGS)
+            scaled.info["icc_profile"] = srgb_profile()
+            return SceneImage(scaled, source.size, mime, UPSCALE_NOTE)
         finally:
             source.close()
