@@ -29,7 +29,11 @@ import {
 import movieClipHandler from "../netlify/functions/movie-clip.mjs";
 import illustrateChapter from "../netlify/functions/illustrate-chapter.mjs";
 import narrateStory from "../netlify/functions/narrate.mjs";
-import pilotMetrics, { ALLOWED_PILOT_EVENTS } from "../netlify/functions/pilot-metrics.mjs";
+import pilotMetrics, {
+  ALLOWED_PILOT_EVENTS,
+  conversionRate,
+  hashVisitorId,
+} from "../netlify/functions/pilot-metrics.mjs";
 
 test("buildIllustrationPrompt uses only parent-approved story text and child-safe rules", () => {
   const prompt = buildIllustrationPrompt({
@@ -127,6 +131,10 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_created"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("storybook_illustrated"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("video_interest_yes"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("landing_visit"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("create_opened"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_submitted"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("seven_day_return"));
 
   const crossOrigin = await pilotMetrics(
     new Request("https://storybox.example/api/pilot-metrics", {
@@ -168,6 +176,44 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   assert.equal(duplicateVote.status, 200);
   const dupBody = await duplicateVote.json();
   assert.equal(dupBody.alreadyCounted, true);
+
+  assert.equal(conversionRate(5, 0), 0);
+  assert.equal(conversionRate(1, 3), 33.3);
+  assert.equal(conversionRate(25, 100), 25);
+
+  const rawVisitor = "550e8400-e29b-41d4-a716-446655440000";
+  const hashedVisitor = hashVisitorId(rawVisitor);
+  assert.match(hashedVisitor, /^[a-f0-9]{64}$/);
+  assert.notEqual(hashedVisitor, rawVisitor);
+  assert.equal(hashedVisitor, hashVisitorId(rawVisitor));
+
+  const prevClientId = process.env.WORKOS_CLIENT_ID;
+  const prevApiKey = process.env.WORKOS_API_KEY;
+  const prevCookieSecret = process.env.WORKOS_COOKIE_PASSWORD;
+  try {
+    delete process.env.WORKOS_CLIENT_ID;
+    delete process.env.WORKOS_API_KEY;
+    delete process.env.WORKOS_COOKIE_PASSWORD;
+    const authDisabledRes = await pilotMetrics(
+      new Request("https://storybox.example/api/pilot-metrics", { method: "GET" })
+    );
+    assert.equal(authDisabledRes.status, 503);
+
+    process.env.WORKOS_CLIENT_ID = "client_test_123";
+    process.env.WORKOS_API_KEY = "sk_test_123";
+    process.env.WORKOS_COOKIE_PASSWORD = "a".repeat(32);
+    const unauthDashboardRes = await pilotMetrics(
+      new Request("https://storybox.example/api/pilot-metrics", { method: "GET" })
+    );
+    assert.equal(unauthDashboardRes.status, 401);
+  } finally {
+    if (prevClientId === undefined) delete process.env.WORKOS_CLIENT_ID;
+    else process.env.WORKOS_CLIENT_ID = prevClientId;
+    if (prevApiKey === undefined) delete process.env.WORKOS_API_KEY;
+    else process.env.WORKOS_API_KEY = prevApiKey;
+    if (prevCookieSecret === undefined) delete process.env.WORKOS_COOKIE_PASSWORD;
+    else process.env.WORKOS_COOKIE_PASSWORD = prevCookieSecret;
+  }
 });
 
 test("buildStorySpreads splits chapters into 2-3 balanced scenes capped at 12", () => {
