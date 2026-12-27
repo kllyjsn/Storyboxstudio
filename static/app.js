@@ -5037,18 +5037,20 @@ function clearPendingSequel() {
 function summarizeApprovedChapters(story) {
   const chapters = Array.isArray(story?.chapters) ? story.chapters : [];
   if (!chapters.length) return String(story?.summary || "").slice(0, 400);
-  const perChapterBudget = Math.max(60, Math.floor(340 / chapters.length));
-  const parts = chapters.map((ch, idx) => {
-    const text = String(ch?.text || "").replace(/\s+/g, " ").trim();
-    const sentences = text.match(/[^.!?]+[.!?]+/g) || [text];
-    const snippet =
-      idx === chapters.length - 1 && sentences.length > 1
-        ? `${sentences[0].trim()} … ${sentences[sentences.length - 1].trim()}`
-        : sentences[0].trim();
-    const label = ch?.title ? `${ch.title}: ` : "";
-    return `${label}${snippet}`.slice(0, perChapterBudget);
-  });
-  return parts.join(" ").slice(0, 400);
+  const lastText = String(chapters[chapters.length - 1]?.text || "").replace(/\s+/g, " ").trim();
+  const lastSentences = lastText.match(/[^.!?]+[.!?]+/g) || [lastText];
+  const ending = `Ending: ${lastSentences[lastSentences.length - 1].trim()}`.slice(0, 170);
+  const openingBudget = Math.max(80, 395 - ending.length);
+  const perChapter = Math.max(40, Math.floor(openingBudget / chapters.length));
+  const openings = chapters
+    .map((ch) => {
+      const text = String(ch?.text || "").replace(/\s+/g, " ").trim();
+      const first = (text.match(/[^.!?]+[.!?]+/)?.[0] || text).trim();
+      return first.slice(0, perChapter);
+    })
+    .join(" ")
+    .slice(0, openingBudget);
+  return `${openings} ${ending}`.trim().slice(0, 400);
 }
 
 function startStorySequel(story) {
