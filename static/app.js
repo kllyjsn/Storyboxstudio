@@ -5806,7 +5806,10 @@ async function applyStoryCircleToForm() {
     const current = String(existing || "").trim();
     if (!current) return circleText;
     if (current.includes(circleText)) return current.slice(0, maxLength);
-    return `${current}; ${circleText}`.slice(0, maxLength);
+    const safeCircleText = String(circleText || "").slice(0, maxLength);
+    const parentBudget = Math.max(0, maxLength - safeCircleText.length - 2);
+    const keptParentText = current.slice(0, parentBudget).trim();
+    return keptParentText ? `${keptParentText}; ${safeCircleText}` : safeCircleText;
   };
   $("#interests").value = mergeParentText($("#interests").value, draft.interests, 240);
   $("#lesson").value = mergeParentText($("#lesson").value, draft.lesson, 180);
