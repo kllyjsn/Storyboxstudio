@@ -1062,6 +1062,17 @@ footer a { color: #fff; text-decoration: none; }
   box-shadow: var(--shadow);
 }
 
+.admin-funnel-header {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.admin-funnel-header h2,
+.admin-funnel-header p {
+  margin: 0;
+}
+
 .admin-funnel-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(145px, 1fr));
