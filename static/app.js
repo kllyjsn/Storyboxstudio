@@ -14,6 +14,12 @@ const state = {
   youtubeFactoryCatalog: null,
   pendingFactoryVisualBible: "",
   pendingFactoryPresetSignature: "",
+  characters: [],
+  selectedCharacterIds: new Set(),
+  pendingCharacterPortraitBlob: null,
+  pendingCharacterPortraitUrl: null,
+  characterPortraitRemoved: false,
+  paintingCharacterPortrait: false,
   preferences: null,
   cloudOwner: null,
   cloudStories: new Map(),
@@ -37,6 +43,11 @@ const ILLUSTRATION_DB_NAME = "storybox-illustrations";
 const ILLUSTRATION_STORE_NAME = "chapters";
 const MOVIE_DB_NAME = "storybox-movies";
 const MOVIE_STORE_NAME = "clips";
+const CHARACTER_DB_NAME = "storybox-characters";
+const CHARACTER_PORTRAIT_STORE_NAME = "portraits";
+const CHARACTERS_STORAGE_KEY = "storybox-characters-v1";
+const characterPortraitUrls = new Set();
+const castChipPortraitUrls = new Set();
 const libraryAudioUrls = new Set();
 const previewIllustrationUrls = new Set();
 const modalIllustrationUrls = new Set();
@@ -653,6 +664,7 @@ function showView(name) {
   }
   $$(".view").forEach((view) => view.classList.toggle("active", view.dataset.view === name));
   $$("[data-view-link]").forEach((link) => link.classList.toggle("active", link.dataset.viewLink === name));
+  if (name === "characters") renderCharactersGallery();
   if (name === "library") renderLibrary();
   if (name === "factory") loadYouTubeFactoryCatalog();
   window.scrollTo({ top: 0, behavior: "smooth" });
@@ -1790,11 +1802,14 @@ $("#story-form").addEventListener("submit", async (event) => {
   const form = new FormData(event.currentTarget);
   const button = $("#generate-button");
   const status = $("#form-status");
+  const selectedCharacters = getSelectedCastCharacters();
+  const castPromptSummary = composeSelectedCharactersPrompt(selectedCharacters, form.get("characters"));
+  const castVisualBible = composeSelectedCharactersVisualBible(selectedCharacters);
   const payload = {
     nickname: form.get("nickname"),
     age: form.get("age"),
     interests: form.get("interests"),
-    characters: form.get("characters"),
+    characters: castPromptSummary,
     lesson: form.get("lesson"),
     mood: form.get("mood"),
     minutes: Number(form.get("minutes")),
@@ -1873,7 +1888,7 @@ $("#story-form").addEventListener("submit", async (event) => {
         state.pendingFactoryPresetSignature &&
         state.pendingFactoryPresetSignature === currentFactoryPresetSignature()
           ? state.pendingFactoryVisualBible
-          : result.visual_bible || "",
+          : castVisualBible || result.visual_bible || "",
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       nickname: payload.nickname || "",
@@ -3848,10 +3863,444 @@ function currentFactoryPresetSignature() {
   ]);
 }
 
+function openCharacterDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(CHARACTER_DB_NAME, 1);
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains(CHARACTER_PORTRAIT_STORE_NAME)) {
+        request.result.createObjectStore(CHARACTER_PORTRAIT_STORE_NAME);
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function useCharacterPortraitStore(mode, operation) {
+  const db = await openCharacterDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction(CHARACTER_PORTRAIT_STORE_NAME, mode);
+    const request = operation(transaction.objectStore(CHARACTER_PORTRAIT_STORE_NAME));
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+    transaction.oncomplete = () => db.close();
+    transaction.onerror = () => reject(transaction.error);
+  });
+}
+
+const saveLocalCharacterPortrait = (characterId, blob) =>
+  useCharacterPortraitStore("readwrite", (store) => store.put(blob, characterId));
+const getLocalCharacterPortrait = (characterId) =>
+  useCharacterPortraitStore("readonly", (store) => store.get(characterId));
+const deleteLocalCharacterPortrait = (characterId) =>
+  useCharacterPortraitStore("readwrite", (store) => store.delete(characterId));
+
+function readLocalCharacters() {
+  try {
+    const parsed = JSON.parse(localStorage.getItem(CHARACTERS_STORAGE_KEY) || "[]");
+    return Array.isArray(parsed) ? parsed.filter((c) => c && c.id && c.name) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeLocalCharacters(characters) {
+  try {
+    localStorage.setItem(CHARACTERS_STORAGE_KEY, JSON.stringify(characters));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+function getSelectedCastCharacters() {
+  return state.characters.filter((c) => state.selectedCharacterIds.has(c.id));
+}
+
+function composeSelectedCharactersPrompt(selected, extraText = "") {
+  const parts = selected.map((c) =>
+    c.personality ? `${c.name} (${c.personality})` : `${c.name} (${c.role || "friend"})`
+  );
+  const extra = String(extraText || "").trim();
+  if (extra) parts.push(extra);
+  return parts.join("; ").slice(0, 180);
+}
+
+function composeSelectedCharactersVisualBible(selected) {
+  if (!selected.length) return "";
+  const items = selected
+    .filter((c) => c.name && c.appearance)
+    .map((c) => {
+      const details = [`${c.name} (${c.role || "character"}): ${c.appearance}`];
+      if (c.outfit) details.push(`wearing ${c.outfit}`);
+      if (c.palette) details.push(`palette: ${c.palette}`);
+      return details.join("; ");
+    });
+  if (!items.length) return "";
+  return `Recurring cast — ${items.join(" | ")}. Keep faces, outfits, proportions, and warm watercolor palette consistent in every scene.`.slice(
+    0,
+    600
+  );
+}
+
+function revokeUrlSet(urlSet) {
+  urlSet.forEach((url) => URL.revokeObjectURL(url));
+  urlSet.clear();
+}
+
+function setCharacterPortraitPreview(blob) {
+  const img = $("#character-portrait-img");
+  const placeholder = $("#character-portrait-placeholder");
+  const clearBtn = $("#clear-character-portrait-btn");
+  if (state.pendingCharacterPortraitUrl) {
+    URL.revokeObjectURL(state.pendingCharacterPortraitUrl);
+    state.pendingCharacterPortraitUrl = null;
+  }
+  if (blob && img) {
+    const url = URL.createObjectURL(blob);
+    state.pendingCharacterPortraitUrl = url;
+    img.src = url;
+    img.classList.remove("hidden");
+    placeholder?.classList.add("hidden");
+    clearBtn?.classList.remove("hidden");
+  } else {
+    if (img) {
+      img.removeAttribute("src");
+      img.classList.add("hidden");
+    }
+    placeholder?.classList.remove("hidden");
+    clearBtn?.classList.add("hidden");
+  }
+}
+
+function resetCharacterForm() {
+  const form = $("#character-form");
+  if (!form) return;
+  form.reset();
+  if ($("#character-id")) $("#character-id").value = "";
+  if ($("#character-form-heading")) $("#character-form-heading").textContent = "Build a main character";
+  if ($("#save-character-btn")) $("#save-character-btn").textContent = "Save character";
+  $("#cancel-character-edit-btn")?.classList.add("hidden");
+  state.pendingCharacterPortraitBlob = null;
+  state.characterPortraitRemoved = false;
+  setCharacterPortraitPreview(null);
+}
+
+async function loadCharacterIntoForm(character) {
+  if (!character) return;
+  if ($("#character-id")) $("#character-id").value = character.id;
+  if ($("#character-name")) $("#character-name").value = character.name || "";
+  if ($("#character-role")) $("#character-role").value = character.role || "Child hero";
+  if ($("#character-appearance")) $("#character-appearance").value = character.appearance || "";
+  if ($("#character-outfit")) $("#character-outfit").value = character.outfit || "";
+  if ($("#character-palette")) $("#character-palette").value = character.palette || "";
+  if ($("#character-personality")) $("#character-personality").value = character.personality || "";
+  if ($("#character-form-heading")) $("#character-form-heading").textContent = `Edit ${character.name}`;
+  if ($("#save-character-btn")) $("#save-character-btn").textContent = "Update character";
+  $("#cancel-character-edit-btn")?.classList.remove("hidden");
+  state.pendingCharacterPortraitBlob = null;
+  state.characterPortraitRemoved = false;
+  const blob = await getLocalCharacterPortrait(character.id).catch(() => null);
+  setCharacterPortraitPreview(blob || null);
+  $("#character-form")?.scrollIntoView?.({ behavior: "smooth", block: "start" });
+}
+
+async function loadCharacters() {
+  const localChars = readLocalCharacters();
+  const byId = new Map(localChars.map((c) => [c.id, c]));
+  const syncBadge = $("#characters-sync-badge");
+  if (state.account) {
+    try {
+      const response = await fetch("/api/characters");
+      if (response.ok) {
+        const data = await response.json();
+        for (const cloudChar of data.characters || []) {
+          const prev = byId.get(cloudChar.id);
+          if (!prev || String(cloudChar.updatedAt || "") >= String(prev.updatedAt || "")) {
+            byId.set(cloudChar.id, cloudChar);
+          }
+        }
+        if (syncBadge) syncBadge.textContent = "Synced with your parent account";
+      }
+    } catch {
+      if (syncBadge) syncBadge.textContent = "Saved on this device";
+    }
+  } else if (syncBadge) {
+    syncBadge.textContent = "Saved on this device";
+  }
+  state.characters = [...byId.values()].sort((a, b) =>
+    String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || ""))
+  );
+  writeLocalCharacters(state.characters);
+  await renderCreateCastPicker();
+  await renderCharactersGallery();
+}
+
+async function renderCreateCastPicker() {
+  const container = $("#create-cast-chips");
+  if (!container) return;
+  revokeUrlSet(castChipPortraitUrls);
+  if (!state.characters.length) {
+    container.innerHTML =
+      '<p class="create-cast-empty">No saved characters yet. Build recurring heroes in the Characters tab to keep their look consistent across stories.</p>';
+    return;
+  }
+  const portraits = await Promise.all(
+    state.characters.map((c) => getLocalCharacterPortrait(c.id).catch(() => null))
+  );
+  container.innerHTML = "";
+  state.characters.forEach((character, idx) => {
+    const selected = state.selectedCharacterIds.has(character.id);
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = `cast-chip${selected ? " selected" : ""}`;
+    chip.setAttribute("aria-pressed", selected ? "true" : "false");
+    const portraitBlob = portraits[idx];
+    if (portraitBlob) {
+      const img = document.createElement("img");
+      const url = URL.createObjectURL(portraitBlob);
+      castChipPortraitUrls.add(url);
+      img.src = url;
+      img.alt = "";
+      img.className = "cast-chip-avatar";
+      chip.append(img);
+    } else {
+      const badge = document.createElement("span");
+      badge.className = "cast-chip-avatar";
+      badge.setAttribute("aria-hidden", "true");
+      badge.textContent = (character.name || "?").slice(0, 1).toUpperCase();
+      chip.append(badge);
+    }
+    const label = document.createElement("span");
+    label.textContent = `${character.name}${selected ? " ✓" : ""}`;
+    chip.append(label);
+    chip.addEventListener("click", () => {
+      if (state.selectedCharacterIds.has(character.id)) {
+        state.selectedCharacterIds.delete(character.id);
+      } else {
+        state.selectedCharacterIds.add(character.id);
+      }
+      renderCreateCastPicker();
+    });
+    container.append(chip);
+  });
+}
+
+async function renderCharactersGallery() {
+  const grid = $("#characters-grid");
+  const empty = $("#empty-characters");
+  if (!grid || !empty) return;
+  revokeUrlSet(characterPortraitUrls);
+  if (!state.characters.length) {
+    grid.innerHTML = "";
+    empty.classList.remove("hidden");
+    return;
+  }
+  empty.classList.add("hidden");
+  const portraits = await Promise.all(
+    state.characters.map((c) => getLocalCharacterPortrait(c.id).catch(() => null))
+  );
+  grid.innerHTML = "";
+  state.characters.forEach((character, idx) => {
+    const card = document.createElement("article");
+    card.className = "character-card";
+
+    const art = document.createElement("div");
+    art.className = "character-card-art";
+    const portraitBlob = portraits[idx];
+    if (portraitBlob) {
+      const img = document.createElement("img");
+      const url = URL.createObjectURL(portraitBlob);
+      characterPortraitUrls.add(url);
+      img.src = url;
+      img.alt = `${character.name} watercolor portrait`;
+      art.append(img);
+    } else {
+      const monogram = document.createElement("div");
+      monogram.className = "character-card-monogram";
+      monogram.setAttribute("aria-hidden", "true");
+      monogram.textContent = (character.name || "?").slice(0, 2).toUpperCase();
+      art.append(monogram);
+    }
+
+    const body = document.createElement("div");
+    body.className = "character-card-body";
+    body.innerHTML = `
+      <span class="character-card-meta">${escapeHtml(character.role || "Child hero")}</span>
+      <h3>${escapeHtml(character.name)}</h3>
+      <p>${escapeHtml(character.appearance)}</p>
+      ${character.outfit ? `<p class="character-card-detail"><strong>Outfit:</strong> ${escapeHtml(character.outfit)}</p>` : ""}
+      ${character.palette ? `<p class="character-card-detail"><strong>Palette:</strong> ${escapeHtml(character.palette)}</p>` : ""}
+      ${character.personality ? `<p class="character-card-detail"><strong>Traits:</strong> ${escapeHtml(character.personality)}</p>` : ""}
+    `;
+
+    const actions = document.createElement("div");
+    actions.className = "character-card-actions";
+
+    const useBtn = document.createElement("button");
+    useBtn.type = "button";
+    useBtn.className = "primary-button compact";
+    useBtn.textContent = "Use in story";
+    useBtn.addEventListener("click", async () => {
+      state.selectedCharacterIds.add(character.id);
+      await renderCreateCastPicker();
+      showView("create");
+      setStatus(
+        $("#form-status"),
+        `Cast ${character.name} in your next story! Their look and watercolor guide will carry into illustrations and movies.`
+      );
+    });
+
+    const editBtn = document.createElement("button");
+    editBtn.type = "button";
+    editBtn.className = "secondary-button compact";
+    editBtn.textContent = "Edit";
+    editBtn.addEventListener("click", () => loadCharacterIntoForm(character));
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "text-button danger";
+    deleteBtn.textContent = "Delete";
+    deleteBtn.addEventListener("click", async () => {
+      if (!window.confirm(`Delete ${character.name} from your characters?`)) return;
+      state.characters = state.characters.filter((item) => item.id !== character.id);
+      state.selectedCharacterIds.delete(character.id);
+      writeLocalCharacters(state.characters);
+      await deleteLocalCharacterPortrait(character.id).catch(() => {});
+      if (state.account) {
+        await fetch(`/api/characters?id=${encodeURIComponent(character.id)}`, { method: "DELETE" }).catch(() => {});
+      }
+      if ($("#character-id")?.value === character.id) resetCharacterForm();
+      await renderCreateCastPicker();
+      await renderCharactersGallery();
+    });
+
+    actions.append(useBtn, editBtn, deleteBtn);
+    body.append(actions);
+    card.append(art, body);
+    grid.append(card);
+  });
+}
+
+$("#open-characters-from-create")?.addEventListener("click", () => showView("characters"));
+
+$$("#character-palette-presets .palette-chip").forEach((chip) => {
+  chip.addEventListener("click", () => {
+    if ($("#character-palette")) $("#character-palette").value = chip.dataset.palette || "";
+  });
+});
+
+$("#clear-character-portrait-btn")?.addEventListener("click", () => {
+  state.pendingCharacterPortraitBlob = null;
+  state.characterPortraitRemoved = true;
+  setCharacterPortraitPreview(null);
+});
+
+$("#cancel-character-edit-btn")?.addEventListener("click", () => {
+  resetCharacterForm();
+  setStatus($("#character-form-status"), "");
+});
+
+$("#paint-character-portrait-btn")?.addEventListener("click", async () => {
+  if (state.paintingCharacterPortrait) return;
+  const statusEl = $("#character-form-status");
+  const btn = $("#paint-character-portrait-btn");
+  const name = ($("#character-name")?.value || "").trim();
+  const appearance = ($("#character-appearance")?.value || "").trim();
+  if (!name || !appearance) {
+    setStatus(statusEl, "Add a character name and what they look like before painting a portrait.");
+    return;
+  }
+  state.paintingCharacterPortrait = true;
+  if (btn) btn.disabled = true;
+  setStatus(statusEl, `Painting a watercolor portrait of ${name}…`, true);
+  try {
+    const response = await fetch("/api/character-portrait", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        character: {
+          id: $("#character-id")?.value || "preview-character",
+          name,
+          role: $("#character-role")?.value || "Child hero",
+          appearance,
+          outfit: ($("#character-outfit")?.value || "").trim(),
+          palette: ($("#character-palette")?.value || "").trim(),
+          personality: ($("#character-personality")?.value || "").trim(),
+        },
+      }),
+    });
+    if (!response.ok) {
+      throw new Error(await readErrorMessage(response, "We could not paint that character portrait right now."));
+    }
+    const blob = await response.blob();
+    state.pendingCharacterPortraitBlob = blob;
+    state.characterPortraitRemoved = false;
+    setCharacterPortraitPreview(blob);
+    setStatus(statusEl, `Painted ${name}'s watercolor portrait! Click Save character to keep it.`);
+  } catch (err) {
+    setStatus(statusEl, err?.message || "Could not paint that character portrait right now.");
+  } finally {
+    state.paintingCharacterPortrait = false;
+    if (btn) btn.disabled = false;
+  }
+});
+
+$("#character-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const statusEl = $("#character-form-status");
+  const existingId = ($("#character-id")?.value || "").trim();
+  const existing = existingId ? state.characters.find((c) => c.id === existingId) : null;
+  const id = existingId || crypto.randomUUID();
+  const name = ($("#character-name")?.value || "").trim();
+  const appearance = ($("#character-appearance")?.value || "").trim();
+  if (!name || !appearance) {
+    setStatus(statusEl, "Add a name and appearance description to save your character.");
+    return;
+  }
+  const hasExistingPortrait = Boolean(existing && existing.hasPortrait && !state.characterPortraitRemoved);
+  const character = {
+    id,
+    name: name.slice(0, 40),
+    role: $("#character-role")?.value || "Child hero",
+    appearance: appearance.slice(0, 240),
+    outfit: ($("#character-outfit")?.value || "").trim().slice(0, 160),
+    palette: ($("#character-palette")?.value || "").trim().slice(0, 120),
+    personality: ($("#character-personality")?.value || "").trim().slice(0, 160),
+    hasPortrait: Boolean(state.pendingCharacterPortraitBlob) || hasExistingPortrait,
+    createdAt: existing?.createdAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  if (state.pendingCharacterPortraitBlob) {
+    await saveLocalCharacterPortrait(id, state.pendingCharacterPortraitBlob).catch(() => {});
+  } else if (state.characterPortraitRemoved) {
+    await deleteLocalCharacterPortrait(id).catch(() => {});
+  }
+  state.characters = [character, ...state.characters.filter((item) => item.id !== id)];
+  writeLocalCharacters(state.characters);
+  let cloudNote = "";
+  if (state.account) {
+    try {
+      const response = await fetch("/api/characters", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ character }),
+      });
+      if (response.ok) cloudNote = " and synced to your parent account";
+    } catch {
+      // Local copy is already saved
+    }
+  }
+  resetCharacterForm();
+  await renderCreateCastPicker();
+  await renderCharactersGallery();
+  setStatus(statusEl, `Saved ${character.name}${cloudNote}. Click "Use in story" anytime to cast them!`);
+});
+
 async function initialize() {
   loadDevicePreferences();
   await loadConfig();
   await loadAccount();
+  await loadCharacters();
   const draft = getDraft();
   if (draft) {
     $("#restore-draft-button").classList.remove("hidden");

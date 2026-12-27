@@ -742,3 +742,54 @@ test("YouTube Factory admin access is strictly restricted to kllyjsn@gmail.com",
   assert.match(preset.interests, /Twilight Lantern Pond & Bedtime Home/);
   assert.equal(buildStudioPresetForEpisode("unknown-ep"), null);
 });
+
+test("Characters library sanitizes inputs, builds original portrait prompts, and composes bounded visual guides", async () => {
+  const {
+    sanitizeCharacter,
+    buildCharacterPortraitPrompt,
+    composeCharactersVisualBible,
+    composeCharactersPromptSummary,
+  } = await import("../netlify/lib/characters.mjs");
+
+  const pippa = sanitizeCharacter({
+    id: "char-pippa-1",
+    name: "  Pippa  ",
+    role: "Child hero",
+    appearance: "Six-year-old girl with curly chestnut hair and rosy cheeks",
+    outfit: "Ochre beanie and sage cardigan",
+    palette: "Honey gold and moss green",
+    personality: "Curious and kind",
+    hasPortrait: true,
+  });
+  assert.equal(pippa.name, "Pippa");
+  assert.equal(pippa.role, "Child hero");
+  assert.equal(pippa.hasPortrait, true);
+
+  assert.throws(() => sanitizeCharacter({ id: "bad id!", name: "Pippa", appearance: "Curly hair" }), /valid character ID/i);
+  assert.throws(() => sanitizeCharacter({ id: "char-2", name: "", appearance: "Curly hair" }), /name/i);
+  assert.throws(() => sanitizeCharacter({ id: "char-3", name: "Bramble", appearance: "" }), /looks like/i);
+
+  const portraitPrompt = buildCharacterPortraitPrompt(pippa);
+  assert.match(portraitPrompt, /Pippa \(child hero\)/);
+  assert.match(portraitPrompt, /Ochre beanie and sage cardigan/);
+  assert.match(portraitPrompt, /No text, letters/i);
+
+  const bramble = sanitizeCharacter({
+    id: "char-bramble-1",
+    name: "Bramble",
+    role: "Animal companion",
+    appearance: "Scruffy warm-brown terrier puppy",
+    outfit: "Red neckerchief",
+    personality: "Loyal and bouncy",
+  });
+  const guide = composeCharactersVisualBible([pippa, bramble]);
+  assert.ok(guide.length <= 600);
+  assert.match(guide, /Pippa/);
+  assert.match(guide, /Bramble/);
+  assert.match(guide, /Red neckerchief/);
+
+  const summary = composeCharactersPromptSummary([pippa, bramble], "a shy lantern owl");
+  assert.ok(summary.length <= 180);
+  assert.match(summary, /Pippa \(Curious and kind\)/);
+  assert.match(summary, /a shy lantern owl/);
+});
