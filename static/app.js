@@ -29,6 +29,8 @@ const state = {
   cloudOwner: null,
   cloudStories: new Map(),
   generating: false,
+  generationRecovery: null,
+  retryingGeneration: false,
   repeatSubmission: false,
   approvingStory: null,
   narratingStory: null,
@@ -1988,24 +1990,34 @@ $("#story-form").addEventListener("submit", async (event) => {
   ) {
     return;
   }
+  const payloadSignature = JSON.stringify(payload);
+  const recovery =
+    state.retryingGeneration && state.generationRecovery?.payloadSignature === payloadSignature
+      ? state.generationRecovery
+      : null;
+  state.retryingGeneration = false;
+  if (!recovery) state.generationRecovery = null;
   trackPilotEvent("story_submitted");
   button.disabled = true;
   state.generating = true;
   startWritingStudio();
 
   try {
-    setStatus(status, "Planning the story…", true);
-    const outlineResponse = await fetch("/api/generate-story", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...payload, stage: payload.minutes === 3 ? undefined : "outline" }),
-    });
-    if (!outlineResponse.ok) {
-      const err = new Error(await readErrorMessage(outlineResponse, "We could not plan that story."));
-      err.status = outlineResponse.status;
-      throw err;
+    let outline = recovery?.outline;
+    if (!outline) {
+      setStatus(status, "Planning the story…", true);
+      const outlineResponse = await fetch("/api/generate-story", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...payload, stage: payload.minutes === 3 ? undefined : "outline" }),
+      });
+      if (!outlineResponse.ok) {
+        const err = new Error(await readErrorMessage(outlineResponse, "We could not plan that story."));
+        err.status = outlineResponse.status;
+        throw err;
+      }
+      outline = await outlineResponse.json();
     }
-    const outline = await outlineResponse.json();
     showWritingStage(1);
     let result;
     const completeChapters =
@@ -2019,9 +2031,15 @@ $("#story-form").addEventListener("submit", async (event) => {
       if (!Array.isArray(outline.chapters) || outline.chapters.length !== 4) {
         throw new Error("The story plan came back incomplete. Please try again.");
       }
-      const chapters = [];
-      const reviewNotes = [];
-      for (let chapterIndex = 0; chapterIndex < outline.chapters.length; chapterIndex += 1) {
+      const chapters = recovery?.chapters ? structuredClone(recovery.chapters) : [];
+      const reviewNotes = recovery?.reviewNotes ? [...recovery.reviewNotes] : [];
+      state.generationRecovery = {
+        payloadSignature,
+        outline,
+        chapters: structuredClone(chapters),
+        reviewNotes: [...reviewNotes],
+      };
+      for (let chapterIndex = chapters.length; chapterIndex < outline.chapters.length; chapterIndex += 1) {
         showWritingStage(chapterIndex < 2 ? 1 : chapterIndex < 3 ? 2 : 3);
         setStatus(status, `Writing chapter ${chapterIndex + 1} of ${outline.chapters.length}…`, true);
         const chapterResponse = await fetch("/api/generate-story", {
@@ -2046,6 +2064,12 @@ $("#story-form").addEventListener("submit", async (event) => {
         if (chapter.review_note && !/^none[.!]?$/i.test(chapter.review_note.trim())) {
           reviewNotes.push(chapter.review_note.trim().slice(0, 180));
         }
+        state.generationRecovery = {
+          payloadSignature,
+          outline,
+          chapters: structuredClone(chapters),
+          reviewNotes: [...reviewNotes],
+        };
       }
       showWritingStage(3, true);
       result = {
@@ -2117,6 +2141,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     };
     state.pendingFactoryVisualBible = "";
     state.pendingFactoryPresetSignature = "";
+    state.generationRecovery = null;
     clearPendingSequel();
     const wasRepeat = state.repeatSubmission;
     state.repeatSubmission = false;
@@ -2155,6 +2180,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     trackPilotEvent("generation_failed");
   } finally {
     state.generating = false;
+    state.retryingGeneration = false;
     state.repeatSubmission = false;
     button.disabled = false;
     stopWritingStudio();
@@ -2164,11 +2190,13 @@ $("#story-form").addEventListener("submit", async (event) => {
 
 $("#retry-generation").addEventListener("click", () => {
   $("#generation-recovery").hidden = true;
+  state.retryingGeneration = true;
   $("#story-form").requestSubmit();
 });
 
 $("#edit-generation-details").addEventListener("click", () => {
   $("#generation-recovery").hidden = true;
+  state.generationRecovery = null;
   $("#interests").focus();
 });
 
