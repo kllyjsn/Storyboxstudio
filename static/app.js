@@ -1919,7 +1919,11 @@ $("#story-form").addEventListener("submit", async (event) => {
         state.pendingFactoryPresetSignature &&
         state.pendingFactoryPresetSignature === currentFactoryPresetSignature()
           ? state.pendingFactoryVisualBible
-          : [castVisualBible, activeSequel?.priorVisualBible, result.visual_bible].filter(Boolean).join(" ").slice(0, 600),
+          : (() => {
+              const parts = [castVisualBible, activeSequel?.priorVisualBible, result.visual_bible].filter(Boolean);
+              const partBudget = Math.floor(598 / Math.max(1, parts.length));
+              return parts.map((part) => String(part).slice(0, partBudget)).join(" ").slice(0, 600);
+            })(),
       id: crypto.randomUUID(),
       createdAt: new Date().toISOString(),
       nickname: payload.nickname || "",
@@ -5045,8 +5049,13 @@ function summarizeApprovedChapters(story) {
   const openings = chapters
     .map((ch) => {
       const text = String(ch?.text || "").replace(/\s+/g, " ").trim();
-      const first = (text.match(/[^.!?]+[.!?]+/)?.[0] || text).trim();
-      return first.length > perChapter ? `${first.slice(0, Math.max(1, perChapter - 1)).trimEnd()}…` : first;
+      const sentences = text.match(/[^.!?]+[.!?]+/g) || [text];
+      const first = sentences[0].trim();
+      const middle = sentences[Math.floor(sentences.length / 2)]?.trim() || "";
+      const excerpt = middle && middle !== first ? `${first} ${middle}` : first;
+      return excerpt.length > perChapter
+        ? `${excerpt.slice(0, Math.max(1, perChapter - 1)).trimEnd()}…`
+        : excerpt;
     })
     .join(" | ")
     .slice(0, openingBudget);
