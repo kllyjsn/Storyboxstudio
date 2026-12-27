@@ -5557,6 +5557,13 @@ async function renderStoryCircleStep() {
       moodValue: storyCircleState.moodValue,
       maxCharacters: MAX_SELECTED_CAST_CHARACTERS,
     });
+    const existingCharacterNotes = $("#characters")?.value.trim();
+    if (existingCharacterNotes) {
+      draft.summaryLines.push({
+        label: "Parent character notes",
+        value: existingCharacterNotes,
+      });
+    }
     const summaryEl = $("#story-circle-summary");
     if (summaryEl) {
       summaryEl.innerHTML = draft.summaryLines
@@ -5775,7 +5782,6 @@ async function applyStoryCircleToForm() {
 
   state.selectedCharacterIds = new Set(draft.characterIds);
   clearPendingSequel();
-  if ($("#characters")) $("#characters").value = "";
   $("#interests").value = draft.interests;
   $("#lesson").value = draft.lesson;
   const moodRadio = $(`input[name="mood"][value="${draft.mood}"]`);
