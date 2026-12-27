@@ -1208,7 +1208,9 @@ async function renderMoviePilotStudio(story = state.currentStory) {
       retryBtn.className = "text-button";
       retryBtn.textContent = "Retry clip";
       retryBtn.addEventListener("click", () => {
-        const editedNotes = ($("#movie-revision-notes")?.value || "").trim();
+        const selectedTarget = $("#movie-revision-target")?.value || "all";
+        const targetMatchesScene = selectedTarget === "all" || Number(selectedTarget) === index;
+        const editedNotes = targetMatchesScene ? ($("#movie-revision-notes")?.value || "").trim() : "";
         runMovieClipBatch(state.currentStory, [index], {
           directorNotes: editedNotes || liveState?.directorNotes || "",
         }).catch(() => {});
