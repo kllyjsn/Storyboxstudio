@@ -1103,6 +1103,14 @@ async function loadAccount() {
       await loadCloudPreferences();
     } else {
       state.cloudOwner = null;
+      try {
+        const storedDraft = JSON.parse(localStorage.getItem("storybox-draft") || "null");
+        if (storedDraft?._draftOwner && storedDraft._draftOwner !== "device") {
+          localStorage.removeItem("storybox-draft");
+        }
+      } catch {
+        localStorage.removeItem("storybox-draft");
+      }
       await removeCloudOnlyStories();
     }
   } catch {
@@ -2133,7 +2141,7 @@ async function initialize() {
   await loadConfig();
   await loadAccount();
   const draft = getDraft();
-  const latestStory = (state.account ? draft : null) || getVisibleStories()[0];
+  const latestStory = draft ? (state.account ? draft : null) : getVisibleStories()[0];
   if (latestStory && !state.currentStory) {
     renderStory(latestStory);
   }
