@@ -11,6 +11,7 @@ import {
 } from "../netlify/lib/storybox.mjs";
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
 import {
+  MOVIE_CLIP_DURATION_SECONDS,
   MOVIE_MODEL,
   buildMovieClipPrompt,
   getMoviePilotAccess,
@@ -592,4 +593,70 @@ test("sanitizeCloudStory preserves valid movieTargetMinutes (3, 5, 8, 10) and dr
   }
   const invalid = sanitizeCloudStory({ ...base, movieTargetMinutes: 99 }, { approved: true });
   assert.equal(invalid.movieTargetMinutes, undefined);
+});
+
+test("Sakuga hybrid defaults to 5-second Mischief 2 clips and applies bounded parent directorNotes", () => {
+  assert.equal(MOVIE_CLIP_DURATION_SECONDS, 5);
+  const prompt = buildMovieClipPrompt({
+    title: "Pippa and the Lantern",
+    chapters: [
+      {
+        title: "Twilight Creek",
+        text: "Pippa watched her red paper boat drift under the willow tree while fireflies glowed.",
+      },
+    ],
+    spreadIndex: 0,
+    visualBible: "Pippa in mustard sweater and blue boots.",
+    directorNotes: "Warmer lantern glow and gentler river ripples " + "x".repeat(400),
+  });
+  assert.match(prompt, /5-second storybook motion/);
+  assert.match(prompt, /Parent direction for this revision: Warmer lantern glow and gentler river ripples/);
+  assert.match(prompt, /Strictly wholesome and child-safe/);
+  assert.ok(prompt.length < 1500);
+
+  assert.throws(
+    () =>
+      buildMovieClipPrompt({
+        title: "Pippa and the Lantern",
+        chapters: [{ title: "Twilight Creek", text: "Pippa walked by the creek." }],
+        spreadIndex: 0,
+        directorNotes: "Show our house at 123 Maple Street or email parent@example.com",
+      }),
+    /remove addresses, emails, phone numbers, or links/i
+  );
+
+  assert.throws(
+    () =>
+      buildMovieClipPrompt({
+        title: "Pippa and the Lantern",
+        chapters: [{ title: "Twilight Creek", text: "Pippa walked by the creek." }],
+        spreadIndex: 0,
+        directorNotes: "paint 123 maple street in the background",
+      }),
+    /remove addresses, emails, phone numbers, or links/i
+  );
+
+  const safeRoadPrompt = buildMovieClipPrompt({
+    title: "Pippa and the Lantern",
+    chapters: [{ title: "Twilight Creek", text: "Pippa walked by the creek." }],
+    spreadIndex: 0,
+    directorNotes: "Show 12 foxes crossing the road slowly",
+  });
+  assert.match(safeRoadPrompt, /Show 12 foxes crossing the road slowly/);
+});
+
+test("StoryboxCinema infers story moods and builds deterministic particle fields", () => {
+  const code = fs.readFileSync(new URL("../static/cinema-engine.js", import.meta.url), "utf8");
+  const sandbox = { module: { exports: {} }, globalThis: {} };
+  vm.runInNewContext(code, sandbox);
+  const cinema = sandbox.module.exports;
+
+  assert.equal(cinema.inferStoryMood({ title: "Goodnight Moon Lantern" }).id, "lullaby");
+  assert.equal(cinema.inferStoryMood({ title: "The Snowy Mountain Sled" }).id, "winter");
+  assert.equal(cinema.inferStoryMood({ title: "Sail the Red Paper Boat" }).id, "adventure");
+  assert.equal(cinema.inferStoryMood({ title: "Pippa in the Sunny Garden" }).id, "meadow");
+
+  const particles = cinema.createParticleField("lullaby", 20);
+  assert.equal(particles.length, 20);
+  assert.ok(particles.every((p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1));
 });

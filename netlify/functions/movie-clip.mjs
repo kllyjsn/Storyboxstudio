@@ -172,6 +172,7 @@ export default async (req) => {
       chapters: normalized.chapters,
       spreadIndex,
       visualBible,
+      directorNotes: typeof body.director_notes === "string" ? body.director_notes : "",
     });
     await moderateIllustrationPromptInput(prompt);
     const job = await submitOpenRouterMovieClip({ prompt, frameDataUrl: frame.dataUrl });
