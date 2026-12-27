@@ -2268,18 +2268,49 @@ $("#approve-button").addEventListener("click", async () => {
 });
 
 $$("[data-story-feedback]").forEach((button) => {
-  button.addEventListener("click", () => {
+  button.addEventListener("click", async () => {
     const story = state.currentStory;
     const feedback = button.dataset.storyFeedback;
-    if (!story?.approved || !["positive", "negative"].includes(feedback) || getStoryFeedback(story.id)) {
+    if (
+      !story?.approved ||
+      !["positive", "negative"].includes(feedback) ||
+      getStoryFeedback(story.id) ||
+      button.disabled
+    ) {
       return;
     }
+    const buttons = $$("#story-feedback [data-story-feedback]");
+    buttons.forEach((btn) => {
+      btn.disabled = true;
+    });
+    setStatus($("#story-feedback-status"), "Sending anonymous feedback…", true);
     try {
-      localStorage.setItem(feedbackStorageKey(story.id), feedback);
-    } catch {}
-    storyFeedbackResponses.set(story.id, feedback);
-    trackPilotEvent(`story_feedback_${feedback}`);
-    renderStoryFeedback(story);
+      const response = await fetch("/api/pilot-metrics", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ event: `story_feedback_${feedback}` }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok || data.counted === false) {
+        throw new Error("Could not record feedback right now. Please try again.");
+      }
+      try {
+        localStorage.setItem(feedbackStorageKey(story.id), feedback);
+      } catch {}
+      storyFeedbackResponses.set(story.id, feedback);
+      if (state.currentStory?.id === story.id) renderStoryFeedback(story);
+    } catch (error) {
+      if (state.currentStory?.id === story.id) {
+        setStatus(
+          $("#story-feedback-status"),
+          error?.message || "Could not record feedback right now. Please try again."
+        );
+      }
+    } finally {
+      buttons.forEach((btn) => {
+        btn.disabled = false;
+      });
+    }
   });
 });
 

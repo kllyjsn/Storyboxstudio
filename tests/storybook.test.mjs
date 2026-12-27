@@ -306,7 +306,7 @@ test("first-story onboarding, recovery, feedback, and accessibility controls are
   assert.match(html, /data-story-feedback="positive"/);
   assert.match(app, /function applyFirstStorySpark/);
   assert.match(app, /trackPilotEvent\("generation_failed"\)/);
-  assert.match(app, /trackPilotEvent\(`story_feedback_\$\{feedback\}`\)/);
+  assert.match(app, /JSON\.stringify\(\{\s*event:\s*`story_feedback_\$\{feedback\}`\s*\}\)/);
   assert.doesNotMatch(
     app,
     /startWritingStudio\(\);\s*if \(state\.currentStory\) invalidateApproval/
