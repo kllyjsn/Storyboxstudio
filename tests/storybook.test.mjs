@@ -1,5 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import vm from "node:vm";
 import {
   buildIllustrationPrompt,
   buildStorySpreads,
@@ -249,4 +251,87 @@ test("narrate validates chapter_index bounds when narrating per chapter", async 
     { ip: "127.0.0.1" }
   );
   assert.equal(badChapter.status, 400);
+});
+
+function loadWavHelpers() {
+  const source = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const start = source.indexOf("function parseWavBuffer(");
+  const end = source.indexOf("function trackPilotEvent(");
+  assert.ok(start > 0 && end > start);
+  const context = { Blob, ArrayBuffer, DataView, Uint8Array, Math, Error, String };
+  vm.runInNewContext(source.slice(start, end), context);
+  return { parseWavBuffer: context.parseWavBuffer, stitchWavBuffers: context.stitchWavBuffers };
+}
+
+function makeTestWav(pcmBytes, sampleRate = 24000, channels = 1, bitsPerSample = 16) {
+  const blockAlign = (channels * bitsPerSample) / 8;
+  const buffer = new ArrayBuffer(44 + pcmBytes.length);
+  const view = new DataView(buffer);
+  const writeTag = (pos, str) => {
+    for (let i = 0; i < 4; i += 1) view.setUint8(pos + i, str.charCodeAt(i));
+  };
+  writeTag(0, "RIFF");
+  view.setUint32(4, 36 + pcmBytes.length, true);
+  writeTag(8, "WAVE");
+  writeTag(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, bitsPerSample, true);
+  writeTag(36, "data");
+  view.setUint32(40, pcmBytes.length, true);
+  new Uint8Array(buffer, 44).set(pcmBytes);
+  return buffer;
+}
+
+test("stitchWavBuffers combines chapter WAVs with pause and exact chapterStarts", async () => {
+  const { parseWavBuffer, stitchWavBuffers } = loadWavHelpers();
+  const sampleRate = 24000;
+  const oneSecondPcm = new Uint8Array(sampleRate * 2).fill(7);
+  const halfSecondPcm = new Uint8Array(sampleRate).fill(3);
+  const { blob, chapterStarts } = stitchWavBuffers(
+    [makeTestWav(oneSecondPcm, sampleRate), makeTestWav(halfSecondPcm, sampleRate)],
+    0.5
+  );
+  assert.deepEqual(Array.from(chapterStarts), [0, 1.5]);
+  const stitched = parseWavBuffer(await blob.arrayBuffer());
+  assert.equal(stitched.fmt.sampleRate, sampleRate);
+  assert.equal(stitched.pcm.byteLength, oneSecondPcm.length + sampleRate + halfSecondPcm.length);
+});
+
+test("parseWavBuffer rejects truncated WAV data and stitchWavBuffers rejects format mismatch", () => {
+  const { parseWavBuffer, stitchWavBuffers } = loadWavHelpers();
+  const valid = makeTestWav(new Uint8Array(4800), 24000);
+  const truncated = valid.slice(0, 100);
+  assert.throws(() => parseWavBuffer(truncated), /truncated/i);
+
+  const otherRate = makeTestWav(new Uint8Array(4800), 16000);
+  assert.throws(() => stitchWavBuffers([valid, otherRate]), /formats did not match/i);
+});
+
+test("sanitizeCloudStory preserves valid chapterAudioStarts and drops malformed timing", () => {
+  const story = sanitizeCloudStory({
+    id: "story-timing-1",
+    title: "Starlight Boat",
+    chapters: [
+      { title: "One", text: "First." },
+      { title: "Two", text: "Second." },
+    ],
+    chapterAudioStarts: [0, 42.5],
+  });
+  assert.deepEqual(story.chapterAudioStarts, [0, 42.5]);
+
+  const badTiming = sanitizeCloudStory({
+    id: "story-timing-2",
+    title: "Starlight Boat",
+    chapters: [
+      { title: "One", text: "First." },
+      { title: "Two", text: "Second." },
+    ],
+    chapterAudioStarts: [10, 5],
+  });
+  assert.equal(badTiming.chapterAudioStarts, undefined);
 });
