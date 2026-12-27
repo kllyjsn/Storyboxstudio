@@ -4807,7 +4807,7 @@ async function renderLibrary() {
     renderLibrary();
   }));
 
-  await Promise.all(stories.map(async (story, index) => {
+  const coverLoads = Promise.all(stories.map(async (story, index) => {
     if (story.illustrationsApproved !== true) return;
     const cover = $(`#library-cover-${index}`);
     try {
@@ -4822,10 +4822,17 @@ async function renderLibrary() {
         <span class="library-cover-art-shade" aria-hidden="true"></span>
         <span class="library-cover-art-title">${escapeHtml(story.title)}</span>
       `;
-    } catch {}
+    } catch {
+      if (renderId === libraryRenderId && cover) {
+        cover.insertAdjacentHTML(
+          "beforeend",
+          '<span class="library-cover-note">Artwork couldn’t be opened</span>'
+        );
+      }
+    }
   }));
 
-  await Promise.all(stories.map(async (story, index) => {
+  const audioLoads = Promise.all(stories.map(async (story, index) => {
     if (!story.hasAudio) return;
     const container = $(`#library-audio-${index}`);
     try {
@@ -4850,6 +4857,7 @@ async function renderLibrary() {
       if (container) container.textContent = "Saved audio could not be opened on this device.";
     }
   }));
+  await Promise.all([coverLoads, audioLoads]);
 }
 
 function updateYouTubeFactoryNav() {

@@ -1148,6 +1148,8 @@ test("My Stories renders playful visual covers with approved artwork and a title
   assert.match(app, /hash = \(hash \* 31 \+ character\.codePointAt\(0\)\) >>> 0/);
   assert.match(app, /story\.illustrationsApproved !== true/);
   assert.match(app, /getLocalIllustration\(story\.id, 0, layout\)/);
+  assert.match(app, /Artwork couldn’t be opened/);
+  assert.match(app, /Promise\.all\(\[coverLoads, audioLoads\]\)/);
   assert.match(app, /libraryCoverUrls\.add\(url\)/);
   assert.match(app, /libraryCoverUrls\.forEach\(\(url\) => URL\.revokeObjectURL\(url\)\)/);
   assert.match(css, /\.library-cover\.has-art img/);
