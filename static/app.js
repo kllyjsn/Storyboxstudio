@@ -1377,13 +1377,14 @@ $("#narrate-button").addEventListener("click", async () => {
       chapterBuffers.push(await response.arrayBuffer());
     }
     if (!isSameApprovedStory(state.currentStory, story)) return;
-    const { blob, chapterStarts: spokenStarts } = stitchWavBuffers(chapterBuffers);
+    const { blob, chapterStarts: spokenStarts, totalDuration } = stitchWavBuffers(chapterBuffers);
     const spokenByIndex = new Map(narratableIndexes.map((idx, i) => [idx, spokenStarts[i]]));
-    let lastStart = 0;
-    const chapterStarts = story.chapters.map((_, idx) => {
-      if (spokenByIndex.has(idx)) lastStart = spokenByIndex.get(idx);
-      return lastStart;
-    });
+    let nextStart = totalDuration;
+    const chapterStarts = new Array(story.chapters.length);
+    for (let idx = story.chapters.length - 1; idx >= 0; idx -= 1) {
+      if (spokenByIndex.has(idx)) nextStart = spokenByIndex.get(idx);
+      chapterStarts[idx] = nextStart;
+    }
     trackPilotEvent("audio_created");
     showAudio(blob, state.currentStory);
     try {
