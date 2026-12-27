@@ -1036,6 +1036,24 @@ function renderApproval(message, loading = false) {
   renderMoviePilotStudio(story).catch(() => {});
 }
 
+function startApprovedStoryMedia(story) {
+  if (!isSameApprovedStory(state.currentStory, story)) return;
+  const createAudio = !story.hasAudio && state.config?.audioEnabled !== false;
+  const createIllustrations = !story.hasIllustrations && state.config?.illustrationsEnabled === true;
+  const media = [
+    createAudio ? "narration" : "",
+    createIllustrations ? "watercolor storybook" : "",
+  ].filter(Boolean);
+  if (!media.length) return;
+  setStatus(
+    $("#approval-status"),
+    `Approved. Creating ${media.join(" and ")} automatically…`,
+    true
+  );
+  if (createAudio) $("#narrate-button").click();
+  if (createIllustrations) $("#illustrate-button").click();
+}
+
 function clearPreviewIllustrations() {
   previewIllustrationUrls.forEach((url) => URL.revokeObjectURL(url));
   previewIllustrationUrls.clear();
@@ -2080,6 +2098,7 @@ $("#restore-draft-button").addEventListener("click", () => {
 $("#approve-button").addEventListener("click", async () => {
   const story = state.currentStory;
   if (!story || story.approved || state.generating || state.approvingStory === story) return;
+  let approvedForAutomaticMedia = null;
   state.approvingStory = story;
   renderApproval("Approving story…", true);
   try {
@@ -2114,6 +2133,7 @@ $("#approve-button").addEventListener("click", async () => {
         hasSameStoryContent(story, savedStory) && savedStory.illustrationsApproved === true,
     };
     state.currentStory = saveStory(approvedStory);
+    approvedForAutomaticMedia = structuredClone(state.currentStory);
     if (getDraft()?.id === approvedStory.id) localStorage.removeItem("storybox-draft");
     const approvedForSave = structuredClone(state.currentStory);
     trackPilotEvent("story_approved");
@@ -2156,6 +2176,7 @@ $("#approve-button").addEventListener("click", async () => {
   } finally {
     if (state.approvingStory === story) state.approvingStory = null;
     renderApproval();
+    if (approvedForAutomaticMedia) startApprovedStoryMedia(approvedForAutomaticMedia);
   }
 });
 

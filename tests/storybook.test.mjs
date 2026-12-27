@@ -3,7 +3,9 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import {
+  ALLOWED_AGES,
   buildIllustrationPrompt,
+  buildStoryPrompt,
   buildStorySpreads,
   issueApprovalToken,
   parseModelJsonObject,
@@ -36,6 +38,34 @@ import pilotMetrics, {
   readDashboardData,
   recordMetricEvent,
 } from "../netlify/functions/pilot-metrics.mjs";
+
+test("one-to-two-year-old stories use toddler-safe rhythm and simple language guidance", () => {
+  assert.equal(ALLOWED_AGES.has("1-2"), true);
+  const prompt = buildStoryPrompt({
+    nickname: "",
+    age: "1-2",
+    interests: "a yellow duck and bath bubbles",
+    characters: "a small duck",
+    lesson: "feeling safe at bedtime",
+    mood: "cozy and sleepy",
+    minutes: 3,
+    targetWords: 390,
+  });
+  assert.match(prompt, /simple concrete words and sentences under 10 words/);
+  assert.match(prompt, /Repeat one warm refrain/);
+  assert.match(prompt, /Avoid suspense, separation, villains/);
+});
+
+test("approval starts missing media automatically and generation uses branded book art", () => {
+  const appSource = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const htmlSource = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  assert.match(htmlSource, /Approve story &amp; create book/);
+  assert.match(htmlSource, /class="story-making-book"/);
+  assert.match(htmlSource, /src="\/art\/s6-bedtime-story\.webp"/);
+  assert.match(appSource, /function startApprovedStoryMedia\(story\)/);
+  assert.match(appSource, /if \(createAudio\) \$\("#narrate-button"\)\.click\(\)/);
+  assert.match(appSource, /if \(createIllustrations\) \$\("#illustrate-button"\)\.click\(\)/);
+});
 
 test("buildIllustrationPrompt uses only parent-approved story text and child-safe rules", () => {
   const prompt = buildIllustrationPrompt({

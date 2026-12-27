@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 
-export const ALLOWED_AGES = new Set(["2-3", "4-5", "6-7", "8-10"]);
+export const ALLOWED_AGES = new Set(["1-2", "2-3", "4-5", "6-7", "8-10"]);
 export const ALLOWED_LENGTHS = { 3: 390, 5: 650, 8: 1040, 10: 1300 };
 export const ALLOWED_VOICES = {
   Charon: "Gentle British Storyteller",
@@ -313,6 +313,13 @@ export function sanitizeSeriesContext(raw) {
 }
 
 export function buildStoryPrompt({ nickname, age, interests, characters, lesson, mood, minutes, targetWords, seriesContext = null }) {
+  const toddlerRules = age === "1-2"
+    ? [
+        "- For ages 1-2: keep the story especially short and soothing, with simple concrete words and sentences under 10 words.",
+        "- Repeat one warm refrain, name familiar objects and gentle sounds, and center one easy action per chapter.",
+        "- Avoid suspense, separation, villains, abstract lessons, or complex plot turns. Use comfort, rhythm, and happy recognition.",
+      ]
+    : [];
   const seriesLines = seriesContext
     ? [
         "",
@@ -343,6 +350,7 @@ export function buildStoryPrompt({ nickname, age, interests, characters, lesson,
     "- Create original characters and settings. Do not imitate franchises, celebrities, living authors, or recognizable copyrighted characters, even if the request hints at one.",
     "- Use the nickname only. Invent no surname, school, address, contact detail, or other identifying fact.",
     "- Write for listening: natural sentences, light dialogue, no stage directions, and no lists.",
+    ...toddlerRules,
     "- Split the story into 3 to 5 useful audio chapters. Do not use markdown.",
     "- The parent_note must briefly identify any moment a parent may want to review.",
     "- The visual_bible must be 2-3 sentences describing consistent visual details for the main character(s), clothing or colors, companions, and setting palette so chapter illustrations match across the whole book. Include no personal identifying details.",
@@ -378,6 +386,11 @@ export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords, pr
     priorChapterText ? `Previous chapter ending for continuity: ${priorChapterText}` : "",
     `Target length: approximately ${targetWords} words.`,
     "Use age-appropriate, warm language and natural narration. Keep conflict mild.",
+    ...(profile.age === "1-2"
+      ? [
+          "For ages 1-2, use simple concrete sentences under 10 words, a repeated soothing refrain, familiar objects and sounds, and no suspense or complex conflict.",
+        ]
+      : []),
     "Do not add markdown, stage directions, lists, franchises, celebrities, living-author imitation, personal details, dangerous behavior, or secrets from trusted adults.",
     "Return the planned chapter title, complete prose, and a brief review_note for any moment a parent may want to review. Use \"None\" when there is no such moment.",
   ].filter(Boolean).join("\n");
