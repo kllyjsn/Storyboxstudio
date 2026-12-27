@@ -12,6 +12,8 @@ export const ALLOWED_PILOT_EVENTS = new Set([
   "audio_created",
   "storybook_illustrated",
   "storybook_completed",
+  "movie_created",
+  "movie_approved",
   "video_interest_yes",
   "video_interest_no",
 ]);

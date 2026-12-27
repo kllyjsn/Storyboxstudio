@@ -10,6 +10,22 @@ import {
   storyDigest,
 } from "../netlify/lib/storybox.mjs";
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
+import {
+  MOVIE_MODEL,
+  buildMovieClipPrompt,
+  getMoviePilotAccess,
+  isInvitedMovieUser,
+  isUnlimitedMovieUser,
+  issueIllustrationToken,
+  issueMovieJobToken,
+  refundMoviePilotClip,
+  reserveMoviePilotClip,
+  selectHybridMovieShots,
+  validateFrameDataUrl,
+  verifyIllustrationToken,
+  verifyMovieJobToken,
+} from "../netlify/lib/movie-pilot.mjs";
+import movieClipHandler from "../netlify/functions/movie-clip.mjs";
 import illustrateChapter from "../netlify/functions/illustrate-chapter.mjs";
 import narrateStory from "../netlify/functions/narrate.mjs";
 import pilotMetrics, { ALLOWED_PILOT_EVENTS } from "../netlify/functions/pilot-metrics.mjs";
@@ -334,4 +350,199 @@ test("sanitizeCloudStory preserves valid chapterAudioStarts and drops malformed 
     chapterAudioStarts: [10, 5],
   });
   assert.equal(badTiming.chapterAudioStarts, undefined);
+});
+
+test("isUnlimitedMovieUser grants unlimited access only to verified kllyjsn@gmail.com", () => {
+  assert.equal(isUnlimitedMovieUser({ id: "u1", email: "kllyjsn@gmail.com", emailVerified: true }), true);
+  assert.equal(isUnlimitedMovieUser({ id: "u1", email: "  KLLYJSN@GMAIL.COM ", emailVerified: true }), true);
+  assert.equal(isUnlimitedMovieUser({ id: "u1", email: "kllyjsn@gmail.com", emailVerified: false }), false);
+  assert.equal(isUnlimitedMovieUser({ id: "u2", email: "parent@example.com", emailVerified: true }), false);
+  assert.equal(isUnlimitedMovieUser(null), false);
+});
+
+test("movie pilot enforces invite-only allowlist, atomic quota, single refund per job, and unlimited kllyjsn@gmail.com", async () => {
+  const prevKey = process.env.OPENROUTER_API_KEY;
+  const prevInvited = process.env.MOVIE_PILOT_INVITED_EMAILS;
+  const prevEnv = process.env.NODE_ENV;
+  process.env.OPENROUTER_API_KEY = "test-key";
+  process.env.MOVIE_PILOT_INVITED_EMAILS = "friend@example.com";
+  process.env.NODE_ENV = "test";
+  try {
+    const guest = await getMoviePilotAccess(null);
+    assert.equal(guest.eligible, false);
+    assert.equal(guest.requiresSignIn, true);
+    assert.equal(guest.model, MOVIE_MODEL);
+
+    const uninvitedUser = { id: "user-uninvited", email: "random@example.com", emailVerified: true };
+    assert.equal(isInvitedMovieUser(uninvitedUser), false);
+    const uninvitedAccess = await getMoviePilotAccess(uninvitedUser);
+    assert.equal(uninvitedAccess.invited, false);
+    assert.equal(uninvitedAccess.eligible, false);
+    const uninvitedReserve = await reserveMoviePilotClip(uninvitedUser);
+    assert.equal(uninvitedReserve.allowed, false);
+
+    const unlimitedUser = { id: "user-jason-test", email: "kllyjsn@gmail.com", emailVerified: true };
+    const unlimitedAccess = await getMoviePilotAccess(unlimitedUser);
+    assert.equal(unlimitedAccess.unlimited, true);
+    assert.equal(unlimitedAccess.eligible, true);
+    assert.equal(unlimitedAccess.remainingClips, null);
+    for (let i = 0; i < 6; i += 1) {
+      const res = await reserveMoviePilotClip(unlimitedUser);
+      assert.equal(res.allowed, true);
+      assert.equal(res.unlimited, true);
+    }
+
+    const invitedUser = { id: `user-invited-${Date.now()}`, email: "friend@example.com", emailVerified: true };
+    assert.equal(isInvitedMovieUser(invitedUser), true);
+    const initial = await getMoviePilotAccess(invitedUser);
+    assert.equal(initial.invited, true);
+    assert.equal(initial.unlimited, false);
+    assert.equal(initial.eligible, true);
+    assert.equal(initial.remainingClips, 4);
+
+    // Parallel reservation test: 5 concurrent calls for 4 slots must allow exactly 4
+    const parallel = await Promise.all(
+      Array.from({ length: 5 }, () => reserveMoviePilotClip(invitedUser))
+    );
+    assert.equal(parallel.filter((r) => r.allowed).length, 4);
+    assert.equal(parallel.filter((r) => !r.allowed).length, 1);
+
+    // Idempotent refund per jobId: calling refund twice for the same failed job only refunds once
+    const firstRefund = await refundMoviePilotClip(invitedUser, "job-fail-1");
+    assert.equal(firstRefund.refunded, true);
+    assert.equal(firstRefund.remainingClips, 1);
+    const secondRefund = await refundMoviePilotClip(invitedUser, "job-fail-1");
+    assert.equal(secondRefund.refunded, false);
+    assert.equal(secondRefund.remainingClips, 1);
+  } finally {
+    if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = prevKey;
+    if (prevInvited === undefined) delete process.env.MOVIE_PILOT_INVITED_EMAILS;
+    else process.env.MOVIE_PILOT_INVITED_EMAILS = prevInvited;
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
+  }
+});
+
+test("issueIllustrationToken binds storyDigest, spreadIndex, and exact image bytes", () => {
+  const prevEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "test";
+  try {
+    const bytes = Buffer.from("fake-watercolor-png-bytes-1234567890");
+    const token = issueIllustrationToken({
+      storyDigest: "digest-abc",
+      spreadIndex: 2,
+      imageBytes: bytes,
+      issuedAt: 1000,
+    });
+    assert.equal(
+      verifyIllustrationToken({
+        token,
+        storyDigest: "digest-abc",
+        spreadIndex: 2,
+        imageBytes: bytes,
+        nowSeconds: 1100,
+      }),
+      true
+    );
+    assert.equal(
+      verifyIllustrationToken({
+        token,
+        storyDigest: "digest-abc",
+        spreadIndex: 3,
+        imageBytes: bytes,
+        nowSeconds: 1100,
+      }),
+      false
+    );
+    assert.equal(
+      verifyIllustrationToken({
+        token,
+        storyDigest: "digest-abc",
+        spreadIndex: 2,
+        imageBytes: Buffer.from("different-image-bytes"),
+        nowSeconds: 1100,
+      }),
+      false
+    );
+  } finally {
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
+  }
+});
+
+test("selectHybridMovieShots picks one hero spread per chapter (~40% mix)", () => {
+  const spreads = Array.from({ length: 8 }, (_, idx) => ({
+    index: idx,
+    chapterIndex: Math.floor(idx / 2),
+    chapterTitle: `Ch ${Math.floor(idx / 2) + 1}`,
+    text: "Warm lantern light by the quiet pond.",
+  }));
+  const shots = selectHybridMovieShots(spreads);
+  assert.deepEqual(shots, [0, 2, 4]);
+});
+
+test("issueMovieJobToken binds userId, pollingUrl, and TTL securely", () => {
+  const pollingUrl = "https://openrouter.ai/api/v1/videos/gen-vid-123";
+  const token = issueMovieJobToken({
+    userId: "user-1",
+    jobId: "gen-vid-123",
+    pollingUrl,
+    issuedAt: 1000,
+  });
+  const ok = verifyMovieJobToken(token, "user-1", 1100);
+  assert.equal(ok?.jobId, "gen-vid-123");
+  assert.equal(ok?.pollingUrl, pollingUrl);
+  assert.equal(verifyMovieJobToken(token, "user-2", 1100), null);
+  assert.equal(verifyMovieJobToken(token, "user-1", 1000 + 3600), null);
+  assert.equal(verifyMovieJobToken(`${token}tampered`, "user-1", 1100), null);
+
+  const ssrfToken = issueMovieJobToken({
+    userId: "user-1",
+    jobId: "gen-vid-evil",
+    pollingUrl: "https://evil.example.com/api/v1/videos/gen-vid-evil",
+    issuedAt: 1000,
+  });
+  assert.equal(verifyMovieJobToken(ssrfToken, "user-1", 1100), null);
+});
+
+test("validateFrameDataUrl and buildMovieClipPrompt enforce safe inputs", () => {
+  const pngData = `data:image/png;base64,${Buffer.alloc(256, 1).toString("base64")}`;
+  assert.equal(validateFrameDataUrl(pngData).startsWith("data:image/png;base64,"), true);
+  assert.throws(() => validateFrameDataUrl("https://example.com/img.png"), /approved watercolor/i);
+  assert.throws(() => validateFrameDataUrl("data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="), /Unsupported/i);
+
+  const prompt = buildMovieClipPrompt({
+    title: "The Red Paper Boat",
+    chapters: [{ title: "Morning Kitchen", text: "Pippa folded a red paper boat while Bramble wagged his tail." }],
+    spreadIndex: 0,
+    visualBible: "Pippa wears an ochre beanie and sage cardigan.",
+  });
+  assert.match(prompt, /watercolor/i);
+  assert.match(prompt, /No text, letters/i);
+});
+
+test("movie-clip handler rejects unauthenticated callers with 401", async () => {
+  const prevKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "test-key";
+  try {
+    const postRes = await movieClipHandler(
+      new Request("https://storybox-studio.netlify.app/api/movie-clip", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({}),
+      })
+    );
+    assert.equal(postRes.status, 401);
+
+    const getRes = await movieClipHandler(
+      new Request("https://storybox-studio.netlify.app/api/movie-clip?job_token=abc", {
+        method: "GET",
+      })
+    );
+    assert.equal(getRes.status, 401);
+  } finally {
+    if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = prevKey;
+  }
 });

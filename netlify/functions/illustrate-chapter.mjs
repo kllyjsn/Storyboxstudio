@@ -13,6 +13,7 @@ import {
   storyDigest,
   verifyApprovalToken,
 } from "../lib/storybox.mjs";
+import { issueIllustrationToken } from "../lib/movie-pilot.mjs";
 
 export default async (req, context) => {
   if (req.method !== "POST") {
@@ -98,6 +99,18 @@ Important: strictly no text, letters, signatures, or watermarks anywhere in the 
         }
       }
     }
+    let illustrationToken = "";
+    if (hasSpreadIndex) {
+      try {
+        illustrationToken = issueIllustrationToken({
+          storyDigest: digest,
+          spreadIndex,
+          imageBytes: bytes,
+        });
+      } catch {
+        illustrationToken = "";
+      }
+    }
     return new Response(bytes, {
       status: 200,
       headers: {
@@ -106,6 +119,7 @@ Important: strictly no text, letters, signatures, or watermarks anywhere in the 
         "X-Storybox-Image-Model": IMAGE_MODEL,
         "X-Storybox-Image-Aspect-Ratio": "16:9",
         "X-Storybox-Story-Digest": digest,
+        ...(illustrationToken ? { "X-Storybox-Illustration-Token": illustrationToken } : {}),
         "X-Storybox-Image-Prompt": Buffer.from(prompt, "utf8").toString("base64url"),
         "X-Storybox-Input-Review": Buffer.from(JSON.stringify(inputReview), "utf8").toString("base64url"),
         "X-Storybox-Artifact-Review": Buffer.from(JSON.stringify(artifactReview), "utf8").toString("base64url"),
