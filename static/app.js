@@ -73,8 +73,10 @@ const GENERATION_RECOVERY_KEY = "storybox-generation-recovery";
 function readGenerationRecovery() {
   try {
     const recovery = JSON.parse(sessionStorage.getItem(GENERATION_RECOVERY_KEY) || "null");
+    const owner = state.account && state.cloudOwner ? state.cloudOwner : "device";
     if (
       !recovery ||
+      recovery.owner !== owner ||
       typeof recovery.payloadSignature !== "string" ||
       !recovery.outline ||
       !Array.isArray(recovery.chapters) ||
@@ -2023,8 +2025,10 @@ $("#story-form").addEventListener("submit", async (event) => {
     return;
   }
   const payloadSignature = JSON.stringify(payload);
+  const recoveryOwner = state.account && state.cloudOwner ? state.cloudOwner : "device";
   const availableRecovery = state.generationRecovery || readGenerationRecovery();
   const recovery =
+    availableRecovery?.owner === recoveryOwner &&
     availableRecovery?.payloadSignature === payloadSignature &&
     Date.now() - Number(availableRecovery.savedAt || 0) < 23 * 60 * 60 * 1000
       ? availableRecovery
@@ -2068,6 +2072,7 @@ $("#story-form").addEventListener("submit", async (event) => {
       const chapters = recovery?.chapters ? structuredClone(recovery.chapters) : [];
       const reviewNotes = recovery?.reviewNotes ? [...recovery.reviewNotes] : [];
       writeGenerationRecovery({
+        owner: recoveryOwner,
         payloadSignature,
         savedAt: Date.now(),
         outline,
@@ -2101,6 +2106,7 @@ $("#story-form").addEventListener("submit", async (event) => {
           reviewNotes.push(chapter.review_note.trim().slice(0, 180));
         }
         writeGenerationRecovery({
+          owner: recoveryOwner,
           payloadSignature,
           savedAt: Date.now(),
           outline,
