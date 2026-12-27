@@ -191,7 +191,7 @@
     <h1>${safeTitle}</h1>
     ${coverImage ? `<figure class="cover-art"><img src="${coverImage}" alt="${safeTitle} cover illustration"></figure>` : ""}
     ${safeSummary ? `<p class="cover-summary">${safeSummary}</p>` : ""}
-    <div class="cover-meta">${minutes}-minute family picture book · ${interiorPages.length} ${interiorPages.length === 1 ? "page" : "pages"}</div>
+    <div class="cover-meta">${minutes}-minute family picture book · ${interiorPages.length} story ${interiorPages.length === 1 ? "page" : "pages"} · ${totalPages} pages total</div>
   </section>
   ${spreadPages}
   <section class="book-page back-page">
@@ -509,7 +509,7 @@
     ctx.fillStyle = "#7a6d60";
     ctx.font = "500 24px -apple-system, BlinkMacSystemFont, sans-serif";
     ctx.fillText(
-      `${minutes}-minute family picture book · ${finalInteriorPages.length} ${finalInteriorPages.length === 1 ? "page" : "pages"}`,
+      `${minutes}-minute family picture book · ${finalInteriorPages.length} story ${finalInteriorPages.length === 1 ? "page" : "pages"} · ${totalPages} pages total`,
       pageW / 2,
       pageH - 120
     );

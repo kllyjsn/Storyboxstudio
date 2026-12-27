@@ -1186,6 +1186,7 @@ test("StoryboxBookReader splits read-along sentences cleanly, computes timings, 
   assert.ok(html.includes("Page 2 of 4"));
   assert.ok(html.includes("Page 3 of 4"));
   assert.ok(html.includes("The End"));
+  assert.ok(html.includes("2 story pages · 4 pages total"));
 
   const longChapter = Array.from({ length: 24 }, (_, i) => `Pippa walked further down the sunlit creek path past willow tree number ${i + 1}.`).join(" ");
   const longHtml = reader.buildPrintableBookHtml(
