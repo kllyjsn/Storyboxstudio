@@ -1,0 +1,1166 @@
+#!/usr/bin/env python3
+"""Storybox Studio YouTube Episode Factory.
+
+Produces broadcast-ready 10-minute 1080p 30fps watercolor animated episodes
+for Storybox Studio's original YouTube channel (100% original series IP).
+
+Pipeline stages (all checkpointed and resumable):
+  1. Script & Shot List JSON (28-32 visual beats across 4 acts + speaker tags)
+  2. Character-anchored 16:9 watercolor plates (1920x1080) + 1280x720 thumbnail
+  3. Non-looping 5s Mischief 2 first_frame -> last_frame scene bridges
+  4. Multi-voice Gemini TTS + mood-matched procedural Cinema Audio (-14 LUFS)
+  5. Headless 1080p 30fps H.264 MP4 FFmpeg render + SRT captions + YouTube chapters
+
+Usage:
+  python3 scripts/build_youtube_episode.py --list
+  python3 scripts/build_youtube_episode.py --episode ep01-red-paper-boat --dry-run
+  python3 scripts/build_youtube_episode.py --episode ep01-red-paper-boat --smoke-test --out /tmp/sb-smoke
+  python3 scripts/build_youtube_episode.py --episode ep01-red-paper-boat --out ./factory/output
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import concurrent.futures
+import json
+import math
+import os
+import re
+import struct
+import subprocess
+import sys
+import time
+import urllib.request
+import wave
+from pathlib import Path
+from typing import Any
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_SERIES = REPO_ROOT / "factory" / "series" / "pippa-and-bramble.json"
+OR_BASE = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+
+SCRIPT_MODEL = os.environ.get("STORYBOX_FACTORY_SCRIPT_MODEL", "google/gemini-2.5-flash")
+IMAGE_MODEL = os.environ.get("STORYBOX_FACTORY_IMAGE_MODEL", "google/gemini-nano-banana-3")
+TTS_MODEL = os.environ.get("STORYBOX_FACTORY_TTS_MODEL", "google/gemini-3.8-flash-lite-tts")
+VIDEO_MODEL = os.environ.get("STORYBOX_FACTORY_VIDEO_MODEL", "tbc/mischief-2")
+
+VIDEO_WIDTH = 1920
+VIDEO_HEIGHT = 1080
+VIDEO_FPS = 30
+BRIDGE_DURATION_SEC = 5.0
+TITLE_CARD_SEC = 4.0
+END_CARD_SEC = 8.0
+AUDIO_SAMPLE_RATE = 48000
+
+# Planning unit cost estimates (USD) for dry-run budgeting
+EST_COST_SCRIPT_USD = 0.03
+EST_COST_PER_IMAGE_USD = 0.035
+EST_COST_PER_BRIDGE_USD = 0.10  # 5s x $0.02/s Mischief 2
+EST_COST_PER_TTS_BEAT_USD = 0.015
+
+MOOD_PROFILES: dict[str, dict[str, Any]] = {
+    "meadow": {
+        "tempo_bpm": 74,
+        "scale_hz": [261.63, 293.66, 329.63, 392.00, 440.00, 523.25],
+        "chords": [[196.00, 261.63, 329.63], [174.61, 220.00, 261.63], [196.00, 246.94, 293.66], [196.00, 261.63, 329.63]],
+    },
+    "adventure": {
+        "tempo_bpm": 84,
+        "scale_hz": [293.66, 329.63, 369.99, 440.00, 493.88, 587.33],
+        "chords": [[220.00, 293.66, 369.99], [196.00, 246.94, 293.66], [220.00, 277.18, 329.63], [220.00, 293.66, 369.99]],
+    },
+    "lullaby": {
+        "tempo_bpm": 62,
+        "scale_hz": [220.00, 261.63, 293.66, 329.63, 392.00, 440.00],
+        "chords": [[174.61, 220.00, 261.63], [164.81, 196.00, 261.63], [146.83, 220.00, 261.63], [174.61, 220.00, 261.63]],
+    },
+    "winter": {
+        "tempo_bpm": 68,
+        "scale_hz": [246.94, 293.66, 329.63, 369.99, 440.00, 493.88],
+        "chords": [[196.00, 246.94, 293.66], [164.81, 246.94, 329.63], [185.00, 220.00, 293.66], [196.00, 246.94, 293.66]],
+    },
+}
+
+
+def find_font(bold: bool = False) -> str:
+    candidates = (
+        [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif-Bold.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Bold.ttf",
+        ]
+        if bold
+        else [
+            "/usr/share/fonts/truetype/dejavu/DejaVuSerif.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSerif-Regular.ttf",
+        ]
+    )
+    for path in candidates:
+        if os.path.exists(path):
+            return path
+    return ""
+
+
+def escape_drawtext(text: str) -> str:
+    return (
+        str(text)
+        .replace("\\", "\\\\")
+        .replace(":", "\\:")
+        .replace("'", "\\'")
+        .replace("%", "\\%")
+    )
+
+
+def or_headers() -> dict[str, str]:
+    api_key = os.environ.get("OPENROUTER_API_KEY", "").strip()
+    if not api_key:
+        raise RuntimeError("OPENROUTER_API_KEY environment variable is required for non-dry-run factory builds.")
+    return {
+        "Authorization": f"Bearer {api_key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "https://storybox-studio.netlify.app",
+        "X-Title": "Storybox Studio YouTube Factory",
+    }
+
+
+def http_json(url: str, payload: dict[str, Any] | None = None, method: str | None = None, timeout: int = 90) -> dict[str, Any]:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(
+        url,
+        data=data,
+        headers=or_headers(),
+        method=method or ("POST" if data is not None else "GET"),
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def probe_duration(path: Path) -> float:
+    res = subprocess.run(
+        [
+            "ffprobe",
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-of",
+            "default=noprint_wrappers=1:nokey=1",
+            str(path),
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return float(res.stdout.strip())
+
+
+def load_series(path: Path) -> dict[str, Any]:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def find_episode(series: dict[str, Any], episode_id: str) -> dict[str, Any]:
+    for ep in series.get("episodes", []):
+        if ep.get("id") == episode_id:
+            return ep
+    available = ", ".join(ep.get("id", "?") for ep in series.get("episodes", []))
+    raise SystemExit(f"Episode '{episode_id}' not found. Available: {available}")
+
+
+def estimate_episode_budget(series: dict[str, Any], beats: int, bridges: int) -> dict[str, Any]:
+    images = beats + 1  # beats + 1280x720 thumbnail
+    art_usd = round(images * EST_COST_PER_IMAGE_USD, 2)
+    bridge_usd = round(bridges * EST_COST_PER_BRIDGE_USD, 2)
+    tts_usd = round(beats * EST_COST_PER_TTS_BEAT_USD, 2)
+    total_usd = round(EST_COST_SCRIPT_USD + art_usd + bridge_usd + tts_usd, 2)
+    return {
+        "beats": beats,
+        "images_including_thumbnail": images,
+        "bridges": bridges,
+        "script_usd": EST_COST_SCRIPT_USD,
+        "art_usd": art_usd,
+        "bridges_usd": bridge_usd,
+        "tts_usd": tts_usd,
+        "cinema_score_usd": 0.0,
+        "ffmpeg_render_usd": 0.0,
+        "estimated_total_usd": total_usd,
+    }
+
+
+def extract_json_object(raw: str) -> dict[str, Any]:
+    cleaned = raw.strip()
+    fence = re.search(r"```(?:json)?\s*(\{.*\})\s*```", cleaned, flags=re.DOTALL)
+    if fence:
+        cleaned = fence.group(1)
+    start = cleaned.find("{")
+    end = cleaned.rfind("}")
+    if start < 0 or end <= start:
+        raise ValueError("Model response did not contain a JSON object.")
+    return json.loads(cleaned[start : end + 1])
+
+
+def generate_episode_script(series: dict[str, Any], episode: dict[str, Any], out_dir: Path, target_beats: int, target_bridges: int) -> dict[str, Any]:
+    script_path = out_dir / "script.json"
+    if script_path.exists():
+        return json.loads(script_path.read_text(encoding="utf-8"))
+
+    acts = episode.get("acts", [])
+    prompt = f"""You are the showrunner for "{series['series_title']}", a calm, warm, wholesome watercolor bedtime animated series for children ages 3-8 (in the gentle spirit of Puffin Rock and Beatrix Potter).
+
+Create a complete {series.get('target_minutes', 10)}-minute episode screenplay in strict JSON for Episode {episode['episode_number']}: "{episode['title']}".
+Premise: {episode['premise']}
+Four Acts: {json.dumps(acts)}
+Visual Bible (keep consistent in every scene): {series['visual_bible']}
+
+Requirements:
+- Return exactly {target_beats} sequential visual beats evenly distributed across the 4 acts (~45-55 spoken words per beat, ~1,350-1,500 words total so narration lasts ~9.5-10 minutes).
+- Mark exactly {target_bridges} beats (never the final beat) with `"bridge_to_next": true`, focusing on act transitions and emotional turning points where an animated first_frame->last_frame transition shines.
+- Each beat has `"lines"`: an array of 1-3 short spoken items with `"speaker"` in `["narrator", "pippa", "friend"]` and `"text"` (warm, rhythmic, read-aloud prose, zero sound-effect brackets, strictly child-safe).
+- `"mood"` must be one of `["meadow", "adventure", "lullaby", "winter"]`, easing into `"lullaby"` for Act 4.
+- `"camera_move"` must be one of `["push_in", "detail_cut", "pull_back", "pan_right", "pan_left"]`.
+- `"visual_prompt"`: vivid 16:9 watercolor scene description (2-3 sentences, no text/letters/watermarks).
+- `"bridge_prompt"`: when `"bridge_to_next"` is true, a 1-sentence smooth non-looping 5-second transition from this beat into the next beat; otherwise `""`.
+
+Return ONLY valid JSON with this exact shape:
+{{
+  "youtube_title": "string (max 80 chars, warm family-friendly title)",
+  "youtube_description": "string (2 short welcoming paragraphs for parents)",
+  "youtube_tags": ["string"],
+  "thumbnail_prompt": "string (high-clarity iconic 16:9 watercolor hero frame of Pippa & Bramble for thumbnail, zero text)",
+  "beats": [
+    {{
+      "id": "b01",
+      "act": 1,
+      "chapter_title": "string",
+      "mood": "adventure",
+      "camera_move": "push_in",
+      "bridge_to_next": false,
+      "visual_prompt": "string",
+      "bridge_prompt": "",
+      "lines": [{{"speaker": "narrator", "text": "string"}}]
+    }}
+  ]
+}}"""
+
+    resp = http_json(
+        f"{OR_BASE}/chat/completions",
+        {
+            "model": SCRIPT_MODEL,
+            "temperature": 0.7,
+            "max_tokens": 12000,
+            "response_format": {"type": "json_object"},
+            "messages": [{"role": "user", "content": prompt}],
+        },
+        timeout=120,
+    )
+    content = resp["choices"][0]["message"]["content"]
+    script = extract_json_object(content)
+    beats = script.get("beats", [])
+    if len(beats) < 4:
+        raise RuntimeError(f"Expected >= 4 beats in generated script, got {len(beats)}")
+    # Ensure final beat never requests a bridge past the end
+    beats[-1]["bridge_to_next"] = False
+    beats[-1]["bridge_prompt"] = ""
+    script_path.write_text(json.dumps(script, indent=2), encoding="utf-8")
+    return script
+
+
+def generate_watercolor_plate(visual_bible: str, prompt: str, out_png: Path, width: int = VIDEO_WIDTH, height: int = VIDEO_HEIGHT) -> float:
+    if out_png.exists() and out_png.stat().st_size > 20000:
+        return 0.0
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    full_prompt = (
+        f"Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. "
+        f"{visual_bible} Scene: {prompt}"
+    )
+    data = http_json(
+        f"{OR_BASE}/images",
+        {
+            "model": IMAGE_MODEL,
+            "prompt": full_prompt,
+            "aspect_ratio": "16:9",
+            "response_format": "b64_json",
+        },
+        timeout=120,
+    )
+    raw_bytes = base64.b64decode(data["data"][0]["b64_json"])
+    raw_path = out_png.with_suffix(".raw.bin")
+    raw_path.write_bytes(raw_bytes)
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(raw_path),
+            "-vf",
+            f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}",
+            str(out_png),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    raw_path.unlink(missing_ok=True)
+    return EST_COST_PER_IMAGE_USD
+
+
+def generate_bridge_clip(
+    visual_bible: str,
+    beat: dict[str, Any],
+    next_beat: dict[str, Any],
+    first_png: Path,
+    last_png: Path,
+    out_mp4: Path,
+) -> float:
+    meta_path = out_mp4.with_suffix(".json")
+    if out_mp4.exists() and meta_path.exists() and out_mp4.stat().st_size > 80000:
+        return float(json.loads(meta_path.read_text(encoding="utf-8")).get("cost_usd", 0.0))
+
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+    b64_first = base64.b64encode(first_png.read_bytes()).decode("ascii")
+    b64_last = base64.b64encode(last_png.read_bytes()).decode("ascii")
+    prompt = (
+        f"Gentle 2D hand-painted cold-press watercolor picture-book film transition. {visual_bible} "
+        f"Transition smoothly over 5 seconds without looping or cutting from {beat.get('chapter_title', 'this scene')} "
+        f"into {next_beat.get('chapter_title', 'the next scene')}. "
+        f"{beat.get('bridge_prompt') or 'Fluid continuous camera glide and gentle character motion landing seamlessly on the exact next scene composition.'} "
+        "Strictly wholesome and child-safe. No text, letters, logos, or watermarks."
+    )
+    job = http_json(
+        f"{OR_BASE}/videos",
+        {
+            "model": VIDEO_MODEL,
+            "prompt": prompt,
+            "duration": int(BRIDGE_DURATION_SEC),
+            "resolution": "768p",
+            "aspect_ratio": "16:9",
+            "generate_audio": False,
+            "frame_images": [
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_first}"}, "frame_type": "first_frame"},
+                {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_last}"}, "frame_type": "last_frame"},
+            ],
+        },
+        timeout=90,
+    )
+    poll_url = job.get("polling_url") or f"{OR_BASE}/videos/{job['id']}"
+    if poll_url.startswith("/"):
+        poll_url = f"https://openrouter.ai{poll_url}"
+
+    for _ in range(90):
+        time.sleep(5)
+        st = http_json(poll_url, timeout=45)
+        status = st.get("status")
+        if status == "completed":
+            video_url = st["unsigned_urls"][0]
+            req = urllib.request.Request(video_url, headers={"Authorization": or_headers()["Authorization"]})
+            with urllib.request.urlopen(req, timeout=120) as vr:
+                out_mp4.write_bytes(vr.read())
+            cost = float((st.get("usage") or {}).get("cost") or EST_COST_PER_BRIDGE_USD)
+            meta_path.write_text(
+                json.dumps({"model": VIDEO_MODEL, "cost_usd": round(cost, 4), "duration_s": round(probe_duration(out_mp4), 2)}),
+                encoding="utf-8",
+            )
+            return cost
+        if status in ("failed", "cancelled", "expired"):
+            raise RuntimeError(f"Bridge clip {beat['id']} {status}: {st.get('error')}")
+    raise RuntimeError(f"Bridge clip {beat['id']} timed out while polling.")
+
+
+def synthesize_tts_line(text: str, voice_cfg: dict[str, str], out_wav: Path) -> None:
+    if out_wav.exists() and out_wav.stat().st_size > 4000:
+        return
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    req = urllib.request.Request(
+        f"{OR_BASE}/audio/speech",
+        data=json.dumps(
+            {
+                "model": TTS_MODEL,
+                "input": text,
+                "voice": voice_cfg.get("voice", "Charon"),
+                "response_format": "wav",
+                "instructions": voice_cfg.get("instructions", "Warm, gentle children's storyteller."),
+            }
+        ).encode("utf-8"),
+        headers=or_headers(),
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=90) as resp:
+        raw_wav = out_wav.with_suffix(".raw.wav")
+        raw_wav.write_bytes(resp.read())
+    # Normalize every line to 48kHz stereo PCM so concatenation is seamless
+    subprocess.run(
+        ["ffmpeg", "-y", "-i", str(raw_wav), "-ar", str(AUDIO_SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    raw_wav.unlink(missing_ok=True)
+
+
+def write_silence_wav(out_wav: Path, duration_sec: float) -> None:
+    frames = max(1, int(round(duration_sec * AUDIO_SAMPLE_RATE)))
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(AUDIO_SAMPLE_RATE)
+        wf.writeframes(b"\x00\x00\x00\x00" * frames)
+
+
+def concat_wavs(wav_paths: list[Path], out_wav: Path, pause_sec: float = 0.0) -> float:
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    pause_frames = int(round(pause_sec * AUDIO_SAMPLE_RATE)) if pause_sec > 0 else 0
+    silence_bytes = b"\x00\x00\x00\x00" * pause_frames
+    with wave.open(str(out_wav), "wb") as out_wf:
+        out_wf.setnchannels(2)
+        out_wf.setsampwidth(2)
+        out_wf.setframerate(AUDIO_SAMPLE_RATE)
+        for idx, p in enumerate(wav_paths):
+            with wave.open(str(p), "rb") as in_wf:
+                out_wf.writeframes(in_wf.readframes(in_wf.getnframes()))
+            if pause_frames and idx < len(wav_paths) - 1:
+                out_wf.writeframes(silence_bytes)
+    return probe_duration(out_wav)
+
+
+def synthesize_cinema_score_wav(
+    out_wav: Path,
+    total_duration_sec: float,
+    beat_timings: list[dict[str, Any]],
+) -> None:
+    """Pure-Python procedural acoustic Cinema Audio bed (48kHz stereo WAV, $0 cost).
+
+    Shifts harmony/tempo per beat mood and places subtle warm chimes at scene changes.
+    """
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    sr = 24000  # Fast synthesis at 24kHz, resampled to 48kHz during FFmpeg mix
+    total_samples = max(sr, int(math.ceil(total_duration_sec * sr)))
+    buf_l = [0.0] * total_samples
+    buf_r = [0.0] * total_samples
+
+    def add_tone(start_s: float, dur_s: float, hz: float, amp: float, pan: float = 0.0, warm_tri: bool = False) -> None:
+        i0 = max(0, int(start_s * sr))
+        n = max(1, int(dur_s * sr))
+        i1 = min(total_samples, i0 + n)
+        if i1 <= i0:
+            return
+        atk = max(1, int(min(0.08, dur_s * 0.2) * sr))
+        rel = max(1, int(min(0.35, dur_s * 0.45) * sr))
+        gain_l = amp * (0.5 - pan * 0.25)
+        gain_r = amp * (0.5 + pan * 0.25)
+        w = 2.0 * math.pi * hz / sr
+        for idx in range(i0, i1):
+            k = idx - i0
+            env = 1.0
+            if k < atk:
+                env = k / atk
+            elif k > (i1 - i0) - rel:
+                env = max(0.0, ((i1 - i0) - k) / rel)
+            phase = w * k
+            sample = math.sin(phase)
+            if warm_tri:
+                sample = 0.72 * sample + 0.22 * math.sin(2.0 * phase) + 0.06 * math.sin(3.0 * phase)
+            val = sample * env
+            buf_l[idx] += val * gain_l
+            buf_r[idx] += val * gain_r
+
+    # Build mood timeline across the episode
+    spans = beat_timings if beat_timings else [{"start": 0.0, "end": total_duration_sec, "mood": "meadow"}]
+    pattern = [0, 2, 4, 2, 3, 5, 4, 1]
+    cursor = 0.0
+    bar_idx = 0
+    while cursor < total_duration_sec - 0.5:
+        active_mood = "lullaby"
+        for sp in spans:
+            if sp["start"] <= cursor < sp["end"]:
+                active_mood = sp.get("mood", "meadow")
+                break
+        profile = MOOD_PROFILES.get(active_mood, MOOD_PROFILES["meadow"])
+        beat_s = 60.0 / profile["tempo_bpm"]
+        bar_s = beat_s * 4.0
+        chord = profile["chords"][bar_idx % len(profile["chords"])]
+        for ci, hz in enumerate(chord):
+            add_tone(cursor, min(bar_s * 1.06, total_duration_sec - cursor), hz, 0.085, pan=(ci - 1) * 0.35, warm_tri=False)
+        for step in range(8):
+            t_note = cursor + step * (beat_s / 2.0)
+            if t_note >= total_duration_sec - 0.25:
+                break
+            note_hz = profile["scale_hz"][(pattern[step] + (bar_idx % 3)) % len(profile["scale_hz"])]
+            vel = 0.095 if step % 4 == 0 else 0.055
+            add_tone(t_note, beat_s * 1.3, note_hz, vel, pan=0.25 if step % 2 == 0 else -0.25, warm_tri=True)
+        cursor += bar_s
+        bar_idx += 1
+
+    # Gentle transition chimes at beat changes
+    for idx, sp in enumerate(beat_timings):
+        if idx == 0:
+            continue
+        profile = MOOD_PROFILES.get(sp.get("mood", "meadow"), MOOD_PROFILES["meadow"])
+        chime_hz = profile["scale_hz"][-1] * 2.0
+        add_tone(sp["start"], 1.15, chime_hz, 0.06, pan=0.0, warm_tri=False)
+
+    # Fade in/out and write 16-bit PCM WAV
+    fade_in = int(min(1.8, total_duration_sec * 0.15) * sr)
+    fade_out = int(min(2.5, total_duration_sec * 0.2) * sr)
+    pcm = bytearray(total_samples * 4)
+    for i in range(total_samples):
+        env = 1.0
+        if i < fade_in:
+            env = i / max(1, fade_in)
+        elif i >= total_samples - fade_out:
+            env = max(0.0, (total_samples - i) / max(1, fade_out))
+        sl = max(-32767, min(32767, int(buf_l[i] * env * 32767)))
+        sr_val = max(-32767, min(32767, int(buf_r[i] * env * 32767)))
+        struct.pack_into("<hh", pcm, i * 4, sl, sr_val)
+
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm)
+
+
+def mix_and_master_audio(narration_wav: Path, score_wav: Path, out_wav: Path, intro_sec: float) -> float:
+    """Mix narration (delayed by intro_sec) over ducked Cinema Audio and master to -14 LUFS."""
+    delay_ms = int(round(intro_sec * 1000))
+    filter_complex = (
+        f"[0:a]aresample={AUDIO_SAMPLE_RATE},adelay={delay_ms}|{delay_ms},volume=1.0[narr];"
+        f"[1:a]aresample={AUDIO_SAMPLE_RATE},volume=0.30[score];"
+        "[narr][score]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0,"
+        "loudnorm=I=-14:TP=-1.5:LRA=11[out]"
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(narration_wav),
+            "-i",
+            str(score_wav),
+            "-filter_complex",
+            filter_complex,
+            "-map",
+            "[out]",
+            "-ar",
+            str(AUDIO_SAMPLE_RATE),
+            "-ac",
+            "2",
+            "-c:a",
+            "pcm_s16le",
+            str(out_wav),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    return probe_duration(out_wav)
+
+
+def render_card_video(out_mp4: Path, title: str, subtitle: str, duration_sec: float, backdrop_png: Path | None = None) -> None:
+    font_bold = find_font(bold=True)
+    font_reg = find_font(bold=False)
+    font_b = f":fontfile={font_bold}" if font_bold else ""
+    font_r = f":fontfile={font_reg}" if font_reg else ""
+    t_esc = escape_drawtext(title)
+    s_esc = escape_drawtext(subtitle)
+    fade_out_st = max(0.2, duration_sec - 0.7)
+
+    if backdrop_png and backdrop_png.exists():
+        vf = (
+            f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},"
+            "gblur=sigma=14,eq=brightness=-0.18:saturation=0.85,"
+            f"drawbox=x=0:y=0:w=iw:h=ih:color=#181d26@0.52:t=fill,"
+            f"drawtext=text='{t_esc}'{font_b}:fontcolor=#fff8ec:fontsize=74:x=(w-text_w)/2:y=(h-text_h)/2-36,"
+            f"drawtext=text='{s_esc}'{font_r}:fontcolor=#e7d7bf:fontsize=34:x=(w-text_w)/2:y=(h-text_h)/2+54,"
+            f"fade=t=in:st=0:d=0.65,fade=t=out:st={fade_out_st:.2f}:d=0.65"
+        )
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-loop",
+            "1",
+            "-i",
+            str(backdrop_png),
+            "-t",
+            f"{duration_sec:.2f}",
+            "-r",
+            str(VIDEO_FPS),
+            "-vf",
+            vf,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "19",
+            str(out_mp4),
+        ]
+    else:
+        vf = (
+            f"drawtext=text='{t_esc}'{font_b}:fontcolor=#2d241e:fontsize=74:x=(w-text_w)/2:y=(h-text_h)/2-36,"
+            f"drawtext=text='{s_esc}'{font_r}:fontcolor=#6b5848:fontsize=34:x=(w-text_w)/2:y=(h-text_h)/2+54,"
+            f"fade=t=in:st=0:d=0.65,fade=t=out:st={fade_out_st:.2f}:d=0.65"
+        )
+        cmd = [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            f"color=c=#f6efe3:s={VIDEO_WIDTH}x{VIDEO_HEIGHT}:r={VIDEO_FPS}:d={duration_sec:.2f}",
+            "-vf",
+            vf,
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "19",
+            str(out_mp4),
+        ]
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+
+def render_watercolor_beat_segment(png_path: Path, out_mp4: Path, duration_sec: float, camera_move: str, settle_for_bridge: bool) -> None:
+    """Render a smooth 1080p 30fps Ken Burns segment for a watercolor beat."""
+    frames = max(15, int(round(duration_sec * VIDEO_FPS)))
+    if settle_for_bridge:
+        # Gentle push-in that eases back to zoom=1.0 on the final frame so the Mischief 2 bridge is seamless
+        z_expr = f"1+0.06*sin(PI*on/{frames})"
+        x_expr = "iw/2-(iw/zoom/2)"
+        y_expr = "ih/2-(ih/zoom/2)"
+    elif camera_move == "pull_back":
+        z_expr = f"max(1.0,1.10-0.08*(on/{frames}))"
+        x_expr = "iw/2-(iw/zoom/2)"
+        y_expr = "ih/2-(ih/zoom/2)"
+    elif camera_move == "detail_cut":
+        z_expr = f"min(1.16,1.06+0.08*(on/{frames}))"
+        x_expr = "iw*0.46-(iw/zoom/2)"
+        y_expr = "ih*0.46-(ih/zoom/2)"
+    elif camera_move == "pan_right":
+        z_expr = "1.08"
+        x_expr = f"(iw-iw/zoom)*(0.2+0.6*(on/{frames}))"
+        y_expr = "ih/2-(ih/zoom/2)"
+    elif camera_move == "pan_left":
+        z_expr = "1.08"
+        x_expr = f"(iw-iw/zoom)*(0.8-0.6*(on/{frames}))"
+        y_expr = "ih/2-(ih/zoom/2)"
+    else:
+        z_expr = f"min(1.10,1.01+0.09*(on/{frames}))"
+        x_expr = "iw/2-(iw/zoom/2)"
+        y_expr = "ih/2-(ih/zoom/2)"
+
+    vf = (
+        f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},"
+        f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d={frames}:s={VIDEO_WIDTH}x{VIDEO_HEIGHT}:fps={VIDEO_FPS}"
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(png_path),
+            "-vf",
+            vf,
+            "-t",
+            f"{duration_sec:.3f}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "19",
+            str(out_mp4),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def normalize_bridge_segment(bridge_mp4: Path, out_mp4: Path, target_duration_sec: float) -> None:
+    """Normalize a 768p Mischief 2 bridge clip to 1080p 30fps without looping."""
+    actual = max(0.5, probe_duration(bridge_mp4))
+    pts_scale = target_duration_sec / actual
+    vf = (
+        f"setpts={pts_scale:.4f}*PTS,"
+        f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},"
+        f"fps={VIDEO_FPS}"
+    )
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-i",
+            str(bridge_mp4),
+            "-an",
+            "-vf",
+            vf,
+            "-t",
+            f"{target_duration_sec:.3f}",
+            "-c:v",
+            "libx264",
+            "-preset",
+            "fast",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "19",
+            str(out_mp4),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+def format_srt_time(seconds: float) -> str:
+    ms_total = max(0, int(round(seconds * 1000)))
+    hrs, rem = divmod(ms_total, 3600000)
+    mins, rem = divmod(rem, 60000)
+    secs, ms = divmod(rem, 1000)
+    return f"{hrs:02d}:{mins:02d}:{secs:02d},{ms:03d}"
+
+
+def format_yt_chapter_time(seconds: float) -> str:
+    sec_total = max(0, int(round(seconds)))
+    mins, secs = divmod(sec_total, 60)
+    return f"{mins:02d}:{secs:02d}"
+
+
+def write_srt(out_srt: Path, beat_timings: list[dict[str, Any]]) -> None:
+    entries = []
+    idx = 1
+    for bt in beat_timings:
+        text = " ".join(line["text"].strip() for line in bt.get("lines", []) if line.get("text")).strip()
+        if not text:
+            continue
+        entries.append(f"{idx}\n{format_srt_time(bt['start'])} --> {format_srt_time(bt['end'])}\n{text}\n")
+        idx += 1
+    out_srt.write_text("\n".join(entries), encoding="utf-8")
+
+
+def build_youtube_metadata(
+    series: dict[str, Any],
+    episode: dict[str, Any],
+    script: dict[str, Any],
+    beat_timings: list[dict[str, Any]],
+) -> dict[str, Any]:
+    chapters = ["00:00 Opening Title"]
+    seen_acts: set[int] = set()
+    for bt in beat_timings:
+        act = int(bt.get("act", 1))
+        if act not in seen_acts:
+            seen_acts.add(act)
+            chapters.append(f"{format_yt_chapter_time(bt['start'])} {bt.get('chapter_title', f'Act {act}')}")
+    desc_body = script.get("youtube_description", episode.get("premise", ""))
+    full_description = (
+        f"{desc_body}\n\n"
+        f"{series.get('website_cta', 'Create your own family bedtime movie at storyboxstudio.com')}\n\n"
+        "Chapters:\n" + "\n".join(chapters)
+    )
+    return {
+        "title": script.get("youtube_title") or f"{series['series_title']}: {episode['title']} | Storybox Studio",
+        "description": full_description,
+        "chapters": chapters,
+        "tags": script.get("youtube_tags", ["bedtime story", "kids animated story", "watercolor animation", "Storybox Studio"]),
+        "made_for_kids": bool(series.get("made_for_kids", True)),
+        "episode_id": episode["id"],
+        "series_id": series["series_id"],
+    }
+
+
+def create_smoke_test_assets(work_dir: Path, series: dict[str, Any], episode: dict[str, Any]) -> tuple[dict[str, Any], list[Path], dict[int, Path], list[Path]]:
+    """Generate synthetic test plates, bridge clip, and narration tones ($0 API spend) to verify FFmpeg mastering."""
+    art_dir = work_dir / "art"
+    bridges_dir = work_dir / "bridges"
+    audio_dir = work_dir / "audio"
+    art_dir.mkdir(parents=True, exist_ok=True)
+    bridges_dir.mkdir(parents=True, exist_ok=True)
+    audio_dir.mkdir(parents=True, exist_ok=True)
+
+    palette = ["#d9c7a8", "#9eb7a3", "#8ea7bf", "#45506b"]
+    beats = [
+        {
+            "id": f"b0{i+1}",
+            "act": i + 1,
+            "chapter_title": episode["acts"][i] if i < len(episode.get("acts", [])) else f"Act {i+1}",
+            "mood": "lullaby" if i == 3 else episode.get("mood", "meadow"),
+            "camera_move": ["push_in", "detail_cut", "pan_right", "pull_back"][i],
+            "bridge_to_next": i == 0,
+            "lines": [{"speaker": "narrator", "text": f"Scene {i+1} of {episode['title']}."}],
+        }
+        for i in range(4)
+    ]
+    script = {
+        "youtube_title": f"{series['series_title']}: {episode['title']} (Smoke Test)",
+        "youtube_description": episode["premise"],
+        "youtube_tags": ["Storybox Studio", "Pippa and Bramble", "bedtime story"],
+        "beats": beats,
+    }
+    plates: list[Path] = []
+    for i, color in enumerate(palette):
+        p = art_dir / f"beat_{i+1:02d}.png"
+        subprocess.run(
+            ["ffmpeg", "-y", "-f", "lavfi", "-i", f"color=c={color}:s={VIDEO_WIDTH}x{VIDEO_HEIGHT}:d=1", "-frames:v", "1", str(p)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        plates.append(p)
+
+    # Thumbnail 1280x720
+    thumb = work_dir / "thumbnail.png"
+    subprocess.run(
+        ["ffmpeg", "-y", "-f", "lavfi", "-i", "color=c=#e8d5b7:s=1280x720:d=1", "-frames:v", "1", str(thumb)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    # One synthetic 2.5s bridge clip for beat 0 -> beat 1
+    bridge0 = bridges_dir / "bridge_01.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "lavfi",
+            "-i",
+            "color=c=#b8c9b4:s=1280x720:r=24:d=2.5",
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            str(bridge0),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    # Synthetic 3.5s narration wavs per beat
+    beat_wavs: list[Path] = []
+    for i in range(4):
+        w = audio_dir / f"beat_{i+1:02d}.wav"
+        freq = 220 + i * 35
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-y",
+                "-f",
+                "lavfi",
+                "-i",
+                f"sine=frequency={freq}:sample_rate={AUDIO_SAMPLE_RATE}:duration=3.5",
+                "-ac",
+                "2",
+                "-af",
+                "volume=0.15",
+                "-c:a",
+                "pcm_s16le",
+                str(w),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        beat_wavs.append(w)
+
+    return script, plates, {0: bridge0}, beat_wavs
+
+
+def stitch_episode_video(
+    work_dir: Path,
+    series: dict[str, Any],
+    episode: dict[str, Any],
+    script: dict[str, Any],
+    plates: list[Path],
+    bridges: dict[int, Path],
+    beat_wavs: list[Path],
+    intro_sec: float = TITLE_CARD_SEC,
+    outro_sec: float = END_CARD_SEC,
+) -> dict[str, Any]:
+    render_dir = work_dir / "render"
+    audio_dir = work_dir / "audio"
+    render_dir.mkdir(parents=True, exist_ok=True)
+    audio_dir.mkdir(parents=True, exist_ok=True)
+
+    # 1. Measure beat durations and build master narration WAV
+    narration_wav = audio_dir / "narration_master.wav"
+    pause_between_beats = 0.5
+    concat_wavs(beat_wavs, narration_wav, pause_sec=pause_between_beats)
+
+    beat_timings: list[dict[str, Any]] = []
+    cursor = intro_sec
+    beats = script["beats"]
+    for i, beat in enumerate(beats):
+        dur = probe_duration(beat_wavs[i]) + (pause_between_beats if i < len(beats) - 1 else 0.0)
+        beat_timings.append(
+            {
+                "index": i,
+                "id": beat.get("id", f"b{i+1:02d}"),
+                "act": beat.get("act", 1),
+                "chapter_title": beat.get("chapter_title", f"Scene {i+1}"),
+                "mood": beat.get("mood", "meadow"),
+                "start": round(cursor, 3),
+                "end": round(cursor + dur, 3),
+                "duration": round(dur, 3),
+                "lines": beat.get("lines", []),
+            }
+        )
+        cursor += dur
+    total_duration_sec = cursor + outro_sec
+
+    # 2. Synthesize Cinema Audio score & master final mix to -14 LUFS
+    score_wav = audio_dir / "score_master.wav"
+    synthesize_cinema_score_wav(score_wav, total_duration_sec, beat_timings)
+    final_audio_wav = audio_dir / "final_mix.wav"
+    mix_and_master_audio(narration_wav, score_wav, final_audio_wav, intro_sec=intro_sec)
+
+    # 3. Render Title Card, Beat Segments (watercolor + non-looping bridges), and End Card
+    segments: list[Path] = []
+    title_mp4 = render_dir / "00_title.mp4"
+    render_card_video(
+        title_mp4,
+        episode["title"],
+        f"{series['series_title']}  ·  A Storybox Studio Original",
+        intro_sec,
+        backdrop_png=plates[0] if plates else None,
+    )
+    segments.append(title_mp4)
+
+    for i, bt in enumerate(beat_timings):
+        dur = bt["duration"]
+        beat = beats[i]
+        bridge_src = bridges.get(i)
+        if bridge_src and bridge_src.exists():
+            bridge_len = min(BRIDGE_DURATION_SEC, max(1.5, dur * 0.55 if dur < BRIDGE_DURATION_SEC + 1.0 else BRIDGE_DURATION_SEC))
+            wc_len = max(0.0, dur - bridge_len)
+            if wc_len >= 0.6:
+                wc_seg = render_dir / f"beat_{i+1:02d}_wc.mp4"
+                render_watercolor_beat_segment(plates[i], wc_seg, wc_len, beat.get("camera_move", "push_in"), settle_for_bridge=True)
+                segments.append(wc_seg)
+            br_seg = render_dir / f"beat_{i+1:02d}_bridge.mp4"
+            normalize_bridge_segment(bridge_src, br_seg, bridge_len)
+            segments.append(br_seg)
+        else:
+            wc_seg = render_dir / f"beat_{i+1:02d}_wc.mp4"
+            render_watercolor_beat_segment(plates[i], wc_seg, dur, beat.get("camera_move", "push_in"), settle_for_bridge=False)
+            segments.append(wc_seg)
+
+    end_mp4 = render_dir / "99_end_card.mp4"
+    render_card_video(
+        end_mp4,
+        "The End",
+        series.get("website_cta", "Create your own family bedtime movie at storyboxstudio.com"),
+        outro_sec,
+        backdrop_png=plates[-1] if plates else None,
+    )
+    segments.append(end_mp4)
+
+    # 4. Concatenate video segments and mux with -14 LUFS mastered audio
+    concat_list = render_dir / "segments.txt"
+    concat_list.write_text("\n".join(f"file '{seg.resolve()}'" for seg in segments) + "\n", encoding="utf-8")
+    out_mp4 = work_dir / "episode_1080p.mp4"
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-y",
+            "-f",
+            "concat",
+            "-safe",
+            "0",
+            "-i",
+            str(concat_list),
+            "-i",
+            str(final_audio_wav),
+            "-map",
+            "0:v:0",
+            "-map",
+            "1:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            "-movflags",
+            "+faststart",
+            "-shortest",
+            str(out_mp4),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    # 5. Write SRT subtitles and YouTube metadata
+    srt_path = work_dir / "episode.srt"
+    write_srt(srt_path, beat_timings)
+    yt_meta = build_youtube_metadata(series, episode, script, beat_timings)
+    meta_path = work_dir / "youtube_metadata.json"
+    meta_path.write_text(json.dumps(yt_meta, indent=2), encoding="utf-8")
+
+    return {
+        "video_path": str(out_mp4),
+        "duration_sec": round(probe_duration(out_mp4), 2),
+        "srt_path": str(srt_path),
+        "metadata_path": str(meta_path),
+        "thumbnail_path": str(work_dir / "thumbnail.png"),
+        "beat_count": len(beat_timings),
+        "bridge_count": len(bridges),
+    }
+
+
+def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_root: Path, beats_override: int | None, bridges_override: int | None) -> dict[str, Any]:
+    work_dir = out_root / episode["id"]
+    work_dir.mkdir(parents=True, exist_ok=True)
+    target_beats = beats_override or int(series.get("target_beats", 28))
+    target_bridges = min(target_beats - 1, bridges_override if bridges_override is not None else int(series.get("target_bridges", 10)))
+
+    print(f"[1/5] Generating {target_beats}-beat screenplay for {episode['title']}…", flush=True)
+    script = generate_episode_script(series, episode, work_dir, target_beats, target_bridges)
+    beats = script["beats"]
+
+    print(f"[2/5] Generating {len(beats)} watercolor plates (1920x1080) + thumbnail (1280x720)…", flush=True)
+    art_dir = work_dir / "art"
+    plates: list[Path] = [art_dir / f"beat_{i+1:02d}.png" for i in range(len(beats))]
+    art_cost = 0.0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+        futs = [
+            pool.submit(generate_watercolor_plate, series["visual_bible"], beats[i]["visual_prompt"], plates[i], VIDEO_WIDTH, VIDEO_HEIGHT)
+            for i in range(len(beats))
+        ]
+        thumb_prompt = script.get("thumbnail_prompt") or beats[0]["visual_prompt"]
+        futs.append(pool.submit(generate_watercolor_plate, series["visual_bible"], thumb_prompt, work_dir / "thumbnail.png", 1280, 720))
+        for fut in concurrent.futures.as_completed(futs):
+            art_cost += fut.result()
+
+    bridge_indices = [i for i, b in enumerate(beats[:-1]) if b.get("bridge_to_next")][:target_bridges]
+    print(f"[3/5] Generating {len(bridge_indices)} Mischief 2 first_frame->last_frame scene bridges…", flush=True)
+    bridges: dict[int, Path] = {}
+    bridge_cost = 0.0
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        fut_map = {
+            pool.submit(
+                generate_bridge_clip,
+                series["visual_bible"],
+                beats[i],
+                beats[i + 1],
+                plates[i],
+                plates[i + 1],
+                work_dir / "bridges" / f"bridge_{i+1:02d}.mp4",
+            ): i
+            for i in bridge_indices
+        }
+        for fut in concurrent.futures.as_completed(fut_map):
+            idx = fut_map[fut]
+            bridge_cost += fut.result()
+            bridges[idx] = work_dir / "bridges" / f"bridge_{idx+1:02d}.mp4"
+
+    print(f"[4/5] Synthesizing multi-voice narration ({len(beats)} beats) + Cinema Audio score…", flush=True)
+    audio_dir = work_dir / "audio"
+    voices = series.get("voices", {})
+    beat_wavs: list[Path] = []
+    for i, beat in enumerate(beats):
+        beat_wav = audio_dir / f"beat_{i+1:02d}.wav"
+        if not (beat_wav.exists() and beat_wav.stat().st_size > 4000):
+            line_wavs: list[Path] = []
+            for li, line in enumerate(beat.get("lines", [])):
+                text = (line.get("text") or "").strip()
+                if not text:
+                    continue
+                speaker = line.get("speaker", "narrator")
+                vcfg = voices.get(speaker) or voices.get("narrator") or {"voice": "Charon"}
+                lw = audio_dir / f"beat_{i+1:02d}_line_{li+1:02d}.wav"
+                synthesize_tts_line(text, vcfg, lw)
+                line_wavs.append(lw)
+            if line_wavs:
+                concat_wavs(line_wavs, beat_wav, pause_sec=0.45)
+            else:
+                write_silence_wav(beat_wav, 4.0)
+        beat_wavs.append(beat_wav)
+
+    print("[5/5] Mastering -14 LUFS audio & rendering 1080p 30fps YouTube MP4…", flush=True)
+    result = stitch_episode_video(work_dir, series, episode, script, plates, bridges, beat_wavs)
+    manifest = {
+        **result,
+        "series_id": series["series_id"],
+        "episode_id": episode["id"],
+        "models": {"script": SCRIPT_MODEL, "image": IMAGE_MODEL, "tts": TTS_MODEL, "video": VIDEO_MODEL},
+        "costs_usd": {
+            "art_est": round(art_cost, 2),
+            "bridges_measured": round(bridge_cost, 2),
+            "tts_est": round(len(beats) * EST_COST_PER_TTS_BEAT_USD, 2),
+            "score": 0.0,
+            "total_est": round(EST_COST_SCRIPT_USD + art_cost + bridge_cost + len(beats) * EST_COST_PER_TTS_BEAT_USD, 2),
+        },
+    }
+    (work_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+    return manifest
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Storybox Studio 10-Minute YouTube Episode Factory")
+    parser.add_argument("--series", type=Path, default=DEFAULT_SERIES, help="Path to series bible JSON")
+    parser.add_argument("--episode", type=str, default="", help="Episode ID to build (e.g. ep01-red-paper-boat)")
+    parser.add_argument("--list", action="store_true", help="List available episodes in the series bible")
+    parser.add_argument("--dry-run", action="store_true", help="Print production plan and cost estimate without API calls")
+    parser.add_argument("--smoke-test", action="store_true", help="Run full 1080p FFmpeg mastering pipeline with synthetic assets ($0 spend)")
+    parser.add_argument("--out", type=Path, default=REPO_ROOT / "factory" / "output", help="Output directory")
+    parser.add_argument("--beats", type=int, default=None, help="Override target beat count")
+    parser.add_argument("--bridges", type=int, default=None, help="Override target bridge clip count")
+    args = parser.parse_args(argv)
+
+    series = load_series(args.series)
+    if args.list or not args.episode:
+        print(f"Series: {series['series_title']} ({series['series_id']})")
+        for ep in series.get("episodes", []):
+            print(f"  - {ep['id']}: Ep {ep['episode_number']} · {ep['title']} [{ep['mood']} -> {ep['ending_mood']}]")
+        return 0
+
+    episode = find_episode(series, args.episode)
+    target_beats = args.beats or int(series.get("target_beats", 28))
+    target_bridges = min(target_beats - 1, args.bridges if args.bridges is not None else int(series.get("target_bridges", 10)))
+
+    if args.dry_run:
+        plan = {
+            "mode": "dry-run",
+            "series": series["series_title"],
+            "episode": episode,
+            "models": {"script": SCRIPT_MODEL, "image": IMAGE_MODEL, "tts": TTS_MODEL, "video": VIDEO_MODEL},
+            "output_spec": {"resolution": f"{VIDEO_WIDTH}x{VIDEO_HEIGHT}", "fps": VIDEO_FPS, "loudness": "-14 LUFS", "thumbnail": "1280x720"},
+            "budget": estimate_episode_budget(series, target_beats, target_bridges),
+        }
+        print(json.dumps(plan, indent=2))
+        return 0
+
+    if args.smoke_test:
+        work_dir = args.out / f"{episode['id']}-smoke"
+        work_dir.mkdir(parents=True, exist_ok=True)
+        script, plates, bridges, beat_wavs = create_smoke_test_assets(work_dir, series, episode)
+        result = stitch_episode_video(
+            work_dir,
+            series,
+            episode,
+            script,
+            plates,
+            bridges,
+            beat_wavs,
+            intro_sec=2.0,
+            outro_sec=2.5,
+        )
+        print(json.dumps({"mode": "smoke-test", **result}, indent=2))
+        return 0
+
+    manifest = run_production_episode(series, episode, args.out, args.beats, args.bridges)
+    print(json.dumps(manifest, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

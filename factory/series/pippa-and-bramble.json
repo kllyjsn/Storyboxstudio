@@ -1,0 +1,97 @@
+{
+  "series_id": "pippa-and-bramble",
+  "series_title": "Pippa & Bramble",
+  "tagline": "Calm watercolor bedtime adventures by Storybox Studio",
+  "website_cta": "Create your own family bedtime movie at storyboxstudio.com",
+  "made_for_kids": true,
+  "target_minutes": 10,
+  "target_beats": 28,
+  "target_bridges": 10,
+  "visual_bible": "Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks.",
+  "voices": {
+    "narrator": {
+      "voice": "Charon",
+      "instructions": "Warm, refined British children's storyteller narrating a cozy 10-minute watercolor bedtime film. Speak unhurriedly with gentle wonder, soothing cadence, and warm expression."
+    },
+    "pippa": {
+      "voice": "Aoede",
+      "instructions": "Gentle, curious, warm young storyteller voice for a kind 6-year-old girl named Pippa. Soft, calm, joyful, never loud or shrill."
+    },
+    "friend": {
+      "voice": "Puck",
+      "instructions": "Friendly, warm, playful storybook character voice for kind woodland neighbors and gentle animal friends. Soft, cozy bedtime pacing."
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep01-red-paper-boat",
+      "episode_number": 1,
+      "title": "The Red Paper Boat of Willow Creek",
+      "mood": "adventure",
+      "ending_mood": "lullaby",
+      "premise": "On a misty spring morning, Pippa folds a bright red paper boat and follows it with Bramble down Willow Creek, helping a lost hedgehog family cross stepping stones before floating home under twilight fireflies.",
+      "acts": [
+        "Morning Kitchen & The Red Paper Boat",
+        "Following the Rainy Woodland Stream",
+        "The Sunlit Meadow & Mossy Stone Bridge",
+        "Twilight Lantern Pond & Bedtime Home"
+      ]
+    },
+    {
+      "id": "ep02-lantern-owl",
+      "episode_number": 2,
+      "title": "The Lantern Owl's Lost Star",
+      "mood": "lullaby",
+      "ending_mood": "lullaby",
+      "premise": "When a tiny brass star slips from the sleepy oak treehouse lantern at dusk, Pippa and Bramble follow glowing firefly trails with Barnaby the soft-voiced owl to return its warm light before bedtime.",
+      "acts": [
+        "Dusk at the Oak Treehouse",
+        "Meeting Barnaby the Lantern Owl",
+        "The Firefly Hollow Search",
+        "Lighting the Starry Attic Window"
+      ]
+    },
+    {
+      "id": "ep03-snowdrop-express",
+      "episode_number": 3,
+      "title": "The Snowdrop Sled Express",
+      "mood": "winter",
+      "ending_mood": "lullaby",
+      "premise": "After the first hush of winter snow, Pippa and Bramble hitch a tiny wooden sled loaded with warm cinnamon scones to deliver morning treats to their woodland neighbors across frosted Pine Hill.",
+      "acts": [
+        "First Snow on the Cottage Roof",
+        "Packing the Sled & Crossing Pine Hill",
+        "Tea with the Baker Badger",
+        "Warm Hearth & Quiet Snowfall"
+      ]
+    },
+    {
+      "id": "ep04-cloud-bakery",
+      "episode_number": 4,
+      "title": "The Cloud Bakery on Windmill Hill",
+      "mood": "meadow",
+      "ending_mood": "lullaby",
+      "premise": "Following the sweet scent of honey bread on a breezy afternoon, Pippa and Bramble climb Windmill Hill to help Mrs. Finch gather dandelion honey and watch the golden clouds drift by.",
+      "acts": [
+        "The Breeze from Windmill Hill",
+        "Gathering Meadow Clover & Honey",
+        "Baking Cloud Loaves Together",
+        "Golden Hour Walk Home"
+      ]
+    },
+    {
+      "id": "ep05-lighthouse-song",
+      "episode_number": 5,
+      "title": "The Song of Pebble Cove Lighthouse",
+      "mood": "adventure",
+      "ending_mood": "lullaby",
+      "premise": "During a gentle seaside picnic at Pebble Cove, Pippa and Bramble discover singing sea-glass shells and climb the winding lighthouse stairs to guide a tiny fishing boat safely home under the crescent moon.",
+      "acts": [
+        "Picnic on the Pebble Cove Shore",
+        "The Singing Sea-Glass Shells",
+        "Climbing the Striped Lighthouse Stairs",
+        "Moonlit Harbor & Sleepy Tides"
+      ]
+    }
+  ]
+}
