@@ -911,3 +911,46 @@ test("Characters library sanitizes inputs, builds original portrait prompts, and
   assert.match(fourStarterGuide, /twilight blue & amber/i);
   assert.match(fourStarterGuide, /autumn russet & pine/i);
 });
+
+test("StoryboxBookReader splits read-along sentences cleanly, computes timings, and builds XSS-safe printable book HTML", async () => {
+  await import("../static/book-reader.js");
+  const reader = globalThis.StoryboxBookReader;
+
+  const sentences = reader.splitReadAlongSentences(
+    'Mr. Barnaby smiled. "Look at the red boat!" Pippa cheered. Did Bramble splash? Yes!'
+  );
+  assert.equal(sentences.length, 5);
+  assert.equal(sentences[0], "Mr. Barnaby smiled.");
+  assert.equal(sentences[1], '"Look at the red boat!"');
+  assert.equal(sentences[2], "Pippa cheered.");
+  assert.equal(sentences[3], "Did Bramble splash?");
+  assert.equal(sentences[4], "Yes!");
+
+  const timings = reader.computeSentenceTimings(sentences, 10, 22);
+  assert.equal(timings.length, 5);
+  assert.equal(timings[0].start, 10);
+  assert.equal(timings[4].end, 22);
+  assert.equal(reader.activeSentenceIndexAtTime(timings, 10.1), 0);
+  assert.equal(reader.activeSentenceIndexAtTime(timings, 21.95), 4);
+
+  const html = reader.buildPrintableBookHtml(
+    {
+      title: 'Pippa & <script>alert(1)</script> Boat',
+      summary: "A gentle creek adventure.",
+      estimated_minutes: 5,
+      parent_note: "Read slowly at bedtime.",
+    },
+    [
+      { chapterIndex: 0, chapterTitle: "Willow Creek", text: "Pippa folded a red boat." },
+      { chapterIndex: 1, chapterTitle: "Lantern Bend", text: "Barnaby lit the warm lantern." },
+    ],
+    ["/art/characters/pippa.webp", "javascript:alert(1)"]
+  );
+  assert.ok(!html.includes("<script>alert(1)</script>"));
+  assert.ok(html.includes("&lt;script&gt;alert(1)&lt;/script&gt;"));
+  assert.ok(html.includes("/art/characters/pippa.webp"));
+  assert.ok(!html.includes("javascript:alert(1)"));
+  assert.ok(html.includes("Page 2 of 4"));
+  assert.ok(html.includes("Page 3 of 4"));
+  assert.ok(html.includes("The End"));
+});

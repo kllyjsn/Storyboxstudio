@@ -985,6 +985,7 @@ function renderApproval(message, loading = false) {
     state.generating ||
     Boolean(state.approvingStory) ||
     state.illustratingStory?.id === story?.id;
+  $("#print-book-button")?.classList.toggle("hidden", !approved);
   if (approved && illustrationsUnavailable && !story?.hasIllustrations) {
     setStatus($("#illustration-status"), "Story illustrations are not enabled on this preview yet.");
   }
@@ -2298,6 +2299,14 @@ $("#approve-illustrations-button").addEventListener("click", async () => {
   );
 });
 
+$("#print-book-button")?.addEventListener("click", (event) => {
+  if (!state.currentStory || !isApproved(state.currentStory)) return;
+  printStorybookPdf(state.currentStory, {
+    statusEl: $("#illustration-status"),
+    buttonEl: event.currentTarget,
+  });
+});
+
 $("#watch-storybook-button").addEventListener("click", (event) => {
   if (state.currentStory) openStorybookModal(state.currentStory, 0, event.currentTarget, { preferMovie: false });
 });
@@ -3303,6 +3312,222 @@ function stopStorybookAutoAdvance() {
 
 let modalCinemaScore = null;
 let cinemaScorePreferred = true;
+let readAlongPreferred = true;
+let readAlongNoAudioTimer = null;
+
+function stopReadAlongNoAudioTimer() {
+  if (readAlongNoAudioTimer) {
+    window.clearInterval(readAlongNoAudioTimer);
+    readAlongNoAudioTimer = null;
+  }
+}
+
+async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {}) {
+  const reader = globalThis.StoryboxBookReader;
+  if (!story || !reader) return;
+  const originalLabel = buttonEl?.textContent || "";
+  if (buttonEl) {
+    buttonEl.disabled = true;
+    buttonEl.textContent = "Preparing PDF…";
+  }
+  if (statusEl) setStatus(statusEl, "Formatting your printable watercolor picture book…", true);
+  try {
+    const { layout, spreads } = getStoryDisplaySpreads(story);
+    const includeArt = story.illustrationsApproved === true;
+    const blobs = includeArt ? await getStoryIllustrations(story.id, spreads.length, layout) : [];
+    const dataUrls = await Promise.all(
+      spreads.map(async (_, idx) => {
+        const blob = blobs[idx];
+        if (!blob) return "";
+        try {
+          return await blobToDataUrl(blob);
+        } catch {
+          return "";
+        }
+      })
+    );
+    const html = reader.buildPrintableBookHtml(story, spreads, dataUrls);
+    const iframe = document.createElement("iframe");
+    iframe.setAttribute("aria-hidden", "true");
+    iframe.style.position = "fixed";
+    iframe.style.right = "0";
+    iframe.style.bottom = "0";
+    iframe.style.width = "1px";
+    iframe.style.height = "1px";
+    iframe.style.opacity = "0";
+    iframe.style.pointerEvents = "none";
+    iframe.style.border = "0";
+    document.body.append(iframe);
+
+    const cleanup = () => {
+      if (iframe.parentNode) iframe.remove();
+    };
+    const triggerPrint = () => {
+      try {
+        const win = iframe.contentWindow;
+        if (!win) throw new Error("Print frame unavailable");
+        win.addEventListener("afterprint", cleanup, { once: true });
+        win.focus();
+        win.print();
+        window.setTimeout(cleanup, 60000);
+        if (statusEl) {
+          setStatus(statusEl, "Print / Save as PDF dialog opened. Choose 'Save as PDF' to keep a digital picture book.");
+        }
+      } catch {
+        cleanup();
+        const bookBlob = new Blob([html], { type: "text/html;charset=utf-8" });
+        const url = URL.createObjectURL(bookBlob);
+        const tab = window.open(url, "_blank", "noopener");
+        if (!tab) {
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = `${(story.title || "storybox-book").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.html`;
+          link.click();
+        }
+        window.setTimeout(() => URL.revokeObjectURL(url), 60000);
+        if (statusEl) {
+          setStatus(statusEl, "Opened your printable picture book — use your browser's Print → Save as PDF.");
+        }
+      }
+    };
+
+    iframe.onload = () => {
+      const imgs = [...(iframe.contentDocument?.images || [])];
+      Promise.all(
+        imgs.map((img) =>
+          img.complete
+            ? Promise.resolve()
+            : new Promise((res) => {
+                img.addEventListener("load", res, { once: true });
+                img.addEventListener("error", res, { once: true });
+                window.setTimeout(res, 1500);
+              })
+        )
+      ).then(() => window.setTimeout(triggerPrint, 80));
+    };
+    iframe.srcdoc = html;
+  } catch (err) {
+    if (statusEl) setStatus(statusEl, err?.message || "Could not prepare printable book.");
+  } finally {
+    if (buttonEl) {
+      buttonEl.disabled = false;
+      buttonEl.textContent = originalLabel || "Print / PDF book";
+    }
+  }
+}
+
+function getModalSpreadWindow(index) {
+  if (!modalState) return { start: 0, end: 10 };
+  if (modalState.hasAudio) {
+    const audio = $("#storybook-audio");
+    if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
+      const starts = spreadStartTimes(modalState.spreads, audio.duration, modalState.story?.chapterAudioStarts);
+      const start = starts[index] || 0;
+      const end = starts[index + 1] ?? audio.duration;
+      return { start, end: Math.max(start + 0.5, end) };
+    }
+  }
+  const stepSec = (modalState.autoAdvanceStepMs || 10000) / 1000;
+  return { start: 0, end: stepSec };
+}
+
+function applyReadAlongHighlightIndex(activeIdx) {
+  const container = $("#storybook-caption-text");
+  if (!container) return;
+  const spans = container.querySelectorAll(".read-along-sentence");
+  spans.forEach((span, idx) => {
+    span.classList.toggle("active", idx === activeIdx);
+    span.classList.toggle("spoken", activeIdx >= 0 && idx < activeIdx);
+  });
+}
+
+function updateReadAlongFromAudio() {
+  if (!modalState || !readAlongPreferred || !modalState.hasAudio) return;
+  const reader = globalThis.StoryboxBookReader;
+  if (!reader || !modalState.sentenceTimings?.length) return;
+  const audio = $("#storybook-audio");
+  if (!audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+  const { start, end } = getModalSpreadWindow(modalState.index);
+  const timings = reader.computeSentenceTimings(modalState.currentSentences || [], start, end);
+  modalState.sentenceTimings = timings;
+  const activeIdx = reader.activeSentenceIndexAtTime(timings, audio.currentTime);
+  applyReadAlongHighlightIndex(activeIdx);
+}
+
+function startNoAudioReadAlong(index) {
+  stopReadAlongNoAudioTimer();
+  if (!modalState || modalState.hasAudio || !modalState.playing || !readAlongPreferred) return;
+  const reader = globalThis.StoryboxBookReader;
+  const sentences = modalState.currentSentences || [];
+  if (!reader || !sentences.length) return;
+  const stepSec = (modalState.autoAdvanceStepMs || 10000) / 1000;
+  const timings = reader.computeSentenceTimings(sentences, 0, stepSec);
+  const startedAt = performance.now();
+  applyReadAlongHighlightIndex(0);
+  readAlongNoAudioTimer = window.setInterval(() => {
+    if (!modalState || !modalState.playing || modalState.index !== index || !readAlongPreferred) {
+      stopReadAlongNoAudioTimer();
+      return;
+    }
+    const elapsed = (performance.now() - startedAt) / 1000;
+    const activeIdx = reader.activeSentenceIndexAtTime(timings, elapsed);
+    applyReadAlongHighlightIndex(activeIdx);
+  }, 180);
+}
+
+function renderStorybookCaptionText(spread, index) {
+  const captionBox = $("#storybook-caption");
+  const textEl = $("#storybook-caption-text");
+  if (!textEl) return;
+  const reader = globalThis.StoryboxBookReader;
+  const rawText = spread?.text || "";
+  if (!readAlongPreferred || !reader) {
+    captionBox?.classList.remove("read-along-active");
+    textEl.textContent = rawText;
+    if (modalState) {
+      modalState.currentSentences = [];
+      modalState.sentenceTimings = [];
+    }
+    stopReadAlongNoAudioTimer();
+    return;
+  }
+  captionBox?.classList.add("read-along-active");
+  const sentences = reader.splitReadAlongSentences(rawText);
+  const { start, end } = getModalSpreadWindow(index);
+  const timings = reader.computeSentenceTimings(sentences, start, end);
+  if (modalState) {
+    modalState.currentSentences = sentences;
+    modalState.sentenceTimings = timings;
+  }
+  textEl.innerHTML = "";
+  sentences.forEach((sentence, sIdx) => {
+    const span = document.createElement("span");
+    span.className = `read-along-sentence${modalState?.hasAudio ? " clickable" : ""}`;
+    span.dataset.sentenceIndex = String(sIdx);
+    span.textContent = sentence;
+    if (modalState?.hasAudio) {
+      span.title = "Tap to hear from this sentence";
+      span.addEventListener("click", () => {
+        const audio = $("#storybook-audio");
+        if (!modalState || !audio || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+        const win = getModalSpreadWindow(modalState.index);
+        const freshTimings = reader.computeSentenceTimings(modalState.currentSentences || [], win.start, win.end);
+        const target = freshTimings[sIdx]?.start;
+        if (Number.isFinite(target)) {
+          audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), target + 0.02);
+          applyReadAlongHighlightIndex(sIdx);
+        }
+      });
+    }
+    textEl.append(span);
+    if (sIdx < sentences.length - 1) textEl.append(document.createTextNode(" "));
+  });
+  if (modalState?.hasAudio) {
+    updateReadAlongFromAudio();
+  } else if (modalState?.playing) {
+    startNoAudioReadAlong(index);
+  }
+}
 let modalFxRaf = 0;
 
 function stopModalCinemaFx() {
@@ -3449,7 +3674,7 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
     : "";
   $("#storybook-chapter-label").textContent = `Scene ${clamped + 1} of ${spreads.length} · Chapter ${spread.chapterIndex + 1}${bridgeBadge}`;
   $("#storybook-caption-title").textContent = spread.chapterTitle || `Chapter ${spread.chapterIndex + 1}`;
-  $("#storybook-caption-text").textContent = spread.text || "";
+  renderStorybookCaptionText(spread, clamped);
   $("#storybook-prev").disabled = clamped === 0;
   $("#storybook-next").disabled = clamped === spreads.length - 1;
 
@@ -3586,6 +3811,11 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
 
   $("#storybook-caption").classList.remove("hidden");
   $("#toggle-captions").textContent = "Hide text";
+  const readAlongBtn = $("#storybook-toggle-read-along");
+  if (readAlongBtn) {
+    readAlongBtn.textContent = readAlongPreferred ? "Read-Along: On" : "Read-Along: Off";
+    readAlongBtn.setAttribute("aria-pressed", readAlongPreferred ? "true" : "false");
+  }
   const showModalMovieExport = Boolean(modalState.preferMovie && story.movieApproved === true);
   $("#storybook-download-movie")?.classList.toggle("hidden", !showModalMovieExport);
   $("#storybook-share-movie")?.classList.toggle("hidden", !showModalMovieExport);
@@ -3630,6 +3860,7 @@ function setBackgroundInert(isInert) {
 
 function closeStorybookModal() {
   stopStorybookAutoAdvance();
+  stopReadAlongNoAudioTimer();
   stopModalCinemaFx();
   modalCinemaScore?.stop();
   modalCinemaScore = null;
@@ -3715,10 +3946,36 @@ $("#storybook-toggle-score")?.addEventListener("click", () => {
   if (modalState?.story?.id) invalidateExportedMovieCache(modalState.story.id);
 });
 
+$("#storybook-toggle-read-along")?.addEventListener("click", () => {
+  readAlongPreferred = !readAlongPreferred;
+  const btn = $("#storybook-toggle-read-along");
+  if (btn) {
+    btn.textContent = readAlongPreferred ? "Read-Along: On" : "Read-Along: Off";
+    btn.setAttribute("aria-pressed", readAlongPreferred ? "true" : "false");
+  }
+  if (readAlongPreferred) {
+    $("#storybook-caption")?.classList.remove("hidden");
+    $("#toggle-captions").textContent = "Hide text";
+  }
+  if (modalState) {
+    const spread = modalState.spreads[modalState.index];
+    renderStorybookCaptionText(spread, modalState.index);
+  }
+});
+
+$("#storybook-print-book")?.addEventListener("click", (event) => {
+  if (!modalState?.story) return;
+  printStorybookPdf(modalState.story, {
+    statusEl: $("#storybook-status"),
+    buttonEl: event.currentTarget,
+  });
+});
+
 $("#storybook-play").addEventListener("click", async () => {
   if (!modalState) return;
   if (modalState.playing) {
     stopStorybookAutoAdvance();
+    stopReadAlongNoAudioTimer();
     if (modalState.hasAudio) $("#storybook-audio").pause();
     setStorybookPlaying(false);
     return;
@@ -3745,6 +4002,7 @@ $("#storybook-play").addEventListener("click", async () => {
         : 10000;
     modalState.autoAdvanceStepMs = stepMs;
     scheduleNoAudioBridge();
+    startNoAudioReadAlong(modalState.index);
     modalTimer = window.setInterval(() => {
       if (!modalState || !modalState.playing) return;
       if (modalState.index < modalState.spreads.length - 1) {
@@ -3767,6 +4025,7 @@ $("#storybook-audio").addEventListener("timeupdate", () => {
     if (audio.currentTime + 0.04 >= starts[i]) active = i;
   }
   if (active !== modalState.index) renderStorybookChapter(active);
+  updateReadAlongFromAudio();
   if (modalState.preferMovie && modalState.movieUrls?.[active] && modalState.bridgeStartedForIndex !== active) {
     const spreadStart = starts[active] || 0;
     const spreadEnd = starts[active + 1] ?? audio.duration;
@@ -3835,6 +4094,7 @@ async function renderLibrary() {
         ${story.movieApproved === true ? `<button class="secondary-button compact" data-download-movie="${story.id}">Download</button>` : ""}
         ${story.movieApproved === true ? `<button class="secondary-button compact" data-share-movie="${story.id}">Share</button>` : ""}
         ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
+        <button class="secondary-button compact" data-print-book="${story.id}">Print / PDF</button>
         <button class="text-button" data-open-story="${story.id}">Open story</button>
         <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
       </div>
@@ -3871,6 +4131,16 @@ async function renderLibrary() {
   $$("[data-watch-story]").forEach((button) => button.addEventListener("click", () => {
     const story = stories.find((item) => item.id === button.dataset.watchStory);
     if (story) openStorybookModal(story, 0, button, { preferMovie: false });
+  }));
+
+  $$("[data-print-book]").forEach((button) => button.addEventListener("click", () => {
+    const story = stories.find((item) => item.id === button.dataset.printBook);
+    if (story) {
+      printStorybookPdf(story, {
+        statusEl: $("#library-export-status"),
+        buttonEl: button,
+      });
+    }
   }));
 
   $$("[data-open-story]").forEach((button) => button.addEventListener("click", () => {

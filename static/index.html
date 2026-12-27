@@ -224,6 +224,7 @@
                 <button type="button" class="secondary-button" id="illustrate-button" disabled>Illustrate storybook</button>
                 <button type="button" class="secondary-button hidden" id="approve-illustrations-button">Approve storybook artwork</button>
                 <button type="button" class="primary-button compact hidden" id="watch-storybook-button">Watch storybook</button>
+                <button type="button" class="secondary-button compact hidden" id="print-book-button">Print / PDF book</button>
               </div>
               <div class="status" id="illustration-status" role="status" aria-live="polite"></div>
               <div class="illustration-strip hidden" id="illustration-strip" aria-label="Chapter illustrations"></div>
@@ -592,6 +593,8 @@
           <button type="button" class="primary-button compact" id="storybook-play">Play</button>
           <button type="button" class="secondary-button compact" id="storybook-next">Next</button>
           <button type="button" class="text-button" id="toggle-captions">Hide text</button>
+          <button type="button" class="text-button" id="storybook-toggle-read-along" aria-pressed="true">Read-Along: On</button>
+          <button type="button" class="text-button" id="storybook-print-book">Print / PDF</button>
           <button type="button" class="text-button hidden" id="storybook-toggle-score">Music: On</button>
           <button type="button" class="text-button hidden" id="storybook-download-movie">Download</button>
           <button type="button" class="text-button hidden" id="storybook-share-movie">Share</button>
@@ -619,6 +622,7 @@
   </div>
 
   <script src="/cinema-engine.js" defer></script>
+  <script src="/book-reader.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>
