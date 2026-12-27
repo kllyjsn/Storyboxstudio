@@ -114,8 +114,39 @@ class TestYouTubeEpisodeFactory(unittest.TestCase):
 
             meta = json.loads(meta_path.read_text(encoding="utf-8"))
             self.assertTrue(meta["made_for_kids"])
-            self.assertTrue(any(c.startswith("00:00 ") for c in meta["chapters"]))
-            self.assertGreaterEqual(len(meta["chapters"]), 5)
+            self.assertTrue(meta["chapters"][0].startswith("00:00 "))
+            # Every emitted chapter must be at least 10 seconds after the previous chapter
+            chapter_secs = []
+            for ch in meta["chapters"]:
+                mm, ss = ch.split(" ", 1)[0].split(":")
+                chapter_secs.append(int(mm) * 60 + int(ss))
+            for a, b in zip(chapter_secs, chapter_secs[1:]):
+                self.assertGreaterEqual(b - a, 10)
+
+    def test_apostrophe_title_and_phone_srt_chunking_and_admin_gate(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        # 1. Admin gate strictly allows kllyjsn@gmail.com only
+        self.assertEqual(factory.require_factory_admin("KLLYJSN@gmail.com"), "kllyjsn@gmail.com")
+        with self.assertRaises(PermissionError):
+            factory.require_factory_admin("other-parent@example.com")
+        with self.assertRaises(PermissionError):
+            factory.require_factory_admin("")
+
+        # 2. Phone-friendly SRT chunking splits 50-word beat into <=11-word cues
+        long_text = " ".join(f"word{i}" for i in range(48))
+        chunks = factory.split_caption_chunks(long_text)
+        self.assertGreaterEqual(len(chunks), 5)
+        for chunk in chunks:
+            self.assertLessEqual(len(chunk.split()), 11)
+
+        # 3. Title card with apostrophe ("The Lantern Owl's Lost Star") renders cleanly
+        with tempfile.TemporaryDirectory() as tmpdir:
+            card_mp4 = Path(tmpdir) / "lantern_title.mp4"
+            factory.render_card_video(card_mp4, "The Lantern Owl's Lost Star", "Pippa & Bramble · Storybox Studio", 1.5)
+            self.assertTrue(card_mp4.exists())
+            self.assertGreater(card_mp4.stat().st_size, 1000)
 
 
 if __name__ == "__main__":

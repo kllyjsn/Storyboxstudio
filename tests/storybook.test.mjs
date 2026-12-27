@@ -660,3 +660,25 @@ test("StoryboxCinema infers story moods and builds deterministic particle fields
   assert.equal(particles.length, 20);
   assert.ok(particles.every((p) => p.x >= 0 && p.x <= 1 && p.y >= 0 && p.y <= 1));
 });
+
+test("YouTube Factory admin access is strictly restricted to kllyjsn@gmail.com", async () => {
+  const {
+    isYouTubeFactoryAdmin,
+    getFactorySeriesCatalog,
+    buildStudioPresetForEpisode,
+  } = await import("../netlify/lib/youtube-factory.mjs");
+
+  assert.equal(isYouTubeFactoryAdmin({ email: "kllyjsn@gmail.com" }), true);
+  assert.equal(isYouTubeFactoryAdmin({ email: " KLLYJSN@GMAIL.COM " }), true);
+  assert.equal(isYouTubeFactoryAdmin({ email: "other@example.com" }), false);
+  assert.equal(isYouTubeFactoryAdmin(null), false);
+
+  const catalog = getFactorySeriesCatalog();
+  assert.equal(catalog.episodes.length, 5);
+  assert.equal(catalog.targetMinutes, 10);
+
+  const preset = buildStudioPresetForEpisode("ep01-red-paper-boat");
+  assert.equal(preset.minutes, 10);
+  assert.equal(preset.nickname, "Pippa");
+  assert.equal(buildStudioPresetForEpisode("unknown-ep"), null);
+});
