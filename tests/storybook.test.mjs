@@ -14,12 +14,15 @@ import {
   MOVIE_MODEL,
   buildMovieClipPrompt,
   getMoviePilotAccess,
+  isInvitedMovieUser,
   isUnlimitedMovieUser,
+  issueIllustrationToken,
   issueMovieJobToken,
   refundMoviePilotClip,
   reserveMoviePilotClip,
   selectHybridMovieShots,
   validateFrameDataUrl,
+  verifyIllustrationToken,
   verifyMovieJobToken,
 } from "../netlify/lib/movie-pilot.mjs";
 import movieClipHandler from "../netlify/functions/movie-clip.mjs";
@@ -357,14 +360,26 @@ test("isUnlimitedMovieUser grants unlimited access only to verified kllyjsn@gmai
   assert.equal(isUnlimitedMovieUser(null), false);
 });
 
-test("movie pilot quota reserves and refunds for standard parents while staying unlimited for kllyjsn@gmail.com", async () => {
+test("movie pilot enforces invite-only allowlist, atomic quota, single refund per job, and unlimited kllyjsn@gmail.com", async () => {
   const prevKey = process.env.OPENROUTER_API_KEY;
+  const prevInvited = process.env.MOVIE_PILOT_INVITED_EMAILS;
+  const prevEnv = process.env.NODE_ENV;
   process.env.OPENROUTER_API_KEY = "test-key";
+  process.env.MOVIE_PILOT_INVITED_EMAILS = "friend@example.com";
+  process.env.NODE_ENV = "test";
   try {
     const guest = await getMoviePilotAccess(null);
     assert.equal(guest.eligible, false);
     assert.equal(guest.requiresSignIn, true);
     assert.equal(guest.model, MOVIE_MODEL);
+
+    const uninvitedUser = { id: "user-uninvited", email: "random@example.com", emailVerified: true };
+    assert.equal(isInvitedMovieUser(uninvitedUser), false);
+    const uninvitedAccess = await getMoviePilotAccess(uninvitedUser);
+    assert.equal(uninvitedAccess.invited, false);
+    assert.equal(uninvitedAccess.eligible, false);
+    const uninvitedReserve = await reserveMoviePilotClip(uninvitedUser);
+    assert.equal(uninvitedReserve.allowed, false);
 
     const unlimitedUser = { id: "user-jason-test", email: "kllyjsn@gmail.com", emailVerified: true };
     const unlimitedAccess = await getMoviePilotAccess(unlimitedUser);
@@ -378,26 +393,81 @@ test("movie pilot quota reserves and refunds for standard parents while staying 
     }
 
     const invitedUser = { id: `user-invited-${Date.now()}`, email: "friend@example.com", emailVerified: true };
+    assert.equal(isInvitedMovieUser(invitedUser), true);
     const initial = await getMoviePilotAccess(invitedUser);
+    assert.equal(initial.invited, true);
     assert.equal(initial.unlimited, false);
     assert.equal(initial.eligible, true);
     assert.equal(initial.remainingClips, 4);
 
-    for (let i = 0; i < 4; i += 1) {
-      const res = await reserveMoviePilotClip(invitedUser);
-      assert.equal(res.allowed, true);
-    }
-    const blocked = await reserveMoviePilotClip(invitedUser);
-    assert.equal(blocked.allowed, false);
-    assert.equal(blocked.remainingClips, 0);
+    // Parallel reservation test: 5 concurrent calls for 4 slots must allow exactly 4
+    const parallel = await Promise.all(
+      Array.from({ length: 5 }, () => reserveMoviePilotClip(invitedUser))
+    );
+    assert.equal(parallel.filter((r) => r.allowed).length, 4);
+    assert.equal(parallel.filter((r) => !r.allowed).length, 1);
 
-    await refundMoviePilotClip(invitedUser);
-    const afterRefund = await getMoviePilotAccess(invitedUser);
-    assert.equal(afterRefund.remainingClips, 1);
-    assert.equal(afterRefund.eligible, true);
+    // Idempotent refund per jobId: calling refund twice for the same failed job only refunds once
+    const firstRefund = await refundMoviePilotClip(invitedUser, "job-fail-1");
+    assert.equal(firstRefund.refunded, true);
+    assert.equal(firstRefund.remainingClips, 1);
+    const secondRefund = await refundMoviePilotClip(invitedUser, "job-fail-1");
+    assert.equal(secondRefund.refunded, false);
+    assert.equal(secondRefund.remainingClips, 1);
   } finally {
     if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY;
     else process.env.OPENROUTER_API_KEY = prevKey;
+    if (prevInvited === undefined) delete process.env.MOVIE_PILOT_INVITED_EMAILS;
+    else process.env.MOVIE_PILOT_INVITED_EMAILS = prevInvited;
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
+  }
+});
+
+test("issueIllustrationToken binds storyDigest, spreadIndex, and exact image bytes", () => {
+  const prevEnv = process.env.NODE_ENV;
+  process.env.NODE_ENV = "test";
+  try {
+    const bytes = Buffer.from("fake-watercolor-png-bytes-1234567890");
+    const token = issueIllustrationToken({
+      storyDigest: "digest-abc",
+      spreadIndex: 2,
+      imageBytes: bytes,
+      issuedAt: 1000,
+    });
+    assert.equal(
+      verifyIllustrationToken({
+        token,
+        storyDigest: "digest-abc",
+        spreadIndex: 2,
+        imageBytes: bytes,
+        nowSeconds: 1100,
+      }),
+      true
+    );
+    assert.equal(
+      verifyIllustrationToken({
+        token,
+        storyDigest: "digest-abc",
+        spreadIndex: 3,
+        imageBytes: bytes,
+        nowSeconds: 1100,
+      }),
+      false
+    );
+    assert.equal(
+      verifyIllustrationToken({
+        token,
+        storyDigest: "digest-abc",
+        spreadIndex: 2,
+        imageBytes: Buffer.from("different-image-bytes"),
+        nowSeconds: 1100,
+      }),
+      false
+    );
+  } finally {
+    if (prevEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevEnv;
   }
 });
 

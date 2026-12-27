@@ -10,12 +10,14 @@ export const MOVIE_PILOT_MAX_CLIPS_PER_USER =
 
 const MOVIE_USAGE_STORE = "storybox-movie-pilot-usage";
 const MOVIE_JOB_TOKEN_TTL_SECONDS = 60 * 30;
+const ILLUSTRATION_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30;
 const MAX_MOVIE_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_FRAME_IMAGE_BYTES = 6 * 1024 * 1024;
 const DEFAULT_UNLIMITED_EMAILS = ["kllyjsn@gmail.com"];
 const ALLOWED_FRAME_MIMES = new Set(["image/png", "image/jpeg", "image/webp"]);
 
 const localUsageFallback = new Map();
+const localUsageLocks = new Map();
 
 function getOpenRouterBaseUrl() {
   if (process.env.NODE_ENV === "test" && process.env.OPENROUTER_BASE_URL) {
@@ -25,14 +27,19 @@ function getOpenRouterBaseUrl() {
 }
 
 function getMovieTokenSecret() {
-  const explicit = (process.env.MOVIE_JOB_SECRET || process.env.APPROVAL_SECRET || "").trim();
+  const explicit = (
+    process.env.MOVIE_JOB_SECRET ||
+    process.env.APPROVAL_SECRET ||
+    process.env.WORKOS_API_KEY ||
+    ""
+  ).trim();
   if (explicit) {
-    return Buffer.from(explicit, "utf8");
+    return crypto.createHash("sha256").update(`storybox-movie-secret:${explicit}`).digest();
   }
-  const seed =
-    (process.env.SITE_ID || process.env.WORKOS_API_KEY || "").trim() ||
-    "storybox-netlify-demo-movie-secret";
-  return crypto.createHash("sha256").update(`storybox-movie-job:${seed}`).digest();
+  if (process.env.NODE_ENV === "test") {
+    return crypto.createHash("sha256").update("storybox-test-movie-secret").digest();
+  }
+  throw new Error("Movie signing secret is not configured.");
 }
 
 export function getUnlimitedMovieEmails() {
@@ -43,6 +50,14 @@ export function getUnlimitedMovieEmails() {
   return new Set([...DEFAULT_UNLIMITED_EMAILS, ...configured]);
 }
 
+export function getInvitedMovieEmails() {
+  const invited = (process.env.MOVIE_PILOT_INVITED_EMAILS || "")
+    .split(",")
+    .map((email) => email.trim().toLowerCase())
+    .filter(Boolean);
+  return new Set([...getUnlimitedMovieEmails(), ...invited]);
+}
+
 export function isUnlimitedMovieUser(user) {
   if (!user || typeof user !== "object") return false;
   if (user.emailVerified === false) return false;
@@ -51,34 +66,89 @@ export function isUnlimitedMovieUser(user) {
   return getUnlimitedMovieEmails().has(email);
 }
 
+export function isInvitedMovieUser(user) {
+  if (!user || typeof user !== "object") return false;
+  if (user.emailVerified === false) return false;
+  const email = typeof user.email === "string" ? user.email.trim().toLowerCase() : "";
+  if (!email) return false;
+  return getInvitedMovieEmails().has(email);
+}
+
 function usageKey(userId) {
   return crypto.createHash("sha256").update(`movie-pilot:${userId}`).digest("hex");
+}
+
+function normalizeUsageRecord(raw) {
+  const usedClips =
+    raw && typeof raw.usedClips === "number" && Number.isFinite(raw.usedClips)
+      ? Math.max(0, Math.floor(raw.usedClips))
+      : 0;
+  const refundedJobIds = Array.isArray(raw?.refundedJobIds)
+    ? raw.refundedJobIds.filter((id) => typeof id === "string" && id).slice(-50)
+    : [];
+  return { usedClips, refundedJobIds };
+}
+
+async function runLocalLocked(key, fn) {
+  const prev = localUsageLocks.get(key) || Promise.resolve();
+  let release;
+  const current = new Promise((resolve) => {
+    release = resolve;
+  });
+  localUsageLocks.set(key, prev.then(() => current));
+  await prev;
+  try {
+    return await fn();
+  } finally {
+    release();
+    if (localUsageLocks.get(key) === current) {
+      localUsageLocks.delete(key);
+    }
+  }
+}
+
+async function mutateUserUsageAtomically(userId, mutator) {
+  const key = usageKey(userId);
+  try {
+    const store = getStore(MOVIE_USAGE_STORE, { consistency: "strong" });
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const existing = await store.getWithMetadata(key, { type: "json" });
+      const record = normalizeUsageRecord(existing?.data);
+      const outcome = mutator(record);
+      if (!outcome.write) return outcome.result;
+      const writeOptions = existing?.etag ? { onlyIfMatch: existing.etag } : { onlyIfNew: true };
+      const writeResult = await store.setJSON(
+        key,
+        { ...outcome.nextRecord, updatedAt: new Date().toISOString() },
+        writeOptions
+      );
+      if (!writeResult || writeResult.modified !== false) {
+        return outcome.result;
+      }
+    }
+    throw new Error("Could not update pilot quota due to concurrent requests. Please try again.");
+  } catch (err) {
+    if (String(err?.message || "").includes("concurrent requests")) throw err;
+    return runLocalLocked(key, () => {
+      const record = normalizeUsageRecord(localUsageFallback.get(key));
+      const outcome = mutator(record);
+      if (outcome.write) {
+        localUsageFallback.set(key, outcome.nextRecord);
+      }
+      return outcome.result;
+    });
+  }
 }
 
 async function readUserClipUsage(userId) {
   const key = usageKey(userId);
   try {
     const store = getStore(MOVIE_USAGE_STORE, { consistency: "strong" });
-    const record = await store.get(key, { type: "json" });
-    if (record && typeof record.usedClips === "number" && Number.isFinite(record.usedClips)) {
-      return Math.max(0, Math.floor(record.usedClips));
-    }
-    return 0;
+    const record = normalizeUsageRecord(await store.get(key, { type: "json" }));
+    return record.usedClips;
   } catch {
-    return Math.max(0, localUsageFallback.get(key) || 0);
+    return normalizeUsageRecord(localUsageFallback.get(key)).usedClips;
   }
-}
-
-async function writeUserClipUsage(userId, usedClips) {
-  const key = usageKey(userId);
-  const safeCount = Math.max(0, Math.floor(usedClips));
-  try {
-    const store = getStore(MOVIE_USAGE_STORE, { consistency: "strong" });
-    await store.setJSON(key, { usedClips: safeCount, updatedAt: new Date().toISOString() });
-  } catch {
-    localUsageFallback.set(key, safeCount);
-  }
-  return safeCount;
 }
 
 export async function getMoviePilotAccess(user) {
@@ -86,6 +156,7 @@ export async function getMoviePilotAccess(user) {
   if (!user || !user.id) {
     return {
       enabled,
+      invited: false,
       eligible: false,
       requiresSignIn: true,
       unlimited: false,
@@ -100,6 +171,7 @@ export async function getMoviePilotAccess(user) {
   if (isUnlimitedMovieUser(user)) {
     return {
       enabled,
+      invited: true,
       eligible: enabled,
       requiresSignIn: false,
       unlimited: true,
@@ -111,10 +183,26 @@ export async function getMoviePilotAccess(user) {
       remainingClips: null,
     };
   }
+  if (!isInvitedMovieUser(user)) {
+    return {
+      enabled,
+      invited: false,
+      eligible: false,
+      requiresSignIn: false,
+      unlimited: false,
+      model: MOVIE_MODEL,
+      resolution: MOVIE_RESOLUTION,
+      clipDurationSeconds: MOVIE_CLIP_DURATION_SECONDS,
+      usedClips: 0,
+      maxClips: 0,
+      remainingClips: 0,
+    };
+  }
   const usedClips = await readUserClipUsage(user.id);
   const remainingClips = Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - usedClips);
   return {
     enabled,
+    invited: true,
     eligible: enabled && remainingClips > 0,
     requiresSignIn: false,
     unlimited: false,
@@ -129,26 +217,57 @@ export async function getMoviePilotAccess(user) {
 
 export async function reserveMoviePilotClip(user) {
   if (isUnlimitedMovieUser(user)) {
-    return { allowed: true, unlimited: true, remainingClips: null };
+    return { allowed: true, invited: true, unlimited: true, remainingClips: null };
   }
-  const used = await readUserClipUsage(user.id);
-  if (used >= MOVIE_PILOT_MAX_CLIPS_PER_USER) {
-    return { allowed: false, unlimited: false, remainingClips: 0 };
+  if (!isInvitedMovieUser(user)) {
+    return { allowed: false, invited: false, unlimited: false, remainingClips: 0 };
   }
-  const nextUsed = await writeUserClipUsage(user.id, used + 1);
-  return {
-    allowed: true,
-    unlimited: false,
-    remainingClips: Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - nextUsed),
-  };
+  return mutateUserUsageAtomically(user.id, (record) => {
+    if (record.usedClips >= MOVIE_PILOT_MAX_CLIPS_PER_USER) {
+      return {
+        write: false,
+        result: { allowed: false, invited: true, unlimited: false, remainingClips: 0 },
+      };
+    }
+    const nextUsed = record.usedClips + 1;
+    return {
+      write: true,
+      nextRecord: { ...record, usedClips: nextUsed },
+      result: {
+        allowed: true,
+        invited: true,
+        unlimited: false,
+        remainingClips: Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - nextUsed),
+      },
+    };
+  });
 }
 
-export async function refundMoviePilotClip(user) {
-  if (!user?.id || isUnlimitedMovieUser(user)) return;
-  const used = await readUserClipUsage(user.id);
-  if (used > 0) {
-    await writeUserClipUsage(user.id, used - 1);
+export async function refundMoviePilotClip(user, jobId = null) {
+  if (!user?.id || isUnlimitedMovieUser(user)) {
+    return { refunded: false, remainingClips: null };
   }
+  return mutateUserUsageAtomically(user.id, (record) => {
+    if (jobId && record.refundedJobIds.includes(jobId)) {
+      return {
+        write: false,
+        result: {
+          refunded: false,
+          remainingClips: Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - record.usedClips),
+        },
+      };
+    }
+    const nextUsed = Math.max(0, record.usedClips - 1);
+    const nextRefunded = jobId ? [...record.refundedJobIds, jobId].slice(-50) : record.refundedJobIds;
+    return {
+      write: true,
+      nextRecord: { usedClips: nextUsed, refundedJobIds: nextRefunded },
+      result: {
+        refunded: nextUsed !== record.usedClips,
+        remainingClips: Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - nextUsed),
+      },
+    };
+  });
 }
 
 export function selectHybridMovieShots(spreads) {
@@ -190,7 +309,7 @@ export function buildMovieClipPrompt({ title, chapters, spreadIndex, visualBible
     .join(" ");
 }
 
-export function validateFrameDataUrl(value) {
+export function parseFrameDataUrl(value) {
   if (typeof value !== "string" || !value.startsWith("data:image/")) {
     throw new Error("Provide the approved watercolor illustration to animate.");
   }
@@ -203,11 +322,73 @@ export function validateFrameDataUrl(value) {
     throw new Error("Unsupported illustration image format.");
   }
   const base64Body = match[2].replace(/\s+/g, "");
-  const approxBytes = Math.floor((base64Body.length * 3) / 4);
-  if (approxBytes < 128 || approxBytes > MAX_FRAME_IMAGE_BYTES) {
+  const bytes = Buffer.from(base64Body, "base64");
+  if (bytes.length < 128 || bytes.length > MAX_FRAME_IMAGE_BYTES) {
     throw new Error("The watercolor keyframe size is outside the supported range.");
   }
-  return `data:${mime};base64,${base64Body}`;
+  return {
+    dataUrl: `data:${mime};base64,${base64Body}`,
+    bytes,
+    mime,
+  };
+}
+
+export function validateFrameDataUrl(value) {
+  return parseFrameDataUrl(value).dataUrl;
+}
+
+export function issueIllustrationToken({
+  storyDigest,
+  spreadIndex,
+  imageBytes,
+  issuedAt = Math.floor(Date.now() / 1000),
+}) {
+  const imageHash = crypto.createHash("sha256").update(imageBytes).digest("hex");
+  const payload = Buffer.from(
+    JSON.stringify({ d: storyDigest, s: spreadIndex, h: imageHash, iat: issuedAt }),
+    "utf8"
+  ).toString("base64url");
+  const sig = crypto
+    .createHmac("sha256", getMovieTokenSecret())
+    .update(payload)
+    .digest("base64url");
+  return `${payload}.${sig}`;
+}
+
+export function verifyIllustrationToken({
+  token,
+  storyDigest,
+  spreadIndex,
+  imageBytes,
+  nowSeconds = Math.floor(Date.now() / 1000),
+}) {
+  if (typeof token !== "string" || !token.includes(".")) return false;
+  const [payloadB64, providedSig] = token.split(".", 2);
+  if (!payloadB64 || !providedSig) return false;
+  const expectedSig = crypto
+    .createHmac("sha256", getMovieTokenSecret())
+    .update(payloadB64)
+    .digest("base64url");
+  const left = Buffer.from(providedSig, "utf8");
+  const right = Buffer.from(expectedSig, "utf8");
+  if (left.length !== right.length || !crypto.timingSafeEqual(left, right)) return false;
+  try {
+    const parsed = JSON.parse(Buffer.from(payloadB64, "base64url").toString("utf8"));
+    if (
+      !parsed ||
+      parsed.d !== storyDigest ||
+      parsed.s !== spreadIndex ||
+      typeof parsed.h !== "string" ||
+      typeof parsed.iat !== "number"
+    ) {
+      return false;
+    }
+    if (nowSeconds - parsed.iat > ILLUSTRATION_TOKEN_TTL_SECONDS) return false;
+    const actualHash = crypto.createHash("sha256").update(imageBytes).digest("hex");
+    return parsed.h === actualHash;
+  } catch {
+    return false;
+  }
 }
 
 export async function parseMovieJsonBody(req) {

@@ -2,13 +2,15 @@ import { isSameOrigin, requireUser, withRefreshedSession } from "../lib/auth.mjs
 import {
   MOVIE_MODEL,
   buildMovieClipPrompt,
+  isInvitedMovieUser,
   issueMovieJobToken,
+  parseFrameDataUrl,
   parseMovieJsonBody,
   pollOpenRouterMovieClip,
   refundMoviePilotClip,
   reserveMoviePilotClip,
   submitOpenRouterMovieClip,
-  validateFrameDataUrl,
+  verifyIllustrationToken,
   verifyMovieJobToken,
 } from "../lib/movie-pilot.mjs";
 import {
@@ -20,8 +22,6 @@ import {
   storyDigest,
   verifyApprovalToken,
 } from "../lib/storybox.mjs";
-
-const refundedJobs = new Set();
 
 export default async (req) => {
   if (req.method !== "POST" && req.method !== "GET") {
@@ -66,12 +66,16 @@ export default async (req) => {
         );
       }
       if (result.status === "failed") {
-        if (!refundedJobs.has(verified.jobId)) {
-          refundedJobs.add(verified.jobId);
-          await refundMoviePilotClip(auth.user);
-        }
+        const refund = await refundMoviePilotClip(auth.user, verified.jobId);
         return withRefreshedSession(
-          jsonResponse({ status: "failed", error: result.error || "Video clip generation failed." }, 200),
+          jsonResponse(
+            {
+              status: "failed",
+              error: result.error || "Video clip generation failed.",
+              remaining_clips: refund.remainingClips,
+            },
+            200
+          ),
           auth
         );
       }
@@ -86,6 +90,13 @@ export default async (req) => {
 
   if (!isSameOrigin(req)) {
     return withRefreshedSession(jsonResponse({ error: "Cross-origin movie requests are not allowed." }, 403), auth);
+  }
+
+  if (!isInvitedMovieUser(auth.user)) {
+    return withRefreshedSession(
+      jsonResponse({ error: "This account is not on the invite-only movie pilot list yet." }, 403),
+      auth
+    );
   }
 
   const parsed = await parseMovieJsonBody(req);
@@ -115,11 +126,30 @@ export default async (req) => {
     );
   }
 
-  let frameDataUrl;
+  let frame;
   try {
-    frameDataUrl = validateFrameDataUrl(body.frame_data_url);
+    frame = parseFrameDataUrl(body.frame_data_url);
   } catch (err) {
     return withRefreshedSession(jsonResponse({ error: err.message }, 400), auth);
+  }
+
+  const illustrationToken = body.illustration_token;
+  if (
+    !illustrationToken ||
+    !verifyIllustrationToken({
+      token: illustrationToken,
+      storyDigest: digest,
+      spreadIndex,
+      imageBytes: frame.bytes,
+    })
+  ) {
+    return withRefreshedSession(
+      jsonResponse(
+        { error: "Re-illustrate this scene so Storybox can verify the approved watercolor artwork before animating." },
+        403
+      ),
+      auth
+    );
   }
 
   const reservation = await reserveMoviePilotClip(auth.user);
@@ -144,7 +174,7 @@ export default async (req) => {
       visualBible,
     });
     await moderateIllustrationPromptInput(prompt);
-    const job = await submitOpenRouterMovieClip({ prompt, frameDataUrl });
+    const job = await submitOpenRouterMovieClip({ prompt, frameDataUrl: frame.dataUrl });
     const jobToken = issueMovieJobToken({
       userId: auth.user.id,
       jobId: job.jobId,
