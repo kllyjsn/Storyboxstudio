@@ -29,7 +29,13 @@ import {
 import movieClipHandler from "../netlify/functions/movie-clip.mjs";
 import illustrateChapter from "../netlify/functions/illustrate-chapter.mjs";
 import narrateStory from "../netlify/functions/narrate.mjs";
-import pilotMetrics, { ALLOWED_PILOT_EVENTS } from "../netlify/functions/pilot-metrics.mjs";
+import pilotMetrics, {
+  ALLOWED_PILOT_EVENTS,
+  conversionRate,
+  hashVisitorId,
+  readDashboardData,
+  recordMetricEvent,
+} from "../netlify/functions/pilot-metrics.mjs";
 
 test("buildIllustrationPrompt uses only parent-approved story text and child-safe rules", () => {
   const prompt = buildIllustrationPrompt({
@@ -127,6 +133,10 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_created"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("storybook_illustrated"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("video_interest_yes"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("landing_visit"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("create_opened"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_submitted"));
+  assert.ok(ALLOWED_PILOT_EVENTS.has("seven_day_return"));
 
   const crossOrigin = await pilotMetrics(
     new Request("https://storybox.example/api/pilot-metrics", {
@@ -168,6 +178,113 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   assert.equal(duplicateVote.status, 200);
   const dupBody = await duplicateVote.json();
   assert.equal(dupBody.alreadyCounted, true);
+
+  assert.equal(conversionRate(5, 0), 0);
+  assert.equal(conversionRate(1, 3), 33.3);
+  assert.equal(conversionRate(25, 100), 25);
+
+  const rawVisitor = "550e8400-e29b-41d4-a716-446655440000";
+  const hashedVisitor = hashVisitorId(rawVisitor);
+  assert.match(hashedVisitor, /^[a-f0-9]{64}$/);
+  assert.notEqual(hashedVisitor, rawVisitor);
+  assert.equal(hashedVisitor, hashVisitorId(rawVisitor));
+
+  const prevClientId = process.env.WORKOS_CLIENT_ID;
+  const prevApiKey = process.env.WORKOS_API_KEY;
+  const prevCookieSecret = process.env.WORKOS_COOKIE_PASSWORD;
+  try {
+    delete process.env.WORKOS_CLIENT_ID;
+    delete process.env.WORKOS_API_KEY;
+    delete process.env.WORKOS_COOKIE_PASSWORD;
+    const authDisabledRes = await pilotMetrics(
+      new Request("https://storybox.example/api/pilot-metrics", { method: "GET" })
+    );
+    assert.equal(authDisabledRes.status, 503);
+
+    process.env.WORKOS_CLIENT_ID = "client_test_123";
+    process.env.WORKOS_API_KEY = "sk_test_123";
+    process.env.WORKOS_COOKIE_PASSWORD = "a".repeat(32);
+    const unauthDashboardRes = await pilotMetrics(
+      new Request("https://storybox.example/api/pilot-metrics", { method: "GET" })
+    );
+    assert.equal(unauthDashboardRes.status, 401);
+  } finally {
+    if (prevClientId === undefined) delete process.env.WORKOS_CLIENT_ID;
+    else process.env.WORKOS_CLIENT_ID = prevClientId;
+    if (prevApiKey === undefined) delete process.env.WORKOS_API_KEY;
+    else process.env.WORKOS_API_KEY = prevApiKey;
+    if (prevCookieSecret === undefined) delete process.env.WORKOS_COOKIE_PASSWORD;
+    else process.env.WORKOS_COOKIE_PASSWORD = prevCookieSecret;
+  }
+
+  // Real-data funnel recording, CAS concurrency, rollback on write failure, and dashboard read
+  const blobs = new Map();
+  let version = 0;
+  let failKeyOnce = null;
+  const memStore = {
+    async get(key) {
+      return blobs.has(key) ? structuredClone(blobs.get(key).data) : null;
+    },
+    async getWithMetadata(key) {
+      if (!blobs.has(key)) return null;
+      const entry = blobs.get(key);
+      return { data: structuredClone(entry.data), etag: entry.etag, metadata: {} };
+    },
+    async set(key, value, opts = {}) {
+      if (opts.onlyIfNew && blobs.has(key)) return { modified: false };
+      if (opts.onlyIfMatch && blobs.get(key)?.etag !== opts.onlyIfMatch) return { modified: false };
+      const etag = `v${++version}`;
+      blobs.set(key, { data: value, etag });
+      return { modified: true, etag };
+    },
+    async setJSON(key, value, opts = {}) {
+      if (failKeyOnce === key) {
+        failKeyOnce = null;
+        throw new Error("Simulated write outage");
+      }
+      return this.set(key, structuredClone(value), opts);
+    },
+    async delete(key) {
+      blobs.delete(key);
+    },
+  };
+
+  const day = new Date("2026-12-27T12:00:00.000Z");
+  const visitorA = "550e8400-e29b-41d4-a716-446655440001";
+  const visitorB = "550e8400-e29b-41d4-a716-446655440002";
+  await Promise.all([
+    recordMetricEvent(memStore, "landing_visit", visitorA, day),
+    recordMetricEvent(memStore, "landing_visit", visitorB, day),
+  ]);
+  // Repeat visit from visitorA should increment totals but not unique visits
+  await recordMetricEvent(memStore, "landing_visit", visitorA, day);
+  await recordMetricEvent(memStore, "story_created", visitorA, day);
+
+  // If unique/totals write fails after marking visitorB, rollback lets retry succeed
+  failKeyOnce = "unique/totals";
+  await assert.rejects(() => recordMetricEvent(memStore, "story_approved", visitorB, day));
+  await recordMetricEvent(memStore, "story_approved", visitorB, day);
+
+  const dashboard = await readDashboardData(memStore, day);
+  assert.equal(dashboard.totals.landing_visit, 3);
+  assert.equal(dashboard.unique.landing_visit, 2);
+  assert.equal(dashboard.unique.story_created, 1);
+  assert.equal(dashboard.unique.story_approved, 1);
+  assert.equal(dashboard.conversions.visitToStory, 50);
+  assert.equal(dashboard.conversions.visitToApproval, 50);
+
+  // Server-side visitor markers must be domain-separated per event and per day
+  const markerKeys = [...blobs.keys()].filter((k) => k.startsWith("unique/landing_visit/") || k.startsWith("unique/story_created/") || k.startsWith("daily-unique/"));
+  const markerHashes = markerKeys.map((k) => k.split("/").pop());
+  assert.equal(new Set(markerHashes).size, markerHashes.length);
+
+  // Storage read failure must reject instead of returning empty funnel data
+  const brokenStore = {
+    async get() {
+      throw new Error("Blob store unavailable");
+    },
+  };
+  await assert.rejects(() => readDashboardData(brokenStore, day));
 });
 
 test("buildStorySpreads splits chapters into 2-3 balanced scenes capped at 12", () => {

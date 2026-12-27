@@ -1,14 +1,30 @@
+import { createHash } from "node:crypto";
 import { getStore } from "@netlify/blobs";
-import { isSameOrigin, parseCookies } from "../lib/auth.mjs";
+import {
+  authEnabled,
+  isSameOrigin,
+  parseCookies,
+  requireUser,
+  withRefreshedSession,
+} from "../lib/auth.mjs";
 import { checkRateLimit, jsonResponse, parseJsonBody } from "../lib/storybox.mjs";
+import { isYouTubeFactoryAdmin } from "../lib/youtube-factory.mjs";
 
 const METRICS_STORE = "storybox-pilot-metrics";
 const VIDEO_VOTE_COOKIE = "storybox-video-vote";
 const VIDEO_INTEREST_EVENTS = new Set(["video_interest_yes", "video_interest_no"]);
-export const ALLOWED_PILOT_EVENTS = new Set([
+const FUNNEL_EVENTS = [
+  "landing_visit",
+  "create_opened",
+  "story_submitted",
   "story_created",
-  "story_repeated",
   "story_approved",
+  "seven_day_return",
+];
+
+export const ALLOWED_PILOT_EVENTS = new Set([
+  ...FUNNEL_EVENTS,
+  "story_repeated",
   "audio_created",
   "storybook_illustrated",
   "storybook_completed",
@@ -26,43 +42,146 @@ function incrementCount(record, eventName) {
   return next;
 }
 
+export function conversionRate(numerator, denominator) {
+  return denominator > 0 ? Math.round((numerator / denominator) * 1000) / 10 : 0;
+}
+
+export function hashVisitorId(visitorId) {
+  return createHash("sha256").update(visitorId).digest("hex");
+}
+
+async function incrementCounterKey(store, key, eventNames, transform = null) {
+  const names = Array.isArray(eventNames) ? eventNames : [eventNames];
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const existing = await store.getWithMetadata(key, { type: "json" });
+    let next = existing?.data || null;
+    for (const name of names) {
+      next = incrementCount(next, name);
+    }
+    if (transform) next = transform(next, existing?.data || null);
+    const writeOptions = existing?.etag ? { onlyIfMatch: existing.etag } : { onlyIfNew: true };
+    const result = await store.setJSON(key, next, writeOptions);
+    if (result?.modified !== false) return next;
+  }
+  throw new Error(`Concurrent update conflict for ${key}`);
+}
+
+export async function readDashboardData(store, now = new Date()) {
+  const dates = Array.from({ length: 30 }, (_, offset) => {
+    const date = new Date(now.getTime());
+    date.setUTCDate(date.getUTCDate() - offset);
+    return date.toISOString().slice(0, 10);
+  });
+  const [totals, uniqueTotals, ...days] = await Promise.all([
+    store.get("totals", { type: "json" }),
+    store.get("unique/totals", { type: "json" }),
+    ...dates.map((date) => store.get(`day/${date}`, { type: "json" })),
+  ]);
+  const unique = uniqueTotals || {};
+  const visits = Number(unique.landing_visit || 0);
+  return {
+    trackingStartedAt: uniqueTotals?.trackingStartedAt || null,
+    totals: totals || {},
+    unique,
+    conversions: {
+      visitToCreateOpen: conversionRate(Number(unique.create_opened || 0), visits),
+      visitToSubmission: conversionRate(Number(unique.story_submitted || 0), visits),
+      visitToStory: conversionRate(Number(unique.story_created || 0), visits),
+      visitToApproval: conversionRate(Number(unique.story_approved || 0), visits),
+      sevenDayReturn: conversionRate(Number(unique.seven_day_return || 0), visits),
+    },
+    daily: dates.map((date, index) => ({ date, ...(days[index] || {}) })).reverse(),
+  };
+}
+
+export async function recordMetricEvent(store, eventName, visitorId = "", now = new Date()) {
+  const date = now.toISOString().slice(0, 10);
+  const dayKey = `day/${date}`;
+  const isTrackableFunnel = FUNNEL_EVENTS.includes(eventName) && /^[a-f0-9-]{16,80}$/i.test(visitorId);
+  const tasks = [incrementCounterKey(store, "totals", eventName)];
+
+  if (isTrackableFunnel) {
+    const lifetimeHash = hashVisitorId(`lifetime:${eventName}:${visitorId}`);
+    const dailyHash = hashVisitorId(`daily:${date}:${eventName}:${visitorId}`);
+    const markerKey = `unique/${eventName}/${lifetimeHash}`;
+    const dailyMarkerKey = `daily-unique/${date}/${eventName}/${dailyHash}`;
+    tasks.push(
+      (async () => {
+        const lifetimeMark = await store.set(markerKey, now.toISOString(), { onlyIfNew: true });
+        if (!lifetimeMark?.modified) return;
+        try {
+          await incrementCounterKey(store, "unique/totals", eventName, (next, prev) => ({
+            ...next,
+            trackingStartedAt: prev?.trackingStartedAt || now.toISOString(),
+          }));
+        } catch (err) {
+          await store.delete(markerKey).catch(() => {});
+          throw err;
+        }
+      })(),
+      (async () => {
+        const dailyMark = await store.set(dailyMarkerKey, now.toISOString(), { onlyIfNew: true });
+        const dayEvents = dailyMark?.modified ? [eventName, `unique_${eventName}`] : [eventName];
+        try {
+          await incrementCounterKey(store, dayKey, dayEvents);
+        } catch (err) {
+          if (dailyMark?.modified) await store.delete(dailyMarkerKey).catch(() => {});
+          throw err;
+        }
+      })()
+    );
+  } else {
+    tasks.push(incrementCounterKey(store, dayKey, eventName));
+  }
+
+  const results = await Promise.allSettled(tasks);
+  const rejected = results.find((res) => res.status === "rejected");
+  if (rejected) throw rejected.reason;
+}
+
+async function readAdminDashboard(req) {
+  if (!authEnabled()) return jsonResponse({ error: "Parent authentication is required." }, 503);
+  const auth = await requireUser(req);
+  if (auth.error) return jsonResponse({ error: "Sign in as the Storybox admin." }, 401);
+  if (!isYouTubeFactoryAdmin(auth.user)) {
+    return withRefreshedSession(jsonResponse({ error: "Admin access required." }, 403), auth);
+  }
+  try {
+    const store = getStore(METRICS_STORE, { consistency: "strong" });
+    const dashboard = await readDashboardData(store);
+    return withRefreshedSession(jsonResponse(dashboard), auth);
+  } catch {
+    return withRefreshedSession(
+      jsonResponse({ error: "Conversion metrics storage is temporarily unavailable." }, 503),
+      auth
+    );
+  }
+}
+
 export default async (req, context) => {
-  if (req.method !== "POST") {
-    return jsonResponse({ error: "Method not allowed." }, 405);
-  }
-  if (!isSameOrigin(req)) {
-    return jsonResponse({ error: "Invalid request." }, 403);
-  }
-  if (!(await checkRateLimit(req, context, { bucketName: "pilot-metrics", max: 30 }))) {
+  if (req.method === "GET") return readAdminDashboard(req);
+  if (req.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
+  if (!isSameOrigin(req)) return jsonResponse({ error: "Invalid request." }, 403);
+  if (!(await checkRateLimit(req, context, { bucketName: "pilot-metrics", max: 60 }))) {
     return jsonResponse({ error: "Too many pilot metric requests." }, 429);
   }
   const parsed = await parseJsonBody(req);
   if (parsed.error) return parsed.error;
   const eventName = typeof parsed.body?.event === "string" ? parsed.body.event.trim() : "";
+  const visitorId = typeof parsed.body?.visitor_id === "string" ? parsed.body.visitor_id.trim() : "";
   if (!ALLOWED_PILOT_EVENTS.has(eventName)) {
     return jsonResponse({ error: "Unsupported pilot event." }, 400);
   }
 
   const isVideoVote = VIDEO_INTEREST_EVENTS.has(eventName);
-  if (isVideoVote) {
-    const cookies = parseCookies(req);
-    if (cookies[VIDEO_VOTE_COOKIE] === "1") {
-      return jsonResponse({ ok: true, alreadyCounted: true });
-    }
+  if (isVideoVote && parseCookies(req)[VIDEO_VOTE_COOKIE] === "1") {
+    return jsonResponse({ ok: true, alreadyCounted: true });
   }
 
   let counted = true;
   try {
     const store = getStore(METRICS_STORE, { consistency: "strong" });
-    const dayKey = `day/${new Date().toISOString().slice(0, 10)}`;
-    const [totals, daily] = await Promise.all([
-      store.get("totals", { type: "json" }).catch(() => null),
-      store.get(dayKey, { type: "json" }).catch(() => null),
-    ]);
-    await Promise.all([
-      store.setJSON("totals", incrementCount(totals, eventName)),
-      store.setJSON(dayKey, incrementCount(daily, eventName)),
-    ]);
+    await recordMetricEvent(store, eventName, visitorId);
   } catch {
     counted = false;
   }
@@ -85,7 +204,7 @@ export const config = {
   rateLimit: {
     action: "rate_limit",
     aggregateBy: ["domain", "ip"],
-    windowLimit: 30,
+    windowLimit: 60,
     windowSize: 3600,
   },
 };

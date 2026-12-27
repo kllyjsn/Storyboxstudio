@@ -644,13 +644,54 @@ function stitchWavBuffers(buffers, pauseSeconds = 0.75) {
   };
 }
 
+function getAnonymousFunnelIdentity() {
+  try {
+    let visitorId = localStorage.getItem("storybox-anonymous-visitor");
+    let firstSeen = localStorage.getItem("storybox-first-seen");
+    if (!visitorId) {
+      visitorId = crypto.randomUUID();
+      localStorage.setItem("storybox-anonymous-visitor", visitorId);
+    }
+    if (!firstSeen) {
+      firstSeen = new Date().toISOString();
+      localStorage.setItem("storybox-first-seen", firstSeen);
+    }
+    return { visitorId, firstSeen };
+  } catch {
+    return { visitorId: "", firstSeen: "" };
+  }
+}
+
 function trackPilotEvent(eventName) {
+  const { visitorId } = getAnonymousFunnelIdentity();
   return fetch("/api/pilot-metrics", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ event: eventName }),
+    body: JSON.stringify({ event: eventName, visitor_id: visitorId }),
     keepalive: true,
   }).catch(() => null);
+}
+
+function trackFunnelVisit() {
+  const { firstSeen } = getAnonymousFunnelIdentity();
+  trackPilotEvent("landing_visit");
+  if (firstSeen && Date.now() - Date.parse(firstSeen) >= 7 * 24 * 60 * 60 * 1000) {
+    trackPilotEvent("seven_day_return");
+  }
+}
+
+function observeCreateFormVisit() {
+  const form = $("#story-form");
+  if (!form || typeof IntersectionObserver !== "function") return;
+  const observer = new IntersectionObserver(
+    (entries) => {
+      if (!entries.some((entry) => entry.isIntersecting)) return;
+      trackPilotEvent("create_opened");
+      observer.disconnect();
+    },
+    { threshold: 0.2 }
+  );
+  observer.observe(form);
 }
 
 function escapeHtml(value) {
@@ -674,6 +715,7 @@ function showView(name) {
   }
   if (name === "library") renderLibrary();
   if (name === "factory") loadYouTubeFactoryCatalog();
+  if (name === "create") trackPilotEvent("create_opened");
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
 
@@ -1842,6 +1884,7 @@ $("#story-form").addEventListener("submit", async (event) => {
   ) {
     return;
   }
+  trackPilotEvent("story_submitted");
   button.disabled = true;
   state.generating = true;
   startWritingStudio();
@@ -4284,6 +4327,7 @@ async function loadYouTubeFactoryCatalog() {
   const statusEl = $("#factory-status");
   const gridEl = $("#factory-episodes-grid");
   if (!state.youtubeFactoryAdmin || !statusEl || !gridEl) return;
+  loadAdminFunnelDashboard();
   if (state.youtubeFactoryCatalog) {
     renderYouTubeFactory(state.youtubeFactoryCatalog);
     return;
@@ -4300,6 +4344,58 @@ async function loadYouTubeFactoryCatalog() {
     renderYouTubeFactory(data);
   } catch (err) {
     statusEl.textContent = err.message || "Unable to load YouTube Factory.";
+  }
+}
+
+async function loadAdminFunnelDashboard() {
+  const grid = $("#admin-funnel-grid");
+  const dailyBody = $("#admin-funnel-daily");
+  const period = $("#admin-funnel-period");
+  if (!state.youtubeFactoryAdmin || !grid || !dailyBody) return;
+  grid.innerHTML = '<div class="admin-funnel-card">Loading conversion data…</div>';
+  try {
+    const response = await fetch("/api/pilot-metrics");
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Conversion data is unavailable.");
+    const unique = data.unique || {};
+    const conversions = data.conversions || {};
+    const cards = [
+      ["Unique visits", unique.landing_visit || 0],
+      ["Create opens", `${unique.create_opened || 0} · ${conversions.visitToCreateOpen || 0}%`],
+      ["Story submissions", `${unique.story_submitted || 0} · ${conversions.visitToSubmission || 0}%`],
+      ["Stories created", `${unique.story_created || 0} · ${conversions.visitToStory || 0}%`],
+      ["Stories approved", `${unique.story_approved || 0} · ${conversions.visitToApproval || 0}%`],
+      ["7-day returns", `${unique.seven_day_return || 0} · ${conversions.sevenDayReturn || 0}%`],
+    ];
+    grid.innerHTML = cards
+      .map(([label, value]) => `<div class="admin-funnel-card"><span>${escapeHtml(label)}</span><strong>${escapeHtml(String(value))}</strong></div>`)
+      .join("");
+    const activeDays = (data.daily || [])
+      .filter((day) => Object.keys(day).some((key) => key.startsWith("unique_") && Number(day[key]) > 0))
+      .slice(-14)
+      .reverse();
+    dailyBody.innerHTML = activeDays.length
+      ? activeDays
+          .map(
+            (day) => `<tr>
+              <td>${escapeHtml(day.date)}</td>
+              <td>${Number(day.unique_landing_visit || 0)}</td>
+              <td>${Number(day.unique_create_opened || 0)}</td>
+              <td>${Number(day.unique_story_submitted || 0)}</td>
+              <td>${Number(day.unique_story_created || 0)}</td>
+              <td>${Number(day.unique_story_approved || 0)}</td>
+            </tr>`
+          )
+          .join("")
+      : '<tr><td colspan="6">No post-launch funnel data yet.</td></tr>';
+    if (period) {
+      period.textContent = data.trackingStartedAt
+        ? `Unique conversion tracking since ${new Date(data.trackingStartedAt).toLocaleDateString()}. Anonymous IDs are hashed server-side; no names or child data are collected.`
+        : "Privacy-safe unique visitor tracking starts when this update is deployed.";
+    }
+  } catch (err) {
+    grid.innerHTML = `<div class="admin-funnel-card">${escapeHtml(err.message || "Conversion data is unavailable.")}</div>`;
+    dailyBody.innerHTML = "";
   }
 }
 
@@ -5197,6 +5293,8 @@ $("#character-form")?.addEventListener("submit", async (event) => {
 });
 
 async function initialize() {
+  trackFunnelVisit();
+  observeCreateFormVisit();
   loadDevicePreferences();
   await loadConfig();
   await loadAccount();
