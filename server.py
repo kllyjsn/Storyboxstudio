@@ -15,6 +15,10 @@ from pathlib import Path
 import requests
 from flask import Flask, Response, jsonify, request, send_from_directory
 
+from storybox_pdf.home_print_pdf import PDF_FILENAME, build_home_print_pdf
+from storybox_pdf.image_provider import ALLOWED_SYNTHETIC_SCENES, SCENE_IDS, SyntheticFixtureImageProvider
+from storybox_pdf.proof_content import DEDICATION, check_story_safety
+
 
 BASE_DIR = Path(__file__).resolve().parent
 app = Flask(__name__, static_folder="static", static_url_path="")
@@ -24,6 +28,7 @@ GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 OPENROUTER_API_KEY = os.environ.get("OPENROUTER_API_KEY", "")
 APPROVAL_SECRET = os.environ.get("APPROVAL_SECRET", "").encode("utf-8") or secrets.token_bytes(32)
 APPROVAL_TOKEN_TTL = int(os.environ.get("APPROVAL_TOKEN_TTL", str(60 * 60 * 24)))
+STAFF_PROOF_TOKEN = os.environ.get("STAFF_PROOF_TOKEN", "").encode("utf-8")
 STORY_MODEL = os.environ.get("STORY_MODEL", "google/gemini-3.8-flash")
 TTS_MODEL = os.environ.get("TTS_MODEL", "google/gemini-3.8-flash-lite-tts")
 GEMINI_STORY_MODEL = os.environ.get("GEMINI_STORY_MODEL", STORY_MODEL.removeprefix("google/"))
@@ -37,7 +42,8 @@ PIPER_CONFIG_URL = f"{PIPER_VOICE_URL}.json"
 voice_download_lock = threading.Lock()
 RATE_LIMIT_WINDOW = 60 * 60
 RATE_LIMIT_MAX = int(os.environ.get("RATE_LIMIT_MAX", "12"))
-request_times: dict[str, deque] = defaultdict(deque)
+request_times: dict[str | tuple, deque] = defaultdict(deque)
+rate_limit_lock = threading.Lock()
 
 ALLOWED_AGES = {"2-3", "4-5", "6-7", "8-10"}
 ALLOWED_LENGTHS = {3: 390, 5: 650, 8: 1040, 10: 1300}
@@ -100,15 +106,16 @@ def client_ip() -> str:
     return (forwarded.split(",")[0] if forwarded else request.remote_addr or "unknown").strip()
 
 
-def check_rate_limit() -> bool:
-    now = time.time()
-    bucket = request_times[client_ip()]
-    while bucket and bucket[0] < now - RATE_LIMIT_WINDOW:
-        bucket.popleft()
-    if len(bucket) >= RATE_LIMIT_MAX:
-        return False
-    bucket.append(now)
-    return True
+def check_rate_limit(bucket_key: str | tuple | None = None) -> bool:
+    with rate_limit_lock:
+        now = time.time()
+        bucket = request_times[client_ip() if bucket_key is None else bucket_key]
+        while bucket and bucket[0] < now - RATE_LIMIT_WINDOW:
+            bucket.popleft()
+        if len(bucket) >= RATE_LIMIT_MAX:
+            return False
+        bucket.append(now)
+        return True
 
 
 def clean_text(value, max_length: int) -> str:
@@ -159,7 +166,7 @@ def verify_approval_token(token, digest: str) -> bool:
         if not hmac.compare_digest(approval_signature(payload), signature):
             return False
         claims = json.loads(base64.urlsafe_b64decode(payload))
-        return claims["exp"] >= time.time() and hmac.compare_digest(claims["h"], digest)
+        return time.time() < claims["exp"] and hmac.compare_digest(claims["h"], digest)
     except (ValueError, KeyError, TypeError):
         return False
 
@@ -564,6 +571,82 @@ def narrate():
     except (RuntimeError, KeyError, IndexError, TypeError, ValueError) as exc:
         message = str(exc) if isinstance(exc, RuntimeError) else "The audio came back incomplete. Please try again."
         return jsonify({"error": message}), 502
+
+
+def validate_proof_request(body):
+    if not isinstance(body, dict) or body.get("parent_confirmed") is not True:
+        raise ValueError("Confirm that the parent reviewed the story and each illustration.")
+    if body.keys() - {"parent_confirmed", "title", "chapters", "scene_ids", "approval_token"}:
+        raise ValueError("This proof accepts only story text and allowlisted synthetic scene IDs.")
+    title, chapters, scene_ids = body.get("title"), body.get("chapters"), body.get("scene_ids")
+
+    def valid_text(value, length):
+        return isinstance(value, str) and bool(value.strip()) and len(value) <= length
+
+    if not valid_text(title, 100) or not isinstance(chapters, list) or len(chapters) != len(SCENE_IDS):
+        raise ValueError("Provide a title and six chapters for the proof.")
+    for chapter in chapters:
+        if (not isinstance(chapter, dict) or chapter.keys() != {"title", "text"}
+                or not valid_text(chapter["title"], 100) or not valid_text(chapter["text"], 300)):
+            raise ValueError("Every proof chapter needs a title and story text.")
+    if (not isinstance(scene_ids, list) or len(scene_ids) != len(SCENE_IDS)
+            or not all(isinstance(scene_id, str) and scene_id in ALLOWED_SYNTHETIC_SCENES
+                       for scene_id in scene_ids)):
+        raise ValueError("Provide six allowlisted synthetic scene IDs.")
+    return title, chapters, scene_ids
+
+
+def proof_story_digest(title, chapters, scene_ids):
+    return story_digest(title, {"purpose": "staff-home-print-v1", "chapters": chapters, "scene_ids": scene_ids})
+
+
+def handle_staff_home_print_pdf(*, export):
+    staff_token = request.headers.get("X-Storybox-Staff-Token", "").encode("utf-8")
+    if not STAFF_PROOF_TOKEN or not hmac.compare_digest(STAFF_PROOF_TOKEN, staff_token):
+        return jsonify({"error": "Staff authorization is required."}), 403
+    if not check_rate_limit(("staff-home-print-v1",)):
+        return jsonify({"error": "You have reached the hourly staff proof limit. Try again later."}), 429
+
+    body = request.get_json(silent=True)
+    try:
+        title, chapters, scene_ids = validate_proof_request(body)
+    except ValueError as exc:
+        return jsonify({"error": str(exc)}), 400
+    digest = proof_story_digest(title, chapters, scene_ids)
+    if export and not verify_approval_token(body.get("approval_token"), digest):
+        return jsonify({"error": "Proof approval is invalid or expired. Approve the exact proof again."}), 403
+    if not check_story_safety(title, chapters, DEDICATION):
+        return jsonify({"error": "The story is not approved for the offline mock proof."}), 422
+    if tuple(scene_ids) != SCENE_IDS:
+        return jsonify({"error": "Use the six synthetic scenes in their vetted proof order."}), 400
+
+    if not export:
+        approved_at = int(time.time())
+        response = jsonify({"approval_token": issue_approval_token(digest, approved_at), "approved_at": approved_at})
+        response.headers["Cache-Control"] = "no-store"
+        return response
+
+    try:
+        pdf, _ = build_home_print_pdf(
+            title, chapters, scene_ids, image_provider=SyntheticFixtureImageProvider(), parent_approved=True,
+        )
+    except (OSError, ValueError, RuntimeError):
+        app.logger.exception("Home-print proof rendering failed.")
+        return jsonify({"error": "The local proof could not be rendered."}), 500
+    return Response(pdf, mimetype="application/pdf", headers={
+        "Content-Disposition": f'attachment; filename="{PDF_FILENAME}"',
+        "Cache-Control": "no-store",
+    })
+
+
+@app.post("/api/staff/home-print-pdf/approve")
+def approve_home_print_pdf():
+    return handle_staff_home_print_pdf(export=False)
+
+
+@app.post("/api/staff/home-print-pdf/export")
+def export_home_print_pdf():
+    return handle_staff_home_print_pdf(export=True)
 
 
 @app.errorhandler(413)

@@ -1,0 +1,32 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync, readdirSync } from "node:fs";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+
+const root = new URL("../", import.meta.url);
+const read = (file) => readFileSync(new URL(file, root), "utf8");
+
+test("Netlify publishes no staff proof or uncleared concept artwork", () => {
+  const config = read("netlify.toml");
+  assert.match(config, /publish = "netlify-dist"/);
+  assert.match(config, /command = "node scripts\/build_netlify\.mjs"/);
+  execFileSync(process.execPath, ["scripts/build_netlify.mjs"], { cwd: fileURLToPath(root) });
+  const published = readdirSync(new URL("netlify-dist/", root), { recursive: true }).sort();
+  assert.deepEqual(published, ["app.js", "index.html", "privacy.html", "styles.css", "terms.html"]);
+
+  const provenance = JSON.parse(read("docs/art-provenance.json"));
+  assert.equal(provenance.public_launch_cleared, false);
+  const heldNames = provenance.assets.flatMap(({ file, poster, captions }) =>
+    [file, poster, captions].filter(Boolean).map((path) => path.split("/").pop()));
+  for (const file of published) {
+    const body = read(`netlify-dist/${file}`);
+    assert.doesNotMatch(body, /home-print-pdf|synthetic_fixtures|INTERNAL-CONCEPT-ART/);
+    for (const name of heldNames) assert.ok(!body.includes(name), `${name} leaked into ${file}`);
+  }
+  const functions = readdirSync(new URL("netlify/functions/", root)).sort();
+  for (const file of functions) {
+    assert.doesNotMatch(file, /pdf|staff/);
+    assert.doesNotMatch(read(`netlify/functions/${file}`), /home-print-pdf|synthetic_fixtures/);
+  }
+});
