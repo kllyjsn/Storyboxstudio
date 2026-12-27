@@ -137,7 +137,6 @@
       moodLabel: mood.title,
       interests,
       lesson,
-      suggestedAge: "4-5",
       summaryLines: [
         { label: "Friends", value: characterNames.length ? characterNames.join(", ") : "Original Storybox friends" },
         { label: "Place", value: place.title },

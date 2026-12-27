@@ -5768,7 +5768,6 @@ async function applyStoryCircleToForm() {
   state.selectedCharacterIds = new Set(draft.characterIds);
   clearPendingSequel();
   if ($("#characters")) $("#characters").value = "";
-  if (!$("#age").value) $("#age").value = draft.suggestedAge;
   $("#interests").value = draft.interests;
   $("#lesson").value = draft.lesson;
   const moodRadio = $(`input[name="mood"][value="${draft.mood}"]`);
