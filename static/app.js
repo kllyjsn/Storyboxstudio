@@ -6699,4 +6699,11 @@ $("#playlist-sleep-timer")?.addEventListener("change", (event) => {
   startPlaylistSleepTimer(event.target.value);
 });
 
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
+}
+if (typeof caches !== "undefined" && typeof caches.keys === "function") {
+  caches.keys().then((keys) => keys.filter((k) => k.startsWith("storybox-shell-")).forEach((k) => caches.delete(k))).catch(() => {});
+}
+
 initialize();
