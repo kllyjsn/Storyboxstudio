@@ -972,7 +972,11 @@ async function mergeCloudStories(cloudStories, cloudOwner) {
     const cloudUpdated = cloudStory.updatedAt || cloudStory.createdAt || "";
     if (!localStory || cloudUpdated >= localUpdated) {
       const sameContent = hasSameStoryContent(localStory, cloudStory);
-      if (localStory?.hasAudio && !sameContent) staleAudioIds.push(cloudStory.id);
+      const timingChanged =
+        cloudStory.hasAudio === true &&
+        Array.isArray(cloudStory.chapterAudioStarts) &&
+        JSON.stringify(cloudStory.chapterAudioStarts) !== JSON.stringify(localStory?.chapterAudioStarts || null);
+      if (localStory?.hasAudio && (!sameContent || timingChanged)) staleAudioIds.push(cloudStory.id);
       if (localStory?._cloudOnly === true && !localStory?._deviceCopy && localStory?.hasIllustrations && !sameContent) {
         deleteLocalStoryIllustrations(cloudStory.id).catch(() => {});
       }
