@@ -228,6 +228,17 @@
               <span>A gentle lesson <small>Optional</small></span>
               <input id="lesson" name="lesson" maxlength="180" placeholder="Trying again after a mistake">
             </label>
+            <label>
+              <span>Learning lens <small>Optional</small></span>
+              <select id="learning-focus" name="learning_focus">
+                <option value="whole-child" selected>Balanced — Head, Heart &amp; Hand</option>
+                <option value="nature-wonder">Nature &amp; Observation</option>
+                <option value="language-inquiry">Rich Language &amp; Wonder</option>
+                <option value="patterns-math">Patterns, Shapes &amp; Problem-Solving</option>
+                <option value="empathy-agency">Empathy &amp; Self-Reliance</option>
+                <option value="world-languages">Gentle World Words</option>
+              </select>
+            </label>
             <fieldset>
               <legend>Mood</legend>
               <div class="chip-row">
@@ -306,6 +317,27 @@
               <strong>Review note</strong>
               <p id="parent-note"></p>
             </div>
+            <section class="learning-guide-panel hidden" id="learning-guide-panel" aria-labelledby="learning-guide-title">
+              <div class="learning-guide-head">
+                <div>
+                  <span class="learning-guide-kicker">After the story</span>
+                  <h3 id="learning-guide-title">Talk &amp; Wonder Guide</h3>
+                </div>
+                <button type="button" class="text-button" id="remove-learning-guide-button">Remove guide</button>
+              </div>
+              <div class="learning-guide-block" id="learning-guide-questions-block">
+                <h4>See, Think &amp; Wonder</h4>
+                <ul id="learning-guide-questions"></ul>
+              </div>
+              <div class="learning-guide-block" id="learning-guide-words-block">
+                <h4>Story words to notice</h4>
+                <dl id="learning-guide-words"></dl>
+              </div>
+              <div class="learning-guide-block" id="learning-guide-activity-block">
+                <h4>2-minute hands-on moment</h4>
+                <p id="learning-guide-activity"></p>
+              </div>
+            </section>
             <button type="button" class="primary-button" id="approve-button">Approve story &amp; create book</button>
             <button type="button" class="text-button danger" id="discard-draft-button">Discard draft</button>
             <div class="status" id="approval-status" role="status" aria-live="polite"></div>

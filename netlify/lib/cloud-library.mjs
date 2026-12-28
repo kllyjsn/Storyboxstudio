@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import { getStore } from "@netlify/blobs";
 import { deleteAllCloudCharacters } from "./characters.mjs";
+import { ALLOWED_LEARNING_FOCUSES, sanitizeLearningGuide } from "./storybox.mjs";
 
 const STORY_STORE = "storybox-family-stories";
 const AUDIO_STORE = "storybox-family-audio";
@@ -61,6 +62,9 @@ export function sanitizeCloudStory(value, trusted = {}) {
   const seriesTitle = cleanString(value.seriesTitle, 100) || undefined;
   const parsedPart = Number.parseInt(String(value.partNumber ?? ""), 10);
   const partNumber = Number.isInteger(parsedPart) && parsedPart >= 1 && parsedPart <= 50 ? parsedPart : undefined;
+  const rawFocus = cleanString(value.learning_focus, 40).toLowerCase();
+  const learning_focus = ALLOWED_LEARNING_FOCUSES.has(rawFocus) ? rawFocus : undefined;
+  const learning_guide = sanitizeLearningGuide(value.learning_guide) || undefined;
   return {
     id: value.id,
     title,
@@ -79,6 +83,8 @@ export function sanitizeCloudStory(value, trusted = {}) {
     ...(seriesId ? { seriesId } : {}),
     ...(seriesTitle ? { seriesTitle } : {}),
     ...(partNumber ? { partNumber } : {}),
+    ...(learning_focus ? { learning_focus } : {}),
+    ...(learning_guide ? { learning_guide } : {}),
     createdAt: cleanString(value.createdAt, 40) || new Date().toISOString(),
     updatedAt: new Date().toISOString(),
   };
