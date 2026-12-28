@@ -1838,3 +1838,175 @@ test("Cinema and video quality upgrades pick dynamic hero shots, enforce anti-ar
   assert.ok(drawnTexts.includes("TALK & WONDER TOGETHER"));
   assert.ok(drawnTexts.some((t) => t.includes("What clue did Milo notice first?")));
 });
+
+test("Keepsake 8x8 square PDF format, dedication sanitization, page-count math, canvas rendering, and UI hooks", async () => {
+  await import("../static/book-reader.js");
+  const reader = globalThis.StoryboxBookReader;
+
+  // 1. Format specs: Letter default + 8x8 Keepsake Square with 0.125" print-shop bleed at 300 DPI
+  const letterSpec = reader.getPdfFormatSpec("letter");
+  assert.equal(letterSpec.ptWidth, 612);
+  assert.equal(letterSpec.ptHeight, 792);
+  assert.equal(letterSpec.bleedPt, 0);
+  assert.equal(letterSpec.trimBox, null);
+  assert.equal(letterSpec.pageW, 1275);
+  assert.equal(letterSpec.pageH, 1650);
+
+  const squareSpec = reader.getPdfFormatSpec("keepsake-square");
+  assert.equal(squareSpec.ptWidth, 594);
+  assert.equal(squareSpec.ptHeight, 594);
+  assert.equal(squareSpec.bleedPt, 9);
+  assert.deepEqual([...squareSpec.trimBox], [9, 9, 585, 585]);
+  assert.equal(squareSpec.pageW, 2475);
+  assert.equal(squareSpec.pageH, 2475);
+  assert.equal(squareSpec.dpi, 300);
+
+  // Unknown format falls back safely to Letter
+  assert.equal(reader.getPdfFormatSpec("unknown-size").id, "letter");
+
+  // 2. Dedication sanitization & inclusion rules
+  assert.equal(reader.sanitizePdfDedication("  <b>For Avery</b>\n\t— Love, Dad  "), "For Avery — Love, Dad");
+  assert.equal(reader.sanitizePdfDedication("A".repeat(200)).length, reader.MAX_PDF_DEDICATION_LENGTH);
+  assert.equal(reader.sanitizePdfDedication("<script>alert(1)</script>"), "alert(1)");
+  assert.equal(reader.shouldIncludeDedicationPage({ format: "letter", dedication: "" }), false);
+  assert.equal(reader.shouldIncludeDedicationPage({ format: "letter", dedication: "For Avery" }), true);
+  assert.equal(reader.shouldIncludeDedicationPage({ format: "keepsake-square", dedication: "" }), true);
+
+  // 3. Page-count math including Dedication + Talk & Wonder Guide continuation pages
+  assert.deepEqual(
+    reader.computePdfPageCounts({ storyPageCount: 4, guidePageCount: 1, hasDedicationPage: false }),
+    { coverPages: 1, dedicationPages: 0, interiorPages: 4, backPages: 1, totalPages: 6, firstStoryPageNumber: 2 }
+  );
+  assert.deepEqual(
+    reader.computePdfPageCounts({ storyPageCount: 4, guidePageCount: 2, hasDedicationPage: true }),
+    { coverPages: 1, dedicationPages: 1, interiorPages: 4, backPages: 2, totalPages: 8, firstStoryPageNumber: 3 }
+  );
+
+  // 4. End-to-end renderStorybookPdfBlob with mock canvas for Letter, Letter+Dedication, and 8x8 Keepsake Square
+  const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+  const prevDocument = globalThis.document;
+  try {
+    globalThis.document = {
+      createElement(tag) {
+        assert.equal(tag, "canvas");
+        const canvasObj = {
+          width: 0,
+          height: 0,
+          getContext() {
+            return {
+              font: "",
+              fillStyle: "",
+              strokeStyle: "",
+              lineWidth: 1,
+              textAlign: "left",
+              save() {},
+              restore() {},
+              fillRect() {},
+              strokeRect() {},
+              beginPath() {},
+              moveTo() {},
+              lineTo() {},
+              quadraticCurveTo() {},
+              closePath() {},
+              clip() {},
+              stroke() {},
+              drawImage() {},
+              measureText(text) {
+                const match = String(this.font).match(/(\d+)px/);
+                const px = match ? Number(match[1]) : 24;
+                return { width: String(text || "").length * (px * 0.55) };
+              },
+              fillText() {},
+            };
+          },
+          toBlob(cb) {
+            cb({ arrayBuffer: async () => fakeJpeg.buffer });
+          },
+        };
+        return canvasObj;
+      },
+    };
+
+    const sampleStory = {
+      id: "story-keepsake-1",
+      title: "The Lantern Bridge",
+      summary: "Two siblings follow warm fireflies across a quiet stream.",
+      estimated_minutes: 5,
+      chapters: [{ heading: "Evening Glow", text: "Avery held the brass lantern high as soft ripples sparkled below." }],
+      learning_guide: {
+        wonder_questions: [
+          "What small detail by the stream did Avery notice first when the mist lifted?",
+          "Why do you think the fireflies gathered near the mossy stones along the bridge?",
+          "If you stepped onto that bridge at dusk, what sound would you listen for first?",
+        ],
+        story_words: [
+          { word: "lantern", meaning: "A glowing lamp with a handle you can carry through the twilight forest." },
+          { word: "ripple", meaning: "A gentle ring of moving water spreading softly across the surface." },
+          { word: "mossy", meaning: "Covered with soft green velvet moss growing on shady stones." },
+        ],
+        hands_on_activity:
+          "Gather three smooth pebbles and trace how ripples spread in a bowl of water together, noticing which pebble makes the widest ring and why.",
+      },
+    };
+    const sampleSpreads = [
+      { chapterIndex: 0, chapterTitle: "Evening Glow", text: sampleStory.chapters[0].text },
+    ];
+
+    // 4a. Letter without dedication -> preserved default (no dedication page, Story Page 1 is Page 2)
+    const letterBlob = await reader.renderStorybookPdfBlob(sampleStory, sampleSpreads, []);
+    const letterPdf = Buffer.from(await letterBlob.arrayBuffer()).toString("latin1");
+    assert.ok(letterPdf.includes("/MediaBox [0 0 612 792]"));
+    assert.ok(!letterPdf.includes("/TrimBox"));
+    assert.ok(!letterPdf.includes("(DEDICATION) Tj"));
+    assert.ok(letterPdf.includes("(Page 2 of "));
+
+    // 4b. Letter with dedication -> Dedication page inserted right after cover, Story Page 1 is Page 3
+    const letterDedBlob = await reader.renderStorybookPdfBlob(sampleStory, sampleSpreads, [], {
+      format: "letter",
+      dedication: "<i>For Avery</i> — Love, Dad",
+    });
+    const letterDedPdf = Buffer.from(await letterDedBlob.arrayBuffer()).toString("latin1");
+    assert.ok(letterDedPdf.includes("/MediaBox [0 0 612 792]"));
+    assert.ok(letterDedPdf.includes("(DEDICATION) Tj"));
+    assert.ok(letterDedPdf.includes("(For Avery - Love, Dad) Tj"));
+    assert.ok(letterDedPdf.includes("(Page 3 of "));
+    const dedCountMatch = letterDedPdf.match(/\/Count (\d+) \/Kids/);
+    assert.ok(dedCountMatch);
+    assert.ok(letterDedPdf.includes(`${dedCountMatch[1]} pages total`));
+
+    // 4c. 8x8 Keepsake Square -> 594x594 MediaBox + TrimBox + BleedBox + 2475x2475 image + Dedication page + accurate total count
+    const squareBlob = await reader.renderStorybookPdfBlob(sampleStory, sampleSpreads, [], {
+      format: "keepsake-square",
+      dedication: "For Avery — Love, Dad",
+    });
+    const squarePdf = Buffer.from(await squareBlob.arrayBuffer()).toString("latin1");
+    assert.ok(squarePdf.includes("/MediaBox [0 0 594 594] /BleedBox [0 0 594 594] /TrimBox [9 9 585 585]"));
+    assert.ok(squarePdf.includes("/Width 2475 /Height 2475"));
+    assert.ok(squarePdf.includes("(DEDICATION) Tj"));
+    assert.ok(squarePdf.includes("(For Avery - Love, Dad) Tj"));
+    assert.ok(squarePdf.includes("(Page 3 of "));
+    const squareCountMatch = squarePdf.match(/\/Count (\d+) \/Kids/);
+    assert.ok(squareCountMatch);
+    const squareTotalPages = Number(squareCountMatch[1]);
+    assert.ok(squareTotalPages >= 4);
+    assert.ok(squarePdf.includes(`${squareTotalPages} pages total`));
+  } finally {
+    globalThis.document = prevDocument;
+  }
+
+  // 5. UI hooks & privacy boundaries in index.html, app.js, styles.css
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
+  assert.match(html, /id="pdf-format-letter"[^>]*data-pdf-format="letter"/);
+  assert.match(html, /id="pdf-format-square"[^>]*data-pdf-format="keepsake-square"/);
+  assert.match(html, /id="pdf-dedication-input"[^>]*maxlength="120"/);
+  assert.match(html, /private on this device/i);
+  assert.match(app, /regenerateReadyPdf/);
+  assert.match(app, /PDF_DEDICATION_STORAGE_PREFIX/);
+  assert.match(app, /#pdf-ready-modal button, #pdf-ready-modal a\[href\], #pdf-ready-modal input/);
+  assert.doesNotMatch(app, /window\.print\(\)/);
+  assert.match(css, /\.pdf-format-grid/);
+  assert.match(css, /\.pdf-dedication-input[\s\S]*min-height:\s*44px/);
+  assert.match(css, /@media\s*\(max-width:\s*440px\)/);
+});
