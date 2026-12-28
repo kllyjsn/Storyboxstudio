@@ -5401,7 +5401,7 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
 }
 
 function setBackgroundInert(isInert) {
-  ["header", "main", "footer"].forEach((selector) => {
+  [".skip-link", "header", "main", "footer"].forEach((selector) => {
     const element = $(selector);
     if (element) element.inert = isInert;
   });
@@ -7036,9 +7036,12 @@ async function printLearnOfflineCompanion(item) {
     const header = isFirst
       ? "STORYBOX LEARN · TAKE IT OFFLINE"
       : `STORYBOX LEARN · ${String(companion.title || "").toUpperCase()} (CONTINUED)`;
-    ctx.fillText(header, margin, y);
-    currentLines.push(header);
-    y += 58;
+    for (const line of wrapLearnPdfLines(ctx, header, contentWidth)) {
+      ctx.fillText(line, margin, y);
+      currentLines.push(line);
+      y += 34;
+    }
+    y += 24;
     return true;
   };
 
@@ -7140,6 +7143,16 @@ async function printLearnOfflineCompanion(item) {
   }
   drawFooter(ctx, canvases.length);
 
+  const normalizePdfAccessibleText = (lines) =>
+    (lines || [])
+      .join("\n")
+      .replace(/×/g, "x")
+      .replace(/÷/g, "/")
+      .replace(/[−–—]/g, "-")
+      .replace(/≤/g, "<=")
+      .replace(/≥/g, ">=")
+      .replace(/≠/g, "!=");
+
   const pages = [];
   for (let i = 0; i < canvases.length; i += 1) {
     const pageCanvas = canvases[i];
@@ -7152,7 +7165,7 @@ async function printLearnOfflineCompanion(item) {
       bytes,
       width: pageWidth,
       height: pageHeight,
-      accessibleText: (pageTexts[i] || []).join("\n"),
+      accessibleText: normalizePdfAccessibleText(pageTexts[i]),
     });
   }
   if (!pages.length) return;
@@ -7172,9 +7185,33 @@ async function printLearnOfflineCompanion(item) {
   setTimeout(() => URL.revokeObjectURL(pdfUrl), 60000);
 }
 
+function handleLearnModalTabTrap(event) {
+  if (event.key !== "Tab") return;
+  const modal = $("#learn-detail-modal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  const focusables = [
+    ...modal.querySelectorAll(
+      'a[href], button:not([disabled]), summary, input:not([disabled]), select:not([disabled]), textarea:not([disabled]), video[controls], [tabindex]:not([tabindex="-1"])'
+    ),
+  ].filter((el) => el.offsetParent !== null);
+  if (!focusables.length) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey) {
+    if (document.activeElement === first || !modal.contains(document.activeElement)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (document.activeElement === last || !modal.contains(document.activeElement)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
 function closeLearnDetailModal() {
   const modal = $("#learn-detail-modal");
   if (!modal || modal.classList.contains("hidden")) return;
+  modal.removeEventListener("keydown", handleLearnModalTabTrap);
   modal.classList.add("hidden");
   setBackgroundInert(false);
   document.body.style.overflow = "";
@@ -7365,6 +7402,8 @@ function openLearnDetailModal(item, openerEl = null) {
   $("#learn-print-offline-btn")?.addEventListener("click", () => printLearnOfflineCompanion(item));
   setBackgroundInert(true);
   modal.classList.remove("hidden");
+  modal.removeEventListener("keydown", handleLearnModalTabTrap);
+  modal.addEventListener("keydown", handleLearnModalTabTrap);
   document.body.style.overflow = "hidden";
   $("#close-learn-detail")?.focus();
 }
