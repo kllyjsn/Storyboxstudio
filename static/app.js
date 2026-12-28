@@ -6084,6 +6084,21 @@ function formatEditorialDate(value) {
   return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
 }
 
+function isContentAddressedHttpsUrl(value, hash) {
+  if (!value || !hash) return false;
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === "https:" &&
+      !parsed.username &&
+      !parsed.password &&
+      value.toLowerCase().includes(hash.slice(0, 16))
+    );
+  } catch {
+    return false;
+  }
+}
+
 function renderEditorialInbox(data) {
   const list = $("#editorial-inbox-list");
   if (!list) return;
@@ -6132,9 +6147,14 @@ function renderEditorialInbox(data) {
       const deliverableBound =
         Boolean(item.deliverableUrl && deliverableHash) &&
         item.deliverableUrl.toLowerCase().includes(deliverableHash.slice(0, 16));
+      const sceneHash = item.sceneProvenance?.contentHash || "";
+      const sceneSourceBound = isContentAddressedHttpsUrl(
+        item.sceneProvenance?.sourceRecord,
+        sceneHash
+      );
       const missingReviewAsset =
         videoTypes.has(item.contentType)
-          ? !videoBound || !captionsBound
+          ? !videoBound || !captionsBound || !sceneSourceBound
           : item.videoUrl
             ? !videoBound
             : !deliverableBound;
@@ -6179,7 +6199,9 @@ function renderEditorialInbox(data) {
             item.youtubeDescription ||
             item.chaptersText ||
             item.qualityRubric ||
-            item.artProvenance
+            item.artProvenance ||
+            item.sceneProvenance ||
+            item.mediaIntegrity
               ? `<details class="editorial-details">
                   <summary>Director’s brief</summary>
                   ${item.synopsis ? `<p>${escapeHtml(item.synopsis)}</p>` : ""}
@@ -6203,6 +6225,16 @@ function renderEditorialInbox(data) {
                           item.sceneProvenance.model || "Unknown model"
                         )} · ${escapeHtml(
                           item.sceneProvenance.sourceRecord || "No source record"
+                        )}</p><p><strong>Scene rights:</strong> ${escapeHtml(
+                          item.sceneProvenance.license || "Unspecified"
+                        )} · ${escapeHtml(
+                          item.sceneProvenance.rightsRecord || "No rights record"
+                        )}</p><p><strong>Scene manifest hash:</strong> ${escapeHtml(
+                          item.sceneProvenance.contentHash || "No hash"
+                        )}</p><p class="editorial-preserve-lines"><strong>Scene prompt policy:</strong> ${escapeHtml(
+                          item.sceneProvenance.prompt || ""
+                        )}</p><p class="editorial-preserve-lines"><strong>Scene generation settings:</strong> ${escapeHtml(
+                          item.sceneProvenance.generationSettings || ""
                         )}</p>`
                       : ""
                   }

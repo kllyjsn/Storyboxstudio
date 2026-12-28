@@ -185,7 +185,7 @@ test("editorial thumbnails require provenance and stay out of list responses", a
       sceneProvenance: {
         model: "google/gemini-image",
         prompt: "Series-wide original watercolor scene direction.",
-        sourceRecord: "factory/output/pattern-film/scene-manifest.json",
+        sourceRecord: `https://cdn.example.com/scene-${"9".repeat(16)}.json`,
         contentHash: "9".repeat(64),
         license: "original-storybox",
         generationSettings: "16:9 watercolor; no reference artist.",
@@ -323,7 +323,7 @@ test("editorial approval requires inspectable deliverables and captions for film
   const sceneProvenance = {
     model: "google/gemini-image",
     prompt: "Original watercolor scenes.",
-    sourceRecord: "factory/scene-manifest.json",
+    sourceRecord: `https://cdn.example.com/scene-${"8".repeat(16)}.json`,
     contentHash: "8".repeat(64),
     license: "original-storybox",
     generationSettings: "16:9 watercolor; no artist imitation.",
@@ -357,6 +357,24 @@ test("editorial approval requires inspectable deliverables and captions for film
       "approved",
       cleared
     )
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "story-film",
+          videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+          captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+          mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+          sceneProvenance: {
+            ...sceneProvenance,
+            sourceRecord: "factory/scene-manifest.json",
+          },
+        },
+        "approved",
+        cleared
+      ),
+    /content-addressed source manifest/
   );
   assert.throws(
     () => validateEditorialApproval({ contentType: "lesson" }, "approved", cleared),
@@ -397,6 +415,27 @@ test("editorial approval requires inspectable deliverables and captions for film
       ),
     /clearances are required/
   );
+  const originalFilm = sanitizeEditorialSubmission({
+    id: "replacement-film",
+    submissionId: "cut-one",
+    title: "Replacement Film",
+    contentType: "story-film",
+    videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+    captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+    mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+    sceneProvenance,
+  });
+  const replacementFilm = sanitizeEditorialSubmission(
+    {
+      id: "replacement-film",
+      submissionId: "cut-two",
+      title: "Replacement Film",
+      videoUrl: `https://cdn.example.com/video-${"f".repeat(16)}.mp4`,
+      mediaIntegrity: { videoSha256: "f".repeat(64) },
+    },
+    originalFilm
+  );
+  assert.equal(replacementFilm.sceneProvenance, null);
 });
 
 test("editorial reviews are revision-bound and Director feedback exposes only the review receipt", async () => {
@@ -481,6 +520,31 @@ test("editorial reviews are revision-bound and Director feedback exposes only th
   assert.equal(feedback.status, "revisions");
   assert.equal(feedback.editorNote, "Make the example more concrete.");
   assert.equal("videoUrl" in feedback, false);
+  const reviewedRetry = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      submissionId: "run-one",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  assert.equal(reviewedRetry.item.revisionId, idempotentRetry.item.revisionId);
+  assert.equal(reviewedRetry.item.status, "revisions");
+  assert.equal(reviewedRetry.item.editorNote, "Make the example more concrete.");
+  const changedSameSubmission = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      submissionId: "run-one",
+      title: "Changed content",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  assert.notEqual(changedSameSubmission.item.revisionId, idempotentRetry.item.revisionId);
+  assert.equal(changedSameSubmission.item.status, "inbox");
 
   const second = await upsertEditorialInboxItem(
     {
@@ -552,6 +616,8 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(appSource, /revisionId: card\.dataset\.editorialRevision/);
   assert.match(appSource, /data-editorial-delete/);
   assert.match(appSource, /aria-pressed=/);
+  assert.match(appSource, /isContentAddressedHttpsUrl/);
+  assert.match(appSource, /Scene generation settings:/);
   assert.match(endpointSource, /verifyDirectorBearerToken/);
   assert.match(endpointSource, /isYouTubeFactoryAdmin/);
   assert.match(endpointSource, /allowDirectorToken = method === "POST"/);
@@ -561,6 +627,7 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(submitSource, /--check-feedback/);
   assert.match(submitSource, /--confirm-no-child-photo/);
   assert.match(submitSource, /--scene-provenance-file/);
+  assert.match(submitSource, /--submission-id requires --id/);
   assert.match(submitSource, /default=None/);
 });
 
