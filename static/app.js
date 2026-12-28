@@ -850,6 +850,7 @@ async function resetTelemetry() {
   let needsCookieCleanup = hasTelemetryConsent() || Boolean(pendingVideoVote) || retryVideoCookieCleanup;
   try {
     needsCookieCleanup ||= localStorage.getItem(TELEMETRY_COOKIE_RETRY_KEY) === "1";
+    needsCookieCleanup ||= localStorage.getItem(VIDEO_VOTE_STORAGE_KEY) !== null;
   } catch {}
   resettingTelemetry = true;
   telemetryRevoked = true;

@@ -172,6 +172,28 @@ test("at 390px pilot telemetry stays off until keyboard opt-in and reset clears 
   const voteCookies = async () => (await send("Storage.getCookies")).cookies
     .filter((cookie) => cookie.name === "storybox-video-vote");
   assert.deepEqual(await voteCookies(), []);
+  assert.deepEqual(await evaluate("telemetryAccess.filter(([method]) => method === 'setItem')"), []);
+  const origin = `http://127.0.0.1:${server.address().port}`;
+  await send("Storage.setCookies", { cookies: [{
+    name: "storybox-video-vote", value: "1", url: origin, path: "/api/pilot-metrics",
+    httpOnly: true, secure: true, sameSite: "Lax",
+  }] });
+  assert.equal((await voteCookies()).length, 1);
+  assert.equal(await evaluate('localStorage.getItem("storybox-telemetry-consent")'), null);
+  await evaluate('localStorage.setItem("storybox-video-vote", "1")');
+  failReset = true;
+  await evaluate('$("#telemetry-reset-button").click()');
+  await until('$("#telemetry-consent-status").textContent.includes("Could not clear")');
+  assert.deepEqual(methods, ["DELETE"]);
+  assert.equal((await voteCookies()).length, 1);
+  assert.equal(await evaluate('localStorage.getItem("storybox-video-vote")'), null);
+  assert.equal(await evaluate('localStorage.getItem("storybox-telemetry-cookie-retry")'), "1");
+  failReset = false;
+  await evaluate('$("#telemetry-reset-button").click()');
+  await until('$("#telemetry-consent-status").textContent.includes("data was cleared")');
+  assert.deepEqual(methods, ["DELETE", "DELETE"]);
+  assert.deepEqual(await voteCookies(), []);
+  assert.equal(await evaluate('localStorage.getItem("storybox-telemetry-cookie-retry")'), null);
   assert.deepEqual(await evaluate(`[
     $("#telemetry-consent-checkbox").checked,
     $("#telemetry-consent-checkbox").labels.length,
