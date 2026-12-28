@@ -4333,7 +4333,8 @@ $$("#pdf-ready-modal [data-pdf-format]").forEach((btn) => {
     }
     const nextFormat = btn.dataset.pdfFormat || "letter";
     const dedicationVal = $("#pdf-dedication-input")?.value ?? pdfReadyState.dedication;
-    if (nextFormat === pdfReadyState.format && dedicationVal === pdfReadyState.dedication) return;
+    const activeFormat = pdfReadyState.pendingFormat ?? pdfReadyState.format;
+    if (nextFormat === activeFormat && dedicationVal === pdfReadyState.dedication) return;
     regenerateReadyPdf({ format: nextFormat, dedication: dedicationVal });
   });
 });
