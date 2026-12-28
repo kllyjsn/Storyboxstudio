@@ -258,8 +258,8 @@
     const seen = new Set();
 
     for (const source of sources) {
-      const tokens = source.match(/[A-Za-zÀ-ÿ'-]{5,}/g) || [];
-      // First pass: prefer glossary words
+      const tokens = source.match(/[A-Za-zÀ-ÿ'-]{4,}/g) || [];
+      // First pass: prefer glossary words (including 4-letter greetings like Ciao)
       for (const raw of tokens) {
         const key = raw.toLowerCase().replace(/^['-]+|['-]+$/g, "");
         if (!key || seen.has(key) || COMMON_STOPWORDS.has(key)) continue;

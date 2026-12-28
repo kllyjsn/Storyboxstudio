@@ -1448,4 +1448,12 @@ test("Pause & Wonder drawer reads story.learning_guide and falls back cleanly fo
   assert.ok(fallback.richWords.some((w) => w.word === "Lantern" || w.word === "Mossy"));
   assert.ok(fallback.activity.title.length > 5);
   assert.ok(fallback.activity.description.length > 20);
+
+  const ciaoFallback = sc.buildPauseAndWonderGuide({
+    story: { title: "Sunny Wave", chapters: [{ title: "Hello", text: '"Ciao!" waved Pippa.' }] },
+    spread: { chapterIndex: 0, chapterTitle: "Hello", text: '"Ciao!" waved Pippa.' },
+    spreadIndex: 0,
+    totalSpreads: 1,
+  });
+  assert.ok(ciaoFallback.richWords.some((w) => w.word === "Ciao" && /Italian/i.test(w.meaning)));
 });
