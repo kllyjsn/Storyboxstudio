@@ -39,6 +39,7 @@ import narrateStory from "../netlify/functions/narrate.mjs";
 import pilotMetrics, {
   ALLOWED_PILOT_EVENTS,
   MAX_FEEDBACK_NOTE_LENGTH,
+  containsFeedbackPii,
   conversionRate,
   hashVisitorId,
   normalizeFeedbackSentiment,
@@ -2076,6 +2077,9 @@ test("pilot-metrics validates bounded anonymous feedback notes and surfaces them
     { ip: "127.0.0.1" }
   );
   assert.equal(piiNoteRes.status, 400);
+  assert.equal(containsFeedbackPii("Great for our 20 minute drive!"), false);
+  assert.equal(containsFeedbackPii("Loved this on a 15 min way home"), false);
+  assert.equal(containsFeedbackPii("Call 555-123-4567"), true);
 
   // Storage records bounded anonymous notes (no visitor_id) and returns newest first in admin dashboard
   const blobs = new Map();
