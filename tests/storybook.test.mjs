@@ -3920,6 +3920,22 @@ test("editorial hosted video supports bounded ranges and hosted captions stay in
   assert.equal((await upload("video", firstChunk)).status, 400);
   assert.equal((await upload("video&chunk=0", new Uint8Array(chunkSize + 1))).status, 413);
   assert.equal((await upload("captions", new Uint8Array())).status, 400);
+  const mediaRequests = [
+    ["video&chunk=0", lastChunk, "PUT"],
+    ["video-complete", "{}", "POST"],
+    ["captions", captions, "PUT"],
+  ];
+  for (const [media, body, method] of mediaRequests) {
+    assert.equal((await upload(media, body, method, "missing-episode")).status, 404);
+  }
+  records.set(reviewKey, { ...review, status: "approved" });
+  for (const [media, body, method] of mediaRequests) {
+    const response = await upload(media, body, method);
+    assert.equal(response.status, 409);
+    assert.match((await response.json()).error, /approval/);
+  }
+  assert.deepEqual([...records.keys()], [reviewKey]);
+  records.set(reviewKey, review);
   assert.equal((await upload("video&chunk=0", firstChunk)).status, 200);
   assert.equal((await upload("video&chunk=1", lastChunk)).status, 200);
   const totalBytes = chunkSize + lastChunk.length;
@@ -3928,7 +3944,13 @@ test("editorial hosted video supports bounded ranges and hosted captions stay in
     sha256: videoSha256, filename: "episode.mp4",
   };
   assert.equal((await uploadVideoManifest({ ...manifest, chunkCount: 1 })).status, 400);
+  const wrongVideo = await uploadVideoManifest({ ...manifest, sha256: digest(lastChunk) });
+  assert.equal(wrongVideo.status, 409);
+  assert.match((await wrongVideo.json()).error, /SHA-256/);
+  assert.equal((await video(undefined, "HEAD")).status, 404);
   assert.equal((await uploadVideoManifest(manifest)).status, 200);
+  assert.equal((await uploadVideoManifest(manifest)).status, 409);
+  assert.equal((await upload("video&chunk=1", Uint8Array.of(0, 0, 0, 0))).status, 409);
 
   const head = await video(undefined, "HEAD");
   assert.equal(head.status, 200);
@@ -3968,6 +3990,7 @@ test("editorial hosted video supports bounded ranges and hosted captions stay in
   }
 
   const shortId = "short-episode";
+  await store.setJSON(`item/${shortId}`, { id: shortId, revisionId: "short-revision" });
   assert.equal((await upload("video&chunk=0", lastChunk, "PUT", shortId)).status, 200);
   assert.equal((await uploadVideoManifest({
     ...manifest, totalBytes: lastChunk.length, chunkCount: 1, sha256: digest(lastChunk),
@@ -3977,7 +4000,14 @@ test("editorial hosted video supports bounded ranges and hosted captions stay in
   assert.equal(short.headers.get("Content-Range"), null);
   assert.deepEqual(new Uint8Array(await short.arrayBuffer()), lastChunk);
 
+  const wrongCaptions = await upload("captions", Uint8Array.of(88));
+  assert.equal(wrongCaptions.status, 409);
+  assert.match((await wrongCaptions.json()).error, /SHA-256/);
+  assert.equal((await request(`captions=${id}`)).status, 404);
   assert.equal((await upload("captions", captions)).status, 200);
+  const finalizedCaptions = await upload("captions", Uint8Array.of(88));
+  assert.equal(finalizedCaptions.status, 409);
+  assert.match((await finalizedCaptions.json()).error, /finalized/);
   const captionRes = await request(`captions=${id}`);
   assert.equal(captionRes.status, 200);
   assert.equal(captionRes.headers.get("Content-Type"), "text/plain; charset=utf-8");
@@ -4002,7 +4032,7 @@ test("editorial hosted video supports bounded ranges and hosted captions stay in
   const publicResponse = await handleLearnRequest(new Request("https://storybox.test/api/learn"), { store, gitItems });
   assert.deepEqual((await publicResponse.json()).items, []);
 
-  assert.equal((await upload("captions", Uint8Array.of(88))).status, 200);
+  await store.set(`media/${id}/captions.srt`, Uint8Array.of(88), { metadata: { sha256: digest(Uint8Array.of(88)) } });
   const mismatched = (await (await request("status=inbox")).json()).items[0];
   assert.equal(mismatched.captionsUrl, captionsUrl);
 });

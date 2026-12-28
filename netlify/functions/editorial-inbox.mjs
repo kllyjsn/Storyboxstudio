@@ -4,6 +4,7 @@ import { isYouTubeFactoryAdmin } from "../lib/youtube-factory.mjs";
 import {
   EDITORIAL_MEDIA_CHUNK_SIZE,
   MAX_RANGE_BYTES,
+  checkEditorialMediaUpload,
   deleteEditorialInboxItem,
   getEditorialCaptions,
   getEditorialFeedback,
@@ -70,10 +71,15 @@ async function handleMediaUpload(req, params, deps) {
   if (!id) return jsonResponse({ error: "A valid editorial item id is required." }, 400);
   const options = { store: deps.store };
   try {
+    const { status, error, expectedSha256 } = await checkEditorialMediaUpload(id, media, deps);
+    if (error) return jsonResponse({ error }, status);
     if (media === "video-complete") {
       const manifest = await req.json().catch(() => null);
       if (!validateEditorialVideoManifest(manifest)) {
         return jsonResponse({ error: "Invalid editorial video manifest." }, 400);
+      }
+      if (expectedSha256 && manifest.sha256.toLowerCase() !== expectedSha256) {
+        return jsonResponse({ error: "Video SHA-256 does not match the editorial revision." }, 409);
       }
       await putEditorialVideoManifest(id, manifest, options);
     } else {
@@ -93,7 +99,9 @@ async function handleMediaUpload(req, params, deps) {
         return jsonResponse({ error: "An editorial media upload cannot be empty." }, 400);
       }
       if (media === "video") await putEditorialVideoChunk(id, index, bytes, options);
-      else await putEditorialCaptions(id, bytes, options);
+      else if (!await putEditorialCaptions(id, bytes, { ...options, expectedSha256 })) {
+        return jsonResponse({ error: "Captions SHA-256 does not match the editorial revision." }, 409);
+      }
     }
     return jsonResponse({ ok: true });
   } catch {

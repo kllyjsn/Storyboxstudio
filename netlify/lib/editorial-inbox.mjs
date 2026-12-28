@@ -676,9 +676,11 @@ export async function getEditorialVideoBytes(id, manifest, start, end, { store }
   return output;
 }
 
-export async function putEditorialCaptions(id, bytes, { store } = {}) {
+export async function putEditorialCaptions(id, bytes, { store, expectedSha256 } = {}) {
   const sha256 = createHash("sha256").update(new Uint8Array(bytes)).digest("hex");
+  if (expectedSha256 && sha256 !== expectedSha256) return false;
   await getEditorialStore(store).set(captionsKey(id), bytes, { metadata: { sha256 } });
+  return true;
 }
 
 export async function getEditorialCaptions(id, { store } = {}) {
@@ -687,10 +689,14 @@ export async function getEditorialCaptions(id, { store } = {}) {
   });
 }
 
+function getEditorialCaptionsMetadata(id, store) {
+  return store.getMetadata(captionsKey(id), { consistency: "strong" });
+}
+
 async function resolveHostedEditorialMedia(item, store) {
   const [video, captions] = await Promise.all([
     getEditorialVideoManifest(item.id, { store }).catch(() => null),
-    store.getMetadata(captionsKey(item.id), { consistency: "strong" }).catch(() => null),
+    getEditorialCaptionsMetadata(item.id, store).catch(() => null),
   ]);
   const id = encodeURIComponent(item.id);
   const matchesExpectedHash = (actual, expected) => !expected || actual === expected;
@@ -866,12 +872,12 @@ export function loadGitEditorialInboxItems({
   return map;
 }
 
-async function selectActiveEditorialItem(store, safeId, blobItem, gitItem) {
+async function selectActiveEditorialItem(store, safeId, blobItem, gitItem, strong = false) {
   if (blobItem && gitItem) {
     const gitTs = String(gitItem.updatedAt || gitItem.createdAt || "");
     const blobTs = String(blobItem.updatedAt || blobItem.createdAt || "");
     if (gitTs > blobTs) return gitItem;
-    if (await isDeletedRevision(store, safeId, blobItem.revisionId)) {
+    if (await isDeletedRevision(store, safeId, blobItem.revisionId, strong)) {
       return gitItem;
     }
     return blobItem;
@@ -879,18 +885,48 @@ async function selectActiveEditorialItem(store, safeId, blobItem, gitItem) {
   return blobItem || gitItem || null;
 }
 
-async function resolveEditorialItem(store, safeId, { gitInboxDir, gitItems } = {}) {
-  const blobItem = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
-  const gitMap = loadGitEditorialInboxItems({ gitInboxDir, gitItems });
-  return selectActiveEditorialItem(store, safeId, blobItem, gitMap.get(safeId) || null);
+function readEditorialJson(store, key, strong) {
+  if (strong) return store.get(key, { type: "json", consistency: "strong" });
+  return store.get(key, { type: "json" }).catch(() => null);
 }
 
-async function isDeletedRevision(store, id, revisionId) {
+async function resolveEditorialItem(store, safeId, { gitInboxDir, gitItems, strong = false } = {}) {
+  const blobItem = await readEditorialJson(store, `item/${safeId}`, strong);
+  const gitMap = loadGitEditorialInboxItems({ gitInboxDir, gitItems });
+  return selectActiveEditorialItem(store, safeId, blobItem, gitMap.get(safeId) || null, strong);
+}
+
+async function isDeletedRevision(store, id, revisionId, strong = false) {
   if (!id || !revisionId) return false;
-  const marker = await store
-    .get(`deletion/${id}/${revisionId}`, { type: "json" })
-    .catch(() => null);
+  const marker = await readEditorialJson(store, `deletion/${id}/${revisionId}`, strong);
   return Boolean(marker);
+}
+
+export async function checkEditorialMediaUpload(
+  id,
+  media,
+  { store: overrideStore, gitInboxDir, gitItems } = {}
+) {
+  const store = getEditorialStore(overrideStore);
+  const item = await resolveEditorialItem(store, id, { gitInboxDir, gitItems, strong: true });
+  if (!item || await isDeletedRevision(store, id, item.revisionId, true)) {
+    return { status: 404, error: "Editorial inbox item not found." };
+  }
+  const review = await readEditorialJson(store, `review/${id}/${item.revisionId}`, true);
+  if (review?.revisionId === item.revisionId && review.status === "approved") {
+    return { status: 409, error: "Media cannot be changed after editorial approval." };
+  }
+  const captions = media === "captions";
+  const expectedSha256 = captions ? item.mediaIntegrity?.captionsSha256 : item.mediaIntegrity?.videoSha256;
+  if (expectedSha256) {
+    const finalizedSha256 = captions
+      ? (await getEditorialCaptionsMetadata(id, store))?.metadata?.sha256
+      : (await getEditorialVideoManifest(id, { store }))?.sha256;
+    if (finalizedSha256 === expectedSha256) {
+      return { status: 409, error: "Editorial media matching this revision is already finalized." };
+    }
+  }
+  return { expectedSha256 };
 }
 
 async function readIndex(store) {
