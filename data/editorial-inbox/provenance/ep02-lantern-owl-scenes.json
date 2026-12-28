@@ -1,0 +1,269 @@
+{
+  "schemaVersion": 1,
+  "episodeId": "ep02-lantern-owl",
+  "seriesId": "pippa-and-bramble",
+  "seriesBible": "factory/series/pippa-and-bramble.json",
+  "title": "Pippa & Bramble | The Lantern Owl's Lost Star",
+  "license": "original-storybox",
+  "originalIpAttestation": {
+    "containsChildPhoto": false,
+    "livingArtistImitation": false,
+    "thirdPartyFranchise": false,
+    "privateFamilyData": false
+  },
+  "visualBible": "Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks.",
+  "acts": [
+    {
+      "act": 1,
+      "timestamp": "00:00",
+      "title": "Twilight on the Oak Treehouse"
+    },
+    {
+      "act": 2,
+      "timestamp": "03:18",
+      "title": "Barnaby Speaks"
+    },
+    {
+      "act": 3,
+      "timestamp": "06:20",
+      "title": "Arrival at the Fern"
+    },
+    {
+      "act": 4,
+      "timestamp": "09:07",
+      "title": "Retracing by the Fern"
+    }
+  ],
+  "productionModels": {
+    "pipeline": "scripts/build_youtube_episode.py",
+    "providerRoute": "OpenRouter",
+    "screenplayModel": "google/gemini-3.8-flash",
+    "imageModel": "google/gemini-nano-banana-3",
+    "ttsModel": "google/gemini-3.8-flash-lite-tts",
+    "videoModel": "tbc/mischief-2",
+    "resolution": "1920x1080",
+    "fps": 30,
+    "runtimeLabel": "12:16",
+    "durationSeconds": 736.678
+  },
+  "mediaIntegrity": {
+    "videoSha256": "4d4b750c215198726182cb6ef3976d10bcb501e45f360051ff8ecdabdf248bcd",
+    "captionsSha256": "472f3c0bf9512c6e57067a07bfd851e82f1b4a221ee28bce2310897b00527373",
+    "thumbnailDataUrlSha256": "75b88da3049e893034984ea79d6d767b7482ccd99073152428d157b0e9a495be"
+  },
+  "reviewAssets": {
+    "episode_1080p.mp4": {
+      "url": "https://app.devin.ai/attachments/68077d32-009f-4700-904e-7d4da9f438a9/episode_1080p.mp4",
+      "sha256": "4d4b750c215198726182cb6ef3976d10bcb501e45f360051ff8ecdabdf248bcd"
+    },
+    "thumbnail.png": {
+      "url": "https://app.devin.ai/attachments/23c94b7d-5417-487d-b6ab-952764c94ab7/thumbnail.png",
+      "sha256": "789069e7707668f5fefc163ee751f8b9725502e9c47fdac9aa42bdf54259e11a"
+    },
+    "review_contact_sheet.png": {
+      "url": "https://app.devin.ai/attachments/1a0d0b24-5a52-491b-8f7a-abfdbaed23d5/review_contact_sheet.png",
+      "sha256": "340916eb0cd0ba5140353fe05123b7503e36822db5a972d949a9538f1febf4d1"
+    },
+    "episode.srt": {
+      "url": "https://app.devin.ai/attachments/ad31a284-12ae-4e48-b449-3d66a62218ce/episode.srt",
+      "sha256": "472f3c0bf9512c6e57067a07bfd851e82f1b4a221ee28bce2310897b00527373"
+    },
+    "youtube_metadata.json": {
+      "url": "https://app.devin.ai/attachments/308880fc-863d-492b-aacc-84c36268cc9f/youtube_metadata.json",
+      "sha256": "ab9c6e1f354ab74fb993077c395b13654107d7891654f4dc52d8fb4c67140ce7"
+    }
+  },
+  "sceneAssets": [
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_01.png",
+      "sha256": "373b25b5047d971eb4ce2001496ed02ceeadb7309c1b65ff45e76255c5c80dd1"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_02.png",
+      "sha256": "16dc247a57537317e4cfb1dbecaf17d25089423a18e594c11d05c87da65fd1cc"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_03.png",
+      "sha256": "ad154255fc29579763351507e1ff63a97f6f5ab5bf144965e47d2766070108de"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_04.png",
+      "sha256": "a8732c4b13af6ef0c61db3a54981377f758149b2e8eff752d23e30b170f2e423"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_05.png",
+      "sha256": "91245a6107a4e10ae4fac7eeb4ddf73297c366f4d94ac160e0383113ccd9c80a"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_06.png",
+      "sha256": "297d5901a01e5a5004c06ab52216928b4f3fb72abb0f94a9e51d9fc27dfffd39"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_07.png",
+      "sha256": "5f297dd4c71667c8d1fe5e7edf6a1a4d4d792aff86fc34349c47d8a21b00f705"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_08.png",
+      "sha256": "3fbd99795220a93216369e2048b5ba025381812186de115726a2e3350bc55eeb"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_09.png",
+      "sha256": "eddd8904337b91fad3d8c36d7d4c7e6b894d00a741f1d99b7979fc54b626ffff"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_10.png",
+      "sha256": "27d8bdcdd8bc33f407ff088eba782043e461ec362ebc0c9dcc14500f59f8d0a3"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_11.png",
+      "sha256": "6d7367b64a660f63cc7a94e792b390cbbf5140b30c3ca0bae5f7d75c744231d9"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_12.png",
+      "sha256": "812cdb36289e120a04a140a2374a7bad9d26359a650ed1a22ae68ebb218b4a1a"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_13.png",
+      "sha256": "a224d2ad6bd280b2954eb1600f02499c7e04b53fd4d0d2d5428e6071583bfad4"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_14.png",
+      "sha256": "5c6fc7e514073ba302bb251d2d34d62dcfa2de0a4ace7ba4068f5e826f91c0cb"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_15.png",
+      "sha256": "90672a13eca81e19baef4f4e78ce51e22fb064727430b090086892e5b7197db3"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_16.png",
+      "sha256": "36ccc6302ec1f34a45a7654e301f0c6607fc0e80d4a35f61e89979a18e155b4c"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_17.png",
+      "sha256": "32b0283e2bde9bb82a8d01a9085d10aa3c693561cb5e27608e242f9ac6c49999"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_18.png",
+      "sha256": "3c0061153b21241f83cc75a58922f404f8aaafe2630e9249f50d0fd84aec69e4"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_19.png",
+      "sha256": "4e1a8ff0ded97140be34544497cd0b9aa3a6be39f70614148e62a62891ccab30"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_20.png",
+      "sha256": "64a86edee195a91b4a8e4af041a3aec9886d5557b72ddbad7613d2a5e4d3284f"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_21.png",
+      "sha256": "7859312cff135855c207ba09d9a0a17bba96fac59eaf41f79c6842528de2df96"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_22.png",
+      "sha256": "e1bce000b94b8aaa52bb0fff1bfbe65835598e6fa1966947b30904af019e0f3d"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_23.png",
+      "sha256": "4e7693d67e862cf6f35e2b0e6da02faa6adbac48af7b90452e243ba29e0c20cb"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_24.png",
+      "sha256": "377e9b5f4e20380aca9bc0792fb0bbf882556e46fa84ce1b47d8904ffbb343fc"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_25.png",
+      "sha256": "de65c2623c1731c63db6fd543bec93c2d7083692f8ef6caf6faae0f6299a4478"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_26.png",
+      "sha256": "227a83a3097d9710f70712f3c547e24af7c93ebfe8ef829f4f89bb3fe1060549"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_27.png",
+      "sha256": "2b305c23c5f5d1b5c49585fc27379013205c1b31834bba0fefd3310060fbcad8"
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_28.png",
+      "sha256": "cfdbfb00179273ef20ec414c5072f8703d352397fe511bc72b1d2d026e791651"
+    },
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_05.mp4",
+      "sha256": "a2926c6b778296f97fdfc9e18dcef7ae593033af5cd384814d1c5e391ce1ed40"
+    },
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_07.mp4",
+      "sha256": "cddec3db1384c13164baf0599fc1d3748faef420b4ace7d34a3bbb906bff11ed"
+    },
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_09.mp4",
+      "sha256": "7759a11bdc3ebe9c3a570ff97bcb06ba885f27fe55be9f22b2c44c839265615b"
+    },
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_14.mp4",
+      "sha256": "ab62f89a43de2e8aebdcb28f38fed758147af5901d6259934297e85e6906dd80"
+    },
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_16.mp4",
+      "sha256": "f05dcb6ccc81fe1526a24b501317e5dc58f1afd818275734b96faf67a4458e8f"
+    },
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_19.mp4",
+      "sha256": "c3195aab89162bd771c2dab95839385fdeae571cd107e569d3aeae8322ea87d9"
+    },
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_21.mp4",
+      "sha256": "d3d300aadd6942f837bf7e2ccabf1c0c4acddce66e0846847d51eb725f2b1b55"
+    },
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_23.mp4",
+      "sha256": "0627e2493a910ffd16ef0acbca4d416e4daaf99f4665a20fd81d805fac316346"
+    },
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_24.mp4",
+      "sha256": "e64e6d897a07012d377dde8460c405c07031c60e97dd03646506b6044901e683"
+    },
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_26.mp4",
+      "sha256": "5f278a3289485c953a566bcc08ecd860d793f19097afddc242e8bf7c70d0a696"
+    }
+  ],
+  "generatedAt": "2026-12-28T17:17:27.000Z"
+}
