@@ -4635,6 +4635,7 @@ $("#storybook-wonder-resume")?.addEventListener("click", () => {
   if (modalState && !modalState.playing) {
     $("#storybook-play")?.click();
   }
+  $("#storybook-play")?.focus();
 });
 $("#storybook-toggle-score")?.addEventListener("click", () => {
   if (!modalCinemaScore) return;
