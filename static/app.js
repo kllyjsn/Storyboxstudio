@@ -62,6 +62,7 @@ const libraryAudioUrls = new Set();
 const libraryCoverUrls = new Set();
 const storyFeedbackResponses = new Map();
 const storyFeedbackNotesSent = new Set();
+let feedbackNoteStoryId = "";
 const previewIllustrationUrls = new Set();
 const modalIllustrationUrls = new Set();
 const modalMovieUrls = new Set();
@@ -1358,18 +1359,25 @@ function renderStoryFeedback(story = state.currentStory) {
   if (!panel) return;
   const visible = Boolean(story?.approved);
   panel.classList.toggle("hidden", !visible);
-  if (!visible) return;
+  const noteInput = $("#story-feedback-note");
+  if (!visible) {
+    feedbackNoteStoryId = "";
+    if (noteInput) noteInput.value = "";
+    return;
+  }
   const feedback = getStoryFeedback(story.id);
   const noteSent = hasSentStoryFeedbackNote(story.id);
   $$("#story-feedback [data-story-feedback]").forEach((button) => {
     button.hidden = Boolean(feedback);
   });
   const noteForm = $("#story-feedback-note-form");
-  const noteInput = $("#story-feedback-note");
   if (noteForm) {
     const showNoteForm = Boolean(feedback) && !noteSent;
     noteForm.classList.toggle("hidden", !showNoteForm);
-    if (!showNoteForm && noteInput) noteInput.value = "";
+    if ((!showNoteForm || feedbackNoteStoryId !== story.id) && noteInput) {
+      noteInput.value = "";
+    }
+    feedbackNoteStoryId = story.id;
   }
   setStatus(
     $("#story-feedback-status"),
