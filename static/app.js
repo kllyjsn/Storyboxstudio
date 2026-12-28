@@ -4254,7 +4254,7 @@ function renderStorybookWonderDrawer(spread, index) {
   });
   const focusEl = $("#storybook-wonder-focus");
   if (focusEl) {
-    focusEl.textContent = guide.focusLabel || "Swiss–MA Dialogic Reading";
+    focusEl.textContent = guide.focusLabel || "Dialogic Reading Prompts";
   }
   const stwEl = $("#storybook-wonder-stw");
   if (stwEl) {

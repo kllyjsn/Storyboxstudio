@@ -545,7 +545,7 @@
     if (!lg || typeof lg !== "object") {
       return {
         source: "fallback",
-        focusLabel: "Swiss–MA Dialogic Reading",
+        focusLabel: "Dialogic Reading Prompts",
         seeThinkWonder: fallbackStw,
         richWords: fallbackWords,
         activity: fallbackActivity,
@@ -566,7 +566,7 @@
     );
     const hasGuideContent = Boolean(guideStw || guideWords.length || guideActivity);
     const focusLabel = cleanText(
-      lg.pedagogy_focus || lg.inquiry_focus || lg.focus || lg.theme || "Swiss–MA Dialogic Reading",
+      lg.pedagogy_focus || lg.inquiry_focus || lg.focus || lg.theme || "Dialogic Reading Prompts",
       72
     );
 
