@@ -4149,6 +4149,7 @@ function stopReadAlongNoAudioTimer() {
 const PDF_DEDICATION_STORAGE_PREFIX = "storybox-pdf-dedication-v1:";
 let pdfReadyState = null;
 let pdfDedicationDebounceTimer = null;
+let pdfRenderSeq = 0;
 
 function loadLocalPdfDedication(storyId) {
   if (!storyId) return "";
@@ -4232,32 +4233,33 @@ function applyReadyPdfBlob(pdfBlob, { filename, format }) {
 async function regenerateReadyPdf({ format, dedication } = {}) {
   const reader = globalThis.StoryboxBookReader;
   if (!pdfReadyState || !reader) return;
-  const spec = reader.getPdfFormatSpec(format ?? pdfReadyState.format);
-  const cleanDedication = reader.sanitizePdfDedication(dedication ?? pdfReadyState.dedication);
-  pdfReadyState.format = spec.id;
-  pdfReadyState.dedication = cleanDedication;
-  saveLocalPdfDedication(pdfReadyState.story?.id, cleanDedication);
+  const stateRef = pdfReadyState;
+  const spec = reader.getPdfFormatSpec(format ?? stateRef.format);
+  const cleanDedication = reader.sanitizePdfDedication(dedication ?? stateRef.dedication);
+  stateRef.format = spec.id;
+  stateRef.dedication = cleanDedication;
+  saveLocalPdfDedication(stateRef.story?.id, cleanDedication);
   updatePdfFormatUi(spec.id, cleanDedication);
 
-  const token = (pdfReadyState.renderToken || 0) + 1;
-  pdfReadyState.renderToken = token;
+  const token = ++pdfRenderSeq;
+  stateRef.renderToken = token;
   const statusEl = $("#pdf-ready-status");
   setPdfReadyActionsBusy(true);
   setStatus(statusEl, `Updating ${spec.shortLabel} PDF…`, true);
   try {
     const pdfBlob = await reader.renderStorybookPdfBlob(
-      pdfReadyState.story,
-      pdfReadyState.spreads,
-      pdfReadyState.dataUrls,
+      stateRef.story,
+      stateRef.spreads,
+      stateRef.dataUrls,
       { format: spec.id, dedication: cleanDedication }
     );
-    if (!pdfReadyState || pdfReadyState.renderToken !== token) return;
-    const filename = `${pdfReadyState.slug}-${spec.filenameSuffix}.pdf`;
+    if (pdfReadyState !== stateRef || stateRef.renderToken !== token) return;
+    const filename = `${stateRef.slug}-${spec.filenameSuffix}.pdf`;
     applyReadyPdfBlob(pdfBlob, { filename, format: spec.id });
     setPdfReadyActionsBusy(false);
     setStatus(statusEl, `Ready: ${spec.label} PDF updated.`);
   } catch (err) {
-    if (!pdfReadyState || pdfReadyState.renderToken !== token) return;
+    if (pdfReadyState !== stateRef || stateRef.renderToken !== token) return;
     setPdfReadyActionsBusy(false);
     setStatus(statusEl, err?.message || "Could not update PDF.");
   }
@@ -4454,7 +4456,7 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
       story,
       spreads,
       dataUrls,
-      renderToken: 1,
+      renderToken: ++pdfRenderSeq,
       title: `${story.title || "Storybox Story"} — Picture Book`,
       trigger: buttonEl || document.activeElement,
     };
