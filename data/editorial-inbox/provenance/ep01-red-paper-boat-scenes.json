@@ -1,0 +1,50 @@
+{
+  "schemaVersion": 1,
+  "episodeId": "ep01-red-paper-boat",
+  "seriesId": "pippa-and-bramble",
+  "seriesBible": "factory/series/pippa-and-bramble.json",
+  "title": "Pippa & Bramble | The Red Paper Boat of Willow Creek",
+  "license": "original-storybox",
+  "originalIpAttestation": {
+    "containsChildPhoto": false,
+    "livingArtistImitation": false,
+    "thirdPartyFranchise": false,
+    "privateFamilyData": false
+  },
+  "visualBible": "Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks.",
+  "acts": [
+    {
+      "act": 1,
+      "timestamp": "00:00",
+      "title": "Morning Kitchen & The Red Paper Boat"
+    },
+    {
+      "act": 2,
+      "timestamp": "02:58",
+      "title": "Following the Rainy Woodland Stream"
+    },
+    {
+      "act": 3,
+      "timestamp": "06:03",
+      "title": "The Sunlit Meadow & Mossy Stone Bridge"
+    },
+    {
+      "act": 4,
+      "timestamp": "09:03",
+      "title": "Twilight Lantern Pond & Bedtime Home"
+    }
+  ],
+  "productionModels": {
+    "pipeline": "scripts/build_youtube_episode.py",
+    "providerRoute": "OpenRouter",
+    "imageModel": "google/gemini-2.5-flash-image",
+    "resolution": "1920x1080",
+    "runtimeLabel": "12:08"
+  },
+  "mediaIntegrity": {
+    "videoSha256": "e9c4735712d305099739dbc40bbdd463137fb868287d597055e2d2fe61595e49",
+    "captionsSha256": "4c7fb4b989839ccf913323b40ffadadc37d88a85327942cc4de36006990d2cb8",
+    "thumbnailDataUrlSha256": "115824d89348a0378684e6d9c6cbace53a836c5bf10aac73484939ccf8962193"
+  },
+  "generatedAt": "2026-12-28T16:00:00.000Z"
+}

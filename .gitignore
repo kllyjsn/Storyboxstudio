@@ -8,4 +8,6 @@ __pycache__/
 node_modules/
 data/*
 !data/.gitkeep
+!data/editorial-inbox/
+!data/editorial-inbox/**
 factory/output/
