@@ -6099,6 +6099,21 @@ function isContentAddressedHttpsUrl(value, hash) {
   }
 }
 
+function renderEditorialProvenanceSource(value) {
+  const label = escapeHtml(value || "No source record");
+  try {
+    const parsed = new URL(value);
+    if (
+      parsed.protocol === "https:" &&
+      !parsed.username &&
+      !parsed.password
+    ) {
+      return `<a class="editorial-provenance-source" href="${label}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    }
+  } catch {}
+  return `<span class="editorial-provenance-source">${label}</span>`;
+}
+
 function renderEditorialInbox(data) {
   const list = $("#editorial-inbox-list");
   if (!list) return;
@@ -6152,12 +6167,15 @@ function renderEditorialInbox(data) {
         item.sceneProvenance?.sourceRecord,
         sceneHash
       );
+      const deliverableArtBound =
+        Boolean(item.deliverableArtProvenance && deliverableHash) &&
+        item.deliverableArtProvenance.contentHash === deliverableHash;
       const missingReviewAsset =
         videoTypes.has(item.contentType)
           ? !videoBound || !captionsBound || !sceneSourceBound
           : item.videoUrl
             ? !videoBound
-            : !deliverableBound;
+            : !deliverableBound || !deliverableArtBound;
       const clearances = item.trustClearances || {};
       const missingTrustClearance =
         clearances.moderation !== true ||
@@ -6201,6 +6219,7 @@ function renderEditorialInbox(data) {
             item.qualityRubric ||
             item.artProvenance ||
             item.sceneProvenance ||
+            item.deliverableArtProvenance ||
             item.mediaIntegrity
               ? `<details class="editorial-details">
                   <summary>Director’s brief</summary>
@@ -6210,8 +6229,10 @@ function renderEditorialInbox(data) {
                   ${item.qualityRubric ? `<p><strong>Director preflight rubric:</strong> ${escapeHtml(item.qualityRubric)}</p>` : ""}
                   ${
                     item.artProvenance
-                      ? `<p><strong>Art provenance:</strong> ${escapeHtml(item.artProvenance.model || "Unknown model")} · ${escapeHtml(
-                          item.artProvenance.sourceRecord || "No source record"
+                      ? `<p><strong>Art provenance:</strong> ${escapeHtml(
+                          item.artProvenance.model || "Unknown model"
+                        )}</p><p><strong>Art source:</strong> ${renderEditorialProvenanceSource(
+                          item.artProvenance.sourceRecord
                         )}</p><p><strong>Rights:</strong> ${escapeHtml(
                           item.artProvenance.license || "Unspecified"
                         )} · ${escapeHtml(item.artProvenance.rightsRecord || "No rights record")}</p><p class="editorial-preserve-lines">${escapeHtml(
@@ -6223,8 +6244,8 @@ function renderEditorialInbox(data) {
                     item.sceneProvenance
                       ? `<p><strong>Scene provenance:</strong> ${escapeHtml(
                           item.sceneProvenance.model || "Unknown model"
-                        )} · ${escapeHtml(
-                          item.sceneProvenance.sourceRecord || "No source record"
+                        )}</p><p><strong>Scene manifest:</strong> ${renderEditorialProvenanceSource(
+                          item.sceneProvenance.sourceRecord
                         )}</p><p><strong>Scene rights:</strong> ${escapeHtml(
                           item.sceneProvenance.license || "Unspecified"
                         )} · ${escapeHtml(
@@ -6235,6 +6256,21 @@ function renderEditorialInbox(data) {
                           item.sceneProvenance.prompt || ""
                         )}</p><p class="editorial-preserve-lines"><strong>Scene generation settings:</strong> ${escapeHtml(
                           item.sceneProvenance.generationSettings || ""
+                        )}</p>`
+                      : ""
+                  }
+                  ${
+                    item.deliverableArtProvenance
+                      ? `<p><strong>Deliverable visual provenance:</strong> ${escapeHtml(
+                          item.deliverableArtProvenance.model || "Unknown model"
+                        )}</p><p><strong>Deliverable visual source:</strong> ${renderEditorialProvenanceSource(
+                          item.deliverableArtProvenance.sourceRecord
+                        )}</p><p><strong>Deliverable visual rights:</strong> ${escapeHtml(
+                          item.deliverableArtProvenance.license || "Unspecified"
+                        )} · ${escapeHtml(
+                          item.deliverableArtProvenance.rightsRecord || "No rights record"
+                        )}</p><p class="editorial-preserve-lines">${escapeHtml(
+                          item.deliverableArtProvenance.prompt || ""
                         )}</p>`
                       : ""
                   }

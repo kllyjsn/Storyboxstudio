@@ -1568,6 +1568,11 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   font: inherit;
 }
 
+.editorial-provenance-source {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 .editorial-review-row {
   display: flex;
   align-items: center;

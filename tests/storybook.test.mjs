@@ -320,6 +320,18 @@ test("editorial approval requires inspectable deliverables and captions for film
   const videoHash = "c".repeat(64);
   const captionsHash = "d".repeat(64);
   const deliverableHash = "e".repeat(64);
+  const deliverableArtProvenance = {
+    model: "Storybox human editorial",
+    prompt: "Original diagrams and typography for this lesson.",
+    sourceRecord: "factory/lesson-visual-record.json",
+    contentHash: deliverableHash,
+    license: "original-storybox",
+    generationSettings: "Human-reviewed vector layout.",
+    rightsRecord: "factory/lesson-rights.json",
+    containsChildPhoto: false,
+    livingArtistImitation: false,
+    thirdPartyFranchise: false,
+  };
   const sceneProvenance = {
     model: "google/gemini-image",
     prompt: "Original watercolor scenes.",
@@ -395,10 +407,24 @@ test("editorial approval requires inspectable deliverables and captions for film
         contentType: "lesson",
         deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
         mediaIntegrity: { deliverableSha256: deliverableHash },
+        deliverableArtProvenance,
       },
       "approved",
       cleared
     )
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "lesson",
+          deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
+          mediaIntegrity: { deliverableSha256: deliverableHash },
+        },
+        "approved",
+        cleared
+      ),
+    /Visual provenance/
   );
   assert.throws(
     () =>
@@ -633,6 +659,8 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(appSource, /aria-pressed=/);
   assert.match(appSource, /isContentAddressedHttpsUrl/);
   assert.match(appSource, /Scene generation settings:/);
+  assert.match(appSource, /renderEditorialProvenanceSource/);
+  assert.match(appSource, /deliverableArtBound/);
   assert.match(endpointSource, /verifyDirectorBearerToken/);
   assert.match(endpointSource, /isYouTubeFactoryAdmin/);
   assert.match(endpointSource, /allowDirectorToken = method === "POST"/);
@@ -643,11 +671,15 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(submitSource, /--confirm-no-child-photo/);
   assert.match(submitSource, /--scene-provenance-file/);
   assert.match(submitSource, /--scene-manifest-url/);
+  assert.match(submitSource, /--deliverable-art-provenance-file/);
   assert.match(submitSource, /scene_record\["scene_provenance"\]/);
+  assert.match(submitSource, /factory scene manifest does not match the submitted video/);
   assert.match(submitSource, /--submission-id requires --id/);
   assert.match(submitSource, /default=None/);
   assert.match(factorySource, /"scene_assets": scene_assets/);
   assert.match(factorySource, /"scene_provenance": \{/);
+  assert.match(factorySource, /"video_sha256": file_sha256\(final_video\)/);
+  assert.match(factorySource, /"generation": json\.loads/);
 });
 
 test("approval starts missing media automatically and generation uses branded book art", () => {

@@ -262,6 +262,10 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     input.sceneProvenance !== undefined
       ? sanitizeArtProvenance(input.sceneProvenance)
       : existing?.sceneProvenance || null;
+  const deliverableArtProvenance =
+    input.deliverableArtProvenance !== undefined
+      ? sanitizeArtProvenance(input.deliverableArtProvenance)
+      : existing?.deliverableArtProvenance || null;
   if (thumbnailDataUrl && !artProvenance) {
     throw new Error(
       "Thumbnail art requires provenance with model, prompt, and sourceRecord."
@@ -294,6 +298,7 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     thumbnailDataUrl,
     artProvenance,
     sceneProvenance,
+    deliverableArtProvenance,
     mediaIntegrity: sanitizeMediaIntegrity(input.mediaIntegrity, existing?.mediaIntegrity),
     videoUrl:
       input.videoUrl !== undefined
@@ -464,6 +469,16 @@ export function validateEditorialApproval(item, status, trustClearances = {}) {
     : item.mediaIntegrity?.deliverableSha256;
   if (!urlBindsHash(mediaUrl, mediaHash)) {
     throw new Error("A content-addressed deliverable hash is required before approval.");
+  }
+  if (
+    item.deliverableUrl &&
+    (!item.deliverableArtProvenance ||
+      item.deliverableArtProvenance.contentHash !==
+        item.mediaIntegrity?.deliverableSha256)
+  ) {
+    throw new Error(
+      "Visual provenance bound to the finished deliverable is required before approval."
+    );
   }
 }
 
