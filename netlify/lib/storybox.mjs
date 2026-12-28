@@ -619,9 +619,10 @@ export async function openrouterStory(prompt) {
   if (boundedChapters.length === 0) {
     throw new Error("The story came back incomplete. Please try again.");
   }
-  const learningGuide = sanitizeLearningGuide(story.learning_guide);
+  const { learning_guide: rawGuide, ...rest } = story;
+  const learningGuide = sanitizeLearningGuide(rawGuide);
   return {
-    ...story,
+    ...rest,
     title: cleanText(story.title, 100) || "Untitled Story",
     visual_bible: cleanText(story.visual_bible, 600),
     ...(learningGuide ? { learning_guide: learningGuide } : {}),
