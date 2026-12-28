@@ -21,9 +21,15 @@ import {
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
 import {
   computeEditorialCounts,
+  getEditorialInboxThumbnail,
+  listEditorialInboxItems,
+  sanitizeArtProvenance,
   sanitizeEditorialPatch,
   sanitizeEditorialSubmission,
   sanitizeHttpsUrl,
+  updateEditorialInboxItem,
+  upsertEditorialInboxItem,
+  validateEditorialApproval,
   verifyDirectorBearerToken,
 } from "../netlify/lib/editorial-inbox.mjs";
 import {
@@ -83,15 +89,18 @@ test("editorial inbox accepts broad educational content from birth onward and sa
     ageBand: "0-12m",
     learningGoal: "Notice repeating sound and color patterns.",
     qualityScore: 94,
+    qualityRubric: "Story craft 24/25; learning clarity 24/25; visual continuity 23/25; accessibility 23/25.",
     hook: "A calm first pattern film for babies and parents.",
     videoUrl: "https://cdn.example.com/pattern-parade.mp4",
     sessionUrl: "https://app.devin.ai/sessions/director-run",
+    status: "published",
   });
   assert.equal(item.id, "math-patterns-001");
   assert.equal(item.title, "The Pattern Parade");
   assert.equal(item.contentType, "math-adventure");
   assert.equal(item.ageBand, "0-12m");
   assert.equal(item.qualityScore, 94);
+  assert.match(item.qualityRubric, /learning clarity/);
   assert.equal(item.status, "inbox");
   assert.equal(sanitizeHttpsUrl("javascript:alert(1)"), "");
   assert.throws(
@@ -117,6 +126,113 @@ test("editorial inbox accepts broad educational content from birth onward and sa
   });
 });
 
+test("editorial thumbnails require provenance and stay out of list responses", async () => {
+  const records = new Map();
+  const store = {
+    async get(key) {
+      return structuredClone(records.get(key) ?? null);
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async delete(key) {
+      records.delete(key);
+    },
+  };
+  const tinyPng = `data:image/png;base64,${Buffer.from("thumbnail").toString("base64")}`;
+  assert.equal(sanitizeArtProvenance({ model: "x", prompt: "", sourceRecord: "manifest.json" }), null);
+  await assert.rejects(
+    () =>
+      upsertEditorialInboxItem(
+        { id: "missing-provenance", title: "Missing provenance", thumbnailDataUrl: tinyPng },
+        { store }
+      ),
+    /requires provenance/
+  );
+  await upsertEditorialInboxItem(
+    {
+      id: "pattern-film",
+      title: "Pattern Film",
+      contentType: "story-film",
+      thumbnailDataUrl: tinyPng,
+      artProvenance: {
+        model: "google/gemini-image",
+        prompt: "A calm watercolor pattern parade.",
+        sourceRecord: "factory/output/pattern-film/manifest.json",
+      },
+      videoUrl: "https://cdn.example.com/pattern.mp4",
+      captionsUrl: "https://cdn.example.com/pattern.srt",
+    },
+    { store }
+  );
+  const listed = await listEditorialInboxItems({ store });
+  assert.equal(listed.items.length, 1);
+  assert.equal("thumbnailDataUrl" in listed.items[0], false);
+  assert.equal(listed.items[0].thumbnailUrl, "/api/editorial-inbox?thumbnail=pattern-film");
+  const thumbnail = await getEditorialInboxThumbnail("pattern-film", { store });
+  assert.equal(thumbnail.contentType, "image/png");
+  assert.equal(thumbnail.body.toString(), "thumbnail");
+
+  const reviewed = await updateEditorialInboxItem(
+    "pattern-film",
+    { status: "approved", rating: 5, editorNote: "Ship it." },
+    { store }
+  );
+  assert.equal(reviewed.item.status, "approved");
+  assert.equal(reviewed.item.rating, 5);
+  await upsertEditorialInboxItem(
+    {
+      id: "pattern-film",
+      title: "Pattern Film, revised",
+      hook: "A clearer opening.",
+    },
+    { store }
+  );
+  const afterRevision = await listEditorialInboxItems({ store });
+  assert.equal(afterRevision.items[0].title, "Pattern Film, revised");
+  assert.equal(afterRevision.items[0].status, "approved");
+  assert.equal(afterRevision.items[0].editorNote, "Ship it.");
+  assert.equal(afterRevision.items[0].videoUrl, "https://cdn.example.com/pattern.mp4");
+
+  records.set(
+    "items-index",
+    Array.from({ length: 120 }, (_, index) => `existing-${index}`)
+  );
+  await assert.rejects(
+    () => upsertEditorialInboxItem({ id: "overflow", title: "Overflow" }, { store }),
+    /Inbox is full/
+  );
+});
+
+test("editorial approval requires inspectable deliverables and captions for films", () => {
+  assert.throws(
+    () => validateEditorialApproval({ contentType: "story-film" }, "approved"),
+    /video is required/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        { contentType: "story-film", videoUrl: "https://cdn.example.com/video.mp4" },
+        "published"
+      ),
+    /Captions are required/
+  );
+  assert.doesNotThrow(() =>
+    validateEditorialApproval(
+      {
+        contentType: "story-film",
+        videoUrl: "https://cdn.example.com/video.mp4",
+        captionsUrl: "https://cdn.example.com/video.srt",
+      },
+      "approved"
+    )
+  );
+  assert.throws(
+    () => validateEditorialApproval({ contentType: "lesson" }, "approved"),
+    /reviewable deliverable/
+  );
+});
+
 test("director Editorial Inbox submissions require an exact bearer secret", () => {
   const request = (token) => ({
     headers: new Headers(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -133,6 +249,10 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
     new URL("../netlify/functions/editorial-inbox.mjs", import.meta.url),
     "utf8"
   );
+  const submitSource = fs.readFileSync(
+    new URL("../scripts/submit_editorial_inbox.py", import.meta.url),
+    "utf8"
+  );
   assert.match(htmlSource, /id="editorial-inbox-list"/);
   assert.match(htmlSource, /data-editorial-filter="inbox"/);
   assert.match(htmlSource, /educational media from birth onward/);
@@ -141,8 +261,14 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(appSource, /data-editorial-action="approved"/);
   assert.match(appSource, /data-editorial-action="revisions"/);
   assert.doesNotMatch(appSource, /data-editorial-action="publish-now"/);
+  assert.match(appSource, /Director preflight/);
+  assert.match(appSource, /Review captions/);
+  assert.match(appSource, /event\.key !== "ArrowRight"/);
   assert.match(endpointSource, /verifyDirectorBearerToken/);
   assert.match(endpointSource, /isYouTubeFactoryAdmin/);
+  assert.match(endpointSource, /allowDirectorToken = method === "POST"/);
+  assert.match(submitSource, /endpoint\.scheme != "https"/);
+  assert.match(submitSource, /--art-source-record/);
 });
 
 test("approval starts missing media automatically and generation uses branded book art", () => {
