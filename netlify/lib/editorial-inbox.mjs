@@ -1005,9 +1005,32 @@ export async function upsertEditorialInboxItem(
 ) {
   const store = getEditorialStore(overrideStore);
   const requestedId = sanitizeEditorialId(payload?.id || "");
+  const blobExisting = requestedId
+    ? await store.get(`item/${requestedId}`, { type: "json" }).catch(() => null)
+    : null;
   const existing = requestedId
     ? await resolveEditorialItem(store, requestedId, { gitInboxDir, gitItems })
     : null;
+  if (blobExisting && existing && existing.gitBacked) {
+    const candidateFromBlob = sanitizeEditorialSubmission(payload, blobExisting);
+    const sameSubmission =
+      Boolean(candidateFromBlob.submissionId) &&
+      candidateFromBlob.submissionId === blobExisting.submissionId;
+    const sameContent =
+      Boolean(candidateFromBlob.contentDigest) &&
+      candidateFromBlob.contentDigest === blobExisting.contentDigest;
+    if (sameSubmission || sameContent) {
+      const { counts } = await listEditorialInboxItems({ store, gitInboxDir, gitItems });
+      const review = await store
+        .get(`review/${existing.id}/${existing.revisionId}`, { type: "json" })
+        .catch(() => null);
+      return {
+        item: mergeEditorialReview(existing, review),
+        counts,
+        created: false,
+      };
+    }
+  }
   const existingIsDeleted = existing
     ? await isDeletedRevision(store, requestedId, existing.revisionId)
     : false;

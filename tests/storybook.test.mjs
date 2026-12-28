@@ -3431,6 +3431,7 @@ test("Git-backed Editorial Inbox loads Day 1 in inbox state and layers Netlify B
     listEditorialInboxItems,
     loadGitEditorialInboxItems,
     sanitizeGitEditorialItem,
+    upsertEditorialInboxItem,
   } = await import("../netlify/lib/editorial-inbox.mjs");
   const { handleEditorialInboxRequest } = await import(
     "../netlify/functions/editorial-inbox.mjs"
@@ -3748,6 +3749,38 @@ test("Git-backed Editorial Inbox loads Day 1 in inbox state and layers Netlify B
   });
   assert.equal(newerGitList.items.length, 1);
   assert.equal(newerGitList.items[0].title, "Newer Git Cut");
+
+  // Retrying the superseded Director Blob delivery does not overwrite or hide the newer Git revision
+  await collisionStore.setJSON("item/ep02-collision", {
+    id: "ep02-collision",
+    submissionId: "dir-sub-old-1",
+    revisionId: "blob-old-rev",
+    title: "Director Older Blob Cut",
+    ageBand: "4-5",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const retryResult = await upsertEditorialInboxItem(
+    {
+      id: "ep02-collision",
+      submissionId: "dir-sub-old-1",
+      title: "Director Older Blob Cut",
+      ageBand: "4-5",
+    },
+    {
+      store: collisionStore,
+      gitItems: [
+        {
+          id: "ep02-collision",
+          title: "Newer Git Cut",
+          ageBand: "4-5",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+        },
+      ],
+    }
+  );
+  assert.equal(retryResult.item.title, "Newer Git Cut");
+  assert.equal(retryResult.created, false);
 
   // If the Blob submission is newer but deleted, the non-deleted Git revision is surfaced
   await collisionStore.setJSON("item/ep02-collision", {
