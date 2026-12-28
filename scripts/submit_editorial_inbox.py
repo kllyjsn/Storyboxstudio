@@ -9,7 +9,12 @@ Usage:
     --hook "Pippa folds a bright red paper boat and guides a lost hedgehog family home." \
     --runtime "10:12" \
     --thumbnail ./factory/output/ep01/thumbnail.jpg \
-    --video-url "https://..."
+    --video-url "https://..." --video-file ./factory/output/ep01/episode_1080p.mp4
+
+  STORYBOX_DIRECTOR_INBOX_TOKEN=... python3 scripts/submit_editorial_inbox.py \
+    --media-only --id ep01-red-paper-boat \
+    --video-file ./factory/output/ep01/episode_1080p.mp4 \
+    --captions-file ./factory/output/ep01/episode.srt
 """
 
 from __future__ import annotations
@@ -27,6 +32,7 @@ from pathlib import Path
 
 DEFAULT_ENDPOINT = "https://storybox-studio.netlify.app/api/editorial-inbox"
 MAX_THUMBNAIL_BYTES = 320_000
+MEDIA_CHUNK_SIZE = 4 * 1024 * 1024
 
 
 def load_thumbnail_data_url(path_str: str) -> str:
@@ -80,10 +86,54 @@ def require_content_addressed_url(url: str, digest: str, label: str) -> None:
         )
 
 
+def upload_editorial_media(endpoint, token, item_id, video_file, captions_file):
+    def send(method, media, data, content_type, **params):
+        query = urllib.parse.urlencode({"media": media, "id": item_id, **params})
+        url = endpoint._replace(query=query, fragment="").geturl()
+        request = urllib.request.Request(
+            url, data=data, method=method,
+            headers={"Content-Type": content_type, "Authorization": f"Bearer {token}"},
+        )
+        with urllib.request.urlopen(request, timeout=60) as response:
+            response.read()
+
+    video = Path(video_file) if video_file else None
+    captions = Path(captions_file) if captions_file else None
+    if video and (not video.is_file() or video.suffix.lower() != ".mp4" or not video.stat().st_size):
+        raise ValueError("--video-file must be a non-empty MP4 file.")
+    if captions and (
+        not captions.is_file() or captions.suffix.lower() != ".srt"
+        or not 0 < captions.stat().st_size <= MEDIA_CHUNK_SIZE
+    ):
+        raise ValueError("--captions-file must be a non-empty SRT file of at most 4 MiB.")
+    if video:
+        digest = hashlib.sha256()
+        total_bytes = chunk_count = 0
+        with video.open("rb") as handle:
+            while chunk := handle.read(MEDIA_CHUNK_SIZE):
+                send("PUT", "video", chunk, "application/octet-stream", chunk=chunk_count)
+                digest.update(chunk)
+                total_bytes += len(chunk)
+                chunk_count += 1
+        manifest = {
+            "totalBytes": total_bytes,
+            "chunkSize": MEDIA_CHUNK_SIZE,
+            "chunkCount": chunk_count,
+            "contentType": "video/mp4",
+            "sha256": digest.hexdigest(),
+            "filename": video.name,
+        }
+        send("POST", "video-complete", json.dumps(manifest).encode("utf-8"), "application/json")
+    if captions:
+        send("PUT", "captions", captions.read_bytes(), "text/plain; charset=utf-8")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Submit a Storybox Director episode to the Editorial Inbox.")
-    parser.add_argument("--endpoint", default=os.environ.get("STORYBOX_EDITORIAL_INBOX_URL", DEFAULT_ENDPOINT))
+    parser.add_argument("--endpoint", "--api-url", default=os.environ.get("STORYBOX_EDITORIAL_INBOX_URL", DEFAULT_ENDPOINT))
     parser.add_argument("--id", default="", help="Optional stable episode id for upsert (e.g. ep01-red-paper-boat)")
+    parser.add_argument("--media-only", action="store_true", help="Upload private media without submitting metadata")
+    parser.add_argument("--upload-media", action="store_true", help="Also upload the local video and/or captions for private review")
     parser.add_argument(
         "--submission-id",
         default="",
@@ -175,6 +225,20 @@ def main() -> int:
     if endpoint.scheme != "https" or not endpoint.netloc or endpoint.username or endpoint.password:
         print("Error: --endpoint must be a credential-free https:// URL.", file=sys.stderr)
         return 1
+    if args.media_only or args.upload_media:
+        if not args.id or not (args.video_file or args.captions_file) or args.check_feedback:
+            parser.error("Media upload requires --id and --video-file and/or --captions-file, without --check-feedback.")
+    if args.media_only:
+        try:
+            upload_editorial_media(endpoint, token, args.id, args.video_file, args.captions_file)
+        except urllib.error.HTTPError as err:
+            print(f"HTTP {err.code}: {err.read().decode('utf-8', errors='replace')}", file=sys.stderr)
+            return 1
+        except (OSError, ValueError) as err:
+            print(f"Media upload failed: {err}", file=sys.stderr)
+            return 1
+        print("Private editorial media uploaded.")
+        return 0
     if args.check_feedback:
         query = urllib.parse.urlencode({"feedback": args.check_feedback})
         feedback_request = urllib.request.Request(
@@ -385,10 +449,15 @@ def main() -> int:
         with urllib.request.urlopen(req, timeout=30) as resp:
             body = resp.read().decode("utf-8")
             print(body)
-            return 0
+        if args.upload_media:
+            upload_editorial_media(endpoint, token, args.id, args.video_file, args.captions_file)
+        return 0
     except urllib.error.HTTPError as err:
         detail = err.read().decode("utf-8", errors="replace")
         print(f"HTTP {err.code}: {detail}", file=sys.stderr)
+        return 1
+    except (OSError, ValueError) as err:
+        print(f"Editorial submission failed: {err}", file=sys.stderr)
         return 1
 
 

@@ -9,6 +9,8 @@ const EDITORIAL_STORE = "storybox-editorial-inbox";
 const INDEX_KEY = "items-index";
 const MAX_INBOX_ITEMS = 120;
 const MAX_THUMBNAIL_DATA_URL_LEN = 450000;
+export const EDITORIAL_MEDIA_CHUNK_SIZE = 4 * 1024 * 1024;
+export const MAX_RANGE_BYTES = EDITORIAL_MEDIA_CHUNK_SIZE;
 const DEFAULT_GIT_TIMESTAMP = "2026-01-01T00:00:00.000Z";
 const THUMBNAIL_MIME_BY_EXT = {
   ".png": "image/png",
@@ -605,6 +607,104 @@ function getEditorialStore(overrideStore) {
   return overrideStore || getStore(EDITORIAL_STORE);
 }
 
+function videoChunkKey(id, index) {
+  return `media/${id}/video/chunk-${index}`;
+}
+
+function videoManifestKey(id) {
+  return `media/${id}/video/manifest.json`;
+}
+
+function captionsKey(id) {
+  return `media/${id}/captions.srt`;
+}
+
+export async function putEditorialVideoChunk(id, index, bytes, { store } = {}) {
+  await getEditorialStore(store).set(videoChunkKey(id, index), bytes);
+}
+
+export function validateEditorialVideoManifest(value) {
+  return Boolean(
+    Number.isSafeInteger(value?.totalBytes) &&
+      value.totalBytes > 0 &&
+      value.chunkSize === EDITORIAL_MEDIA_CHUNK_SIZE &&
+      value.chunkCount === Math.ceil(value.totalBytes / value.chunkSize) &&
+      value.contentType === "video/mp4" &&
+      typeof value.sha256 === "string" &&
+      /^[a-f0-9]{64}$/i.test(value.sha256) &&
+      typeof value.filename === "string" &&
+      value.filename.length <= 255 &&
+      /^[^/\\\u0000-\u001f\u007f]+\.mp4$/i.test(value.filename)
+  );
+}
+
+export async function putEditorialVideoManifest(id, value, { store } = {}) {
+  const { totalBytes, chunkSize, chunkCount, contentType, sha256, filename } = value;
+  await getEditorialStore(store).setJSON(videoManifestKey(id), {
+    totalBytes, chunkSize, chunkCount, contentType, sha256: sha256.toLowerCase(), filename,
+  });
+}
+
+export async function getEditorialVideoManifest(id, { store } = {}) {
+  const value = await getEditorialStore(store).get(videoManifestKey(id), {
+    type: "json", consistency: "strong",
+  });
+  return validateEditorialVideoManifest(value) ? value : null;
+}
+
+export async function getEditorialVideoBytes(id, manifest, start, end, { store } = {}) {
+  const { chunkSize, totalBytes } = manifest;
+  const first = Math.floor(start / chunkSize);
+  const last = Math.floor(end / chunkSize);
+  const mediaStore = getEditorialStore(store);
+  const chunks = await Promise.all(
+    Array.from({ length: last - first + 1 }, (_, offset) =>
+      mediaStore.get(videoChunkKey(id, first + offset), {
+        type: "arrayBuffer", consistency: "strong",
+      })
+    )
+  );
+  const output = new Uint8Array(end - start + 1);
+  for (const [offset, chunk] of chunks.entries()) {
+    const chunkStart = (first + offset) * chunkSize;
+    const expectedLength = Math.min(chunkSize, totalBytes - chunkStart);
+    if (chunk?.byteLength !== expectedLength) return null;
+    const sliceStart = Math.max(start - chunkStart, 0);
+    const sliceEnd = Math.min(end - chunkStart + 1, expectedLength);
+    output.set(new Uint8Array(chunk, sliceStart, sliceEnd - sliceStart), Math.max(chunkStart - start, 0));
+  }
+  return output;
+}
+
+export async function putEditorialCaptions(id, bytes, { store } = {}) {
+  const sha256 = createHash("sha256").update(new Uint8Array(bytes)).digest("hex");
+  await getEditorialStore(store).set(captionsKey(id), bytes, { metadata: { sha256 } });
+}
+
+export async function getEditorialCaptions(id, { store } = {}) {
+  return getEditorialStore(store).get(captionsKey(id), {
+    type: "arrayBuffer", consistency: "strong",
+  });
+}
+
+async function resolveHostedEditorialMedia(item, store) {
+  const [video, captions] = await Promise.all([
+    getEditorialVideoManifest(item.id, { store }).catch(() => null),
+    store.getMetadata(captionsKey(item.id), { consistency: "strong" }).catch(() => null),
+  ]);
+  const id = encodeURIComponent(item.id);
+  const matchesExpectedHash = (actual, expected) => !expected || actual === expected;
+  return {
+    ...item,
+    videoUrl: video && matchesExpectedHash(video.sha256, item.mediaIntegrity?.videoSha256)
+      ? `/api/editorial-inbox?video=${id}`
+      : item.videoUrl,
+    captionsUrl: captions && matchesExpectedHash(captions.metadata?.sha256, item.mediaIntegrity?.captionsSha256)
+      ? `/api/editorial-inbox?captions=${id}`
+      : item.captionsUrl,
+  };
+}
+
 function isValidIsoTimestamp(value) {
   if (typeof value !== "string" || !value.trim()) return false;
   const parsed = Date.parse(value);
@@ -917,6 +1017,7 @@ export async function listEditorialInboxItems({
   store: overrideStore,
   gitInboxDir,
   gitItems,
+  resolveHostedMedia = false,
 } = {}) {
   const store = getEditorialStore(overrideStore);
   const gitMap = loadGitEditorialInboxItems({ gitInboxDir, gitItems });
@@ -951,7 +1052,13 @@ export async function listEditorialInboxItems({
       ? allItems.filter((item) => item.status === normalizedFilter)
       : allItems;
 
-  return { items, counts, total: allItems.length };
+  return {
+    items: resolveHostedMedia
+      ? await Promise.all(items.map((item) => resolveHostedEditorialMedia(item, store)))
+      : items,
+    counts,
+    total: allItems.length,
+  };
 }
 
 export async function getEditorialInboxThumbnail(

@@ -721,6 +721,8 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.doesNotMatch(appSource, /data-editorial-action="publish-now"/);
   assert.match(appSource, /Director preflight/);
   assert.match(appSource, /Review captions/);
+  assert.match(appSource, /item\.videoUrl === `\/api\/editorial-inbox\?video=/);
+  assert.match(appSource, /item\.captionsUrl === `\/api\/editorial-inbox\?captions=/);
   assert.match(appSource, /Trust clearance/);
   assert.match(appSource, /item\.qualityRubric \|\|/);
   assert.match(appSource, /event\.key !== "ArrowRight"/);
@@ -3514,6 +3516,9 @@ test("Git-backed Editorial Inbox loads Day 1 in inbox state and layers Netlify B
     async get(key) {
       return records.has(key) ? structuredClone(records.get(key)) : null;
     },
+    async getMetadata() {
+      return null;
+    },
     async setJSON(key, value) {
       records.set(key, structuredClone(value));
     },
@@ -3812,4 +3817,192 @@ test("Git-backed Editorial Inbox loads Day 1 in inbox state and layers Netlify B
   // netlify.toml bundles data/editorial-inbox/** for Netlify Functions
   const netlifyToml = fs.readFileSync(new URL("../netlify.toml", import.meta.url), "utf8");
   assert.match(netlifyToml, /included_files\s*=\s*\["data\/editorial-inbox\/\*\*"\]/);
+});
+
+test("editorial media playback requires the WorkOS admin and uploads require a Director bearer token", async () => {
+  const { handleEditorialInboxRequest } = await import("../netlify/functions/editorial-inbox.mjs");
+  const token = "editorial-media-director-test-token";
+  const deps = {
+    authEnabled: () => true,
+    requireUser: async (request) => request.headers.has("cookie")
+      ? { user: { email: "parent@example.test" } }
+      : { error: true },
+    directorToken: token,
+  };
+  const request = (query, init) =>
+    handleEditorialInboxRequest(new Request(`https://storybox.test/api/editorial-inbox?${query}`, init), deps);
+  for (const query of ["video=episode", "captions=episode"]) {
+    for (const method of ["GET", "HEAD"]) {
+      assert.equal((await request(query, { method })).status, 401);
+      assert.equal((await request(query, { method, headers: { Cookie: "session=parent" } })).status, 403);
+    }
+    assert.equal((await request(`${query}&feedback=episode`, {
+      headers: { Authorization: `Bearer ${token}` },
+    })).status, 401);
+  }
+  for (const [method, media] of [["PUT", "video&chunk=0"], ["PUT", "captions"], ["POST", "video-complete"]]) {
+    for (const headers of [{}, { Authorization: "Bearer wrong-director-token" }]) {
+      assert.equal((await request(`media=${media}&id=episode`, { method, headers })).status, 401);
+    }
+  }
+});
+
+test("editorial hosted video supports bounded ranges and hosted captions stay in the admin view", async () => {
+  const { createHash } = await import("node:crypto");
+  const { handleEditorialInboxRequest } = await import("../netlify/functions/editorial-inbox.mjs");
+  const { EDITORIAL_MEDIA_CHUNK_SIZE, loadGitEditorialInboxItems } = await import("../netlify/lib/editorial-inbox.mjs");
+  const chunkSize = EDITORIAL_MEDIA_CHUNK_SIZE;
+  const token = "editorial-media-director-test-token";
+  const id = "hosted-episode";
+  const firstChunk = new Uint8Array(chunkSize).fill(17);
+  const lastChunk = Uint8Array.of(21, 22, 23, 24);
+  const captions = new TextEncoder().encode("1\n00:00:00,000 --> 00:00:02,000\nStory time.\n");
+  const digest = (...parts) => {
+    const hash = createHash("sha256");
+    for (const part of parts) hash.update(part);
+    return hash.digest("hex");
+  };
+  const videoSha256 = digest(firstChunk, lastChunk);
+  const captionsSha256 = digest(captions);
+  const videoUrl = `https://example.test/episode-${videoSha256.slice(0, 16)}.mp4`;
+  const captionsUrl = `https://example.test/episode-${captionsSha256.slice(0, 16)}.srt`;
+  const gitItems = [{
+    id, title: "Hosted episode", contentType: "story-film", ageBand: "4-5", videoUrl, captionsUrl,
+    mediaIntegrity: { videoSha256, captionsSha256 },
+  }];
+  const seed = loadGitEditorialInboxItems({ gitItems, strict: true }).get(id);
+  const reviewKey = `review/${id}/${seed.revisionId}`;
+  const review = { revisionId: seed.revisionId, status: "inbox", editorNote: "Keep this note." };
+  const records = new Map([[reviewKey, review]]);
+  const metadata = new Map();
+  const chunkReads = [];
+  const store = {
+    async get(key) {
+      if (key.includes("/chunk-")) chunkReads.push(key.split("/").at(-1));
+      return structuredClone(records.get(key) ?? null);
+    },
+    async getMetadata(key) {
+      return metadata.has(key) ? { metadata: metadata.get(key) } : null;
+    },
+    async set(key, bytes, options) {
+      records.set(key, structuredClone(bytes));
+      if (options?.metadata) metadata.set(key, options.metadata);
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async list({ prefix = "" } = {}) {
+      return { blobs: [...records.keys()].filter((key) => key.startsWith(prefix)).map((key) => ({ key })) };
+    },
+  };
+  const deps = {
+    authEnabled: () => true,
+    requireUser: async () => ({ user: { email: "kllyjsn@gmail.com" } }),
+    directorToken: token,
+    store,
+    gitItems,
+  };
+  const request = (query, init) =>
+    handleEditorialInboxRequest(new Request(`https://storybox.test/api/editorial-inbox?${query}`, init), deps);
+  const upload = (query, body, method = "PUT", itemId = id) => request(`media=${query}&id=${itemId}`, {
+    method, body, headers: { Authorization: `Bearer ${token}` },
+  });
+  const uploadVideoManifest = (manifest, itemId) =>
+    upload("video-complete", JSON.stringify(manifest), "POST", itemId);
+  const video = (range, method = "GET", itemId = id) =>
+    request(`video=${itemId}`, { method, headers: range === undefined ? {} : { Range: range } });
+
+  const before = (await (await request("status=inbox")).json()).items[0];
+  assert.equal(before.videoUrl, videoUrl);
+  assert.equal(before.captionsUrl, captionsUrl);
+  assert.equal((await video(undefined, "HEAD")).status, 404);
+  assert.equal((await request(`captions=${id}`)).status, 404);
+  assert.equal((await upload("video", firstChunk)).status, 400);
+  assert.equal((await upload("video&chunk=0", new Uint8Array(chunkSize + 1))).status, 413);
+  assert.equal((await upload("captions", new Uint8Array())).status, 400);
+  assert.equal((await upload("video&chunk=0", firstChunk)).status, 200);
+  assert.equal((await upload("video&chunk=1", lastChunk)).status, 200);
+  const totalBytes = chunkSize + lastChunk.length;
+  const manifest = {
+    totalBytes, chunkSize, chunkCount: 2, contentType: "video/mp4",
+    sha256: videoSha256, filename: "episode.mp4",
+  };
+  assert.equal((await uploadVideoManifest({ ...manifest, chunkCount: 1 })).status, 400);
+  assert.equal((await uploadVideoManifest(manifest)).status, 200);
+
+  const head = await video(undefined, "HEAD");
+  assert.equal(head.status, 200);
+  assert.equal(head.headers.get("Content-Type"), "video/mp4");
+  assert.equal(head.headers.get("Accept-Ranges"), "bytes");
+  assert.equal(head.headers.get("Content-Length"), String(totalBytes));
+  assert.equal(head.headers.get("Cache-Control"), "private, no-store");
+  assert.equal(head.body, null);
+  assert.deepEqual(chunkReads, []);
+
+  async function assertRange(range, start, end, expectedChunks) {
+    const response = await video(range);
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get("Content-Length"), String(end - start + 1));
+    assert.equal(response.headers.get("Content-Range"), `bytes ${start}-${end}/${totalBytes}`);
+    assert.equal(response.headers.get("Accept-Ranges"), "bytes");
+    assert.equal(response.headers.get("Content-Type"), "video/mp4");
+    assert.equal(response.headers.get("Cache-Control"), "private, no-store");
+    assert.deepEqual(chunkReads.splice(0).sort(), expectedChunks);
+    return new Uint8Array(await response.arrayBuffer());
+  }
+  assert.deepEqual(await assertRange("bytes=0-1", 0, 1, ["chunk-0"]), Uint8Array.of(17, 17));
+  assert.deepEqual(
+    await assertRange(`bytes=${chunkSize - 2}-${chunkSize + 1}`, chunkSize - 2, chunkSize + 1, ["chunk-0", "chunk-1"]),
+    Uint8Array.of(17, 17, 21, 22)
+  );
+  const capped = await assertRange("bytes=1-", 1, chunkSize, ["chunk-0", "chunk-1"]);
+  assert.equal(capped[0], 17);
+  assert.equal(capped.at(-1), 21);
+  assert.deepEqual(await assertRange("bytes=-2", totalBytes - 2, totalBytes - 1, ["chunk-1"]), Uint8Array.of(23, 24));
+  assert.deepEqual(await assertRange(undefined, 0, chunkSize - 1, ["chunk-0"]), firstChunk);
+  for (const invalid of ["bytes=-0", "bytes=4-3", "bytes=abc", `bytes=${totalBytes}-`, "bytes=0-1,5-7"]) {
+    const response = await video(invalid);
+    assert.equal(response.status, 416);
+    assert.equal(response.headers.get("Content-Range"), `bytes */${totalBytes}`);
+    assert.deepEqual(chunkReads, []);
+  }
+
+  const shortId = "short-episode";
+  assert.equal((await upload("video&chunk=0", lastChunk, "PUT", shortId)).status, 200);
+  assert.equal((await uploadVideoManifest({
+    ...manifest, totalBytes: lastChunk.length, chunkCount: 1, sha256: digest(lastChunk),
+  }, shortId)).status, 200);
+  const short = await video(undefined, "GET", shortId);
+  assert.equal(short.status, 200);
+  assert.equal(short.headers.get("Content-Range"), null);
+  assert.deepEqual(new Uint8Array(await short.arrayBuffer()), lastChunk);
+
+  assert.equal((await upload("captions", captions)).status, 200);
+  const captionRes = await request(`captions=${id}`);
+  assert.equal(captionRes.status, 200);
+  assert.equal(captionRes.headers.get("Content-Type"), "text/plain; charset=utf-8");
+  assert.equal(captionRes.headers.get("Cache-Control"), "private, no-store");
+  assert.deepEqual(new Uint8Array(await captionRes.arrayBuffer()), captions);
+  const captionHead = await request(`captions=${id}`, { method: "HEAD" });
+  assert.equal(captionHead.status, 200);
+  assert.equal(captionHead.headers.get("Content-Length"), String(captions.length));
+  assert.equal(captionHead.body, null);
+
+  const after = (await (await request("status=inbox")).json()).items[0];
+  assert.equal(after.videoUrl, `/api/editorial-inbox?video=${id}`);
+  assert.equal(after.captionsUrl, `/api/editorial-inbox?captions=${id}`);
+  assert.equal(after.revisionId, before.revisionId);
+  assert.equal(after.editorNote, before.editorNote);
+  assert.deepEqual(records.get(reviewKey), review);
+  const { listEditorialInboxItems } = await import("../netlify/lib/editorial-inbox.mjs");
+  const unmodified = (await listEditorialInboxItems({ store, gitItems })).items[0];
+  assert.equal(unmodified.videoUrl, videoUrl);
+  assert.equal(unmodified.captionsUrl, captionsUrl);
+  const { handleLearnRequest } = await import("../netlify/functions/learn.mjs");
+  const publicResponse = await handleLearnRequest(new Request("https://storybox.test/api/learn"), { store, gitItems });
+  assert.deepEqual((await publicResponse.json()).items, []);
+
+  assert.equal((await upload("captions", Uint8Array.of(88))).status, 200);
+  const mismatched = (await (await request("status=inbox")).json()).items[0];
+  assert.equal(mismatched.captionsUrl, captionsUrl);
 });
