@@ -25,6 +25,7 @@ const STORY_MODEL = process.env.STORY_MODEL || "google/gemini-3.8-flash";
 const TTS_MODEL = process.env.TTS_MODEL || "google/gemini-3.8-flash-lite-tts";
 const ILLUSTRATION_REVIEW_MODEL = process.env.ILLUSTRATION_REVIEW_MODEL || "openai/gpt-5.4-nano";
 export const IMAGE_MODEL = process.env.IMAGE_MODEL || "google/gemini-nano-banana-3";
+export const OPENROUTER_PROVIDER = Object.freeze({ data_collection: "deny", zdr: true, allow_fallbacks: false });
 const ILLUSTRATION_RATE_LIMIT_MAX =
   Number.parseInt(process.env.ILLUSTRATION_RATE_LIMIT_MAX || "48", 10) || 48;
 const ALLOWED_IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -127,18 +128,27 @@ const OPENAI_STORY_CHAPTER_SCHEMA = {
 };
 
 const requestTimes = new Map();
+const localApprovalSecret = crypto.randomBytes(32);
 
 export function getOpenRouterKey() {
   return (process.env.OPENROUTER_API_KEY || "").trim();
 }
 
 function getApprovalSecret() {
-  const explicit = (process.env.APPROVAL_SECRET || "").trim();
-  if (explicit) {
-    return Buffer.from(explicit, "utf8");
+  const explicit = Buffer.from((process.env.APPROVAL_SECRET || "").trim(), "utf8");
+  if (explicit.length >= 32) return explicit;
+  const modes = ["STORYBOX_ENV", "FLASK_ENV", "ENV", "NODE_ENV"]
+    .map((name) => (process.env[name] || "").trim().toLowerCase()).filter(Boolean);
+  const deployed = ["NETLIFY", "SITE_ID", "CONTEXT", "FLY_APP_NAME", "RENDER", "RAILWAY_ENVIRONMENT", "DYNO", "K_SERVICE"]
+    .some((name) => process.env[name]);
+  if (!deployed && modes.length && modes.every((mode) => ["local", "dev", "development", "test"].includes(mode))) {
+    return localApprovalSecret;
   }
-  const seed = (process.env.SITE_ID || "").trim() || "storybox-netlify-demo-approval-secret";
-  return crypto.createHash("sha256").update(`storybox-approval:${seed}`).digest();
+  return null;
+}
+
+export function approvalAvailable() {
+  return getApprovalSecret() !== null;
 }
 
 export function jsonResponse(data, status = 200) {
@@ -156,11 +166,7 @@ export async function checkRateLimit(
   context,
   { bucketName = "default", max = RATE_LIMIT_MAX } = {}
 ) {
-  const ip =
-    context?.ip ||
-    (req.headers.get("x-nf-client-connection-ip") || "").trim() ||
-    (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() ||
-    "unknown";
+  const ip = context?.ip || "unknown";
   const key = `${bucketName}:${ip}`;
   const now = Date.now();
   const bucket = (requestTimes.get(key) || []).filter((ts) => ts >= now - RATE_LIMIT_WINDOW_MS);
@@ -273,7 +279,9 @@ function base64UrlDecode(str) {
 }
 
 function approvalSignature(payloadStr) {
-  const digest = crypto.createHmac("sha256", getApprovalSecret()).update(payloadStr, "ascii").digest();
+  const secret = getApprovalSecret();
+  if (!secret) throw new Error("Parent approval is unavailable.");
+  const digest = crypto.createHmac("sha256", secret).update(payloadStr, "ascii").digest();
   return base64UrlEncode(digest);
 }
 
@@ -292,7 +300,7 @@ export function issueApprovalToken(digest, issuedAt) {
 }
 
 export function verifyApprovalToken(token, digest) {
-  if (typeof token !== "string" || token.length === 0 || token.length > 512) {
+  if (!approvalAvailable() || typeof token !== "string" || token.length === 0 || token.length > 512) {
     return false;
   }
   const parts = token.split(".");
@@ -565,9 +573,11 @@ export function parseModelJsonObject(raw) {
 async function openrouterStructuredJson(prompt, schema, name, maxTokens) {
   const response = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
     method: "POST",
+    redirect: "error",
     headers: openrouterHeaders(),
     body: JSON.stringify({
       model: STORY_MODEL,
+      provider: OPENROUTER_PROVIDER,
       messages: [
         {
           role: "system",
@@ -906,9 +916,11 @@ export async function openrouterIllustration(
     try {
       const mmResponse = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
         method: "POST",
+        redirect: "error",
         headers: openrouterHeaders(),
         body: JSON.stringify({
           model: IMAGE_MODEL,
+          provider: OPENROUTER_PROVIDER,
           modalities: ["image", "text"],
           image_config: { aspect_ratio: "16:9" },
           messages: [{ role: "user", content: contentParts }],
@@ -933,15 +945,17 @@ export async function openrouterIllustration(
       console.warn("OpenRouter multimodal consistency illustration fell back to text-only:", mmResponse.status);
     } catch (err) {
       if (String(err?.message || "").includes("OPENROUTER_API_KEY")) throw err;
-      console.warn("OpenRouter multimodal consistency illustration error, falling back:", err?.message);
+      console.warn("OpenRouter multimodal consistency illustration request failed; trying text-only.");
     }
   }
 
   const response = await fetch(`${getOpenRouterBaseUrl()}/images`, {
     method: "POST",
+    redirect: "error",
     headers: openrouterHeaders(),
     body: JSON.stringify({
       model: IMAGE_MODEL,
+      provider: OPENROUTER_PROVIDER,
       prompt,
       aspect_ratio: "16:9",
       response_format: "b64_json",
@@ -984,9 +998,11 @@ async function requestStructuredIllustrationReview({ name, system, content, sche
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const response = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
       method: "POST",
+      redirect: "error",
       headers: openrouterHeaders(),
       body: JSON.stringify({
         model: ILLUSTRATION_REVIEW_MODEL,
+        provider: OPENROUTER_PROVIDER,
         messages: [
           { role: "system", content: `${system} Return only the required JSON object.` },
           { role: "user", content },
@@ -1119,9 +1135,11 @@ export async function openrouterAudio(transcript, voice) {
     : "Warm children's audiobook narration. Speak clearly, gently, and at a relaxed bedtime pace. Pause naturally between chapters.";
   const response = await fetch(`${getOpenRouterBaseUrl()}/audio/speech`, {
     method: "POST",
+    redirect: "error",
     headers: openrouterHeaders(),
     body: JSON.stringify({
       model: TTS_MODEL,
+      provider: OPENROUTER_PROVIDER,
       input: transcript,
       voice,
       response_format: "wav",

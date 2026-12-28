@@ -20,8 +20,10 @@ import {
   moderateIllustrationPromptInput,
   normalizeStoryForNarration,
   storyDigest,
+  approvalAvailable,
   verifyApprovalToken,
 } from "../lib/storybox.mjs";
+import { policy } from "../lib/moderation.mjs";
 
 export default async (req) => {
   if (req.method !== "POST" && req.method !== "GET") {
@@ -118,6 +120,9 @@ export default async (req) => {
 
   const visualBible = typeof body.visual_bible === "string" ? body.visual_bible : "";
   const digest = storyDigest(normalized.title, normalized.chapters, visualBible, body.learning_guide);
+  if (!approvalAvailable()) {
+    return withRefreshedSession(jsonResponse({ error: policy.approvalUnavailable }, 503), auth);
+  }
   const approvalToken = body.approval_token;
   if (!approvalToken || !verifyApprovalToken(approvalToken, digest)) {
     return withRefreshedSession(

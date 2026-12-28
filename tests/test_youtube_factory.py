@@ -13,6 +13,26 @@ SERIES_BIBLE = REPO_ROOT / "factory" / "series" / "pippa-and-bramble.json"
 
 
 class TestYouTubeEpisodeFactory(unittest.TestCase):
+    def test_openrouter_factory_requests_require_zdr_and_keep_credentials_on_the_api_origin(self):
+        from scripts import build_youtube_episode as factory
+
+        with mock.patch.dict("os.environ", {"OPENROUTER_API_KEY": "test-key"}), mock.patch.object(
+            factory, "OR_BASE", "https://openrouter.ai/api/v1"
+        ), mock.patch.object(factory.urllib.request, "urlopen") as urlopen:
+            urlopen.return_value.__enter__.return_value.read.return_value = b'{"ok": true}'
+            url = f"{factory.OR_BASE}/chat/completions"
+            self.assertEqual(factory.http_json(url, {"model": "test"}), {"ok": True})
+            request = urlopen.call_args.args[0]
+            self.assertEqual(json.loads(request.data)["provider"],
+                             {"data_collection": "deny", "zdr": True, "allow_fallbacks": False})
+            self.assertEqual(request.unredirected_hdrs["Authorization"], "Bearer test-key")
+            self.assertNotIn("Authorization", request.headers)
+            self.assertEqual(factory.http_json(f"{factory.OR_BASE}/videos/test"), {"ok": True})
+            self.assertIsNone(urlopen.call_args.args[0].data)
+            with self.assertRaisesRegex(RuntimeError, "Invalid OpenRouter API URL"):
+                factory.http_json("https://other.example/videos/test")
+            self.assertEqual(urlopen.call_count, 2)
+
     def test_series_bible_has_five_original_episodes_and_cast(self):
         bible = json.loads(SERIES_BIBLE.read_text(encoding="utf-8"))
         self.assertEqual(bible["series_id"], "pippa-and-bramble")
@@ -165,7 +185,7 @@ class TestYouTubeEpisodeFactory(unittest.TestCase):
             original_plates = [first.read_bytes(), last.read_bytes()]
             with mock.patch.object(factory, "http_json", side_effect=[{"id": "job"}, {"status": "failed", "error": "test"}]) as request, \
                  mock.patch.object(factory.time, "sleep"):
-                with self.assertRaisesRegex(RuntimeError, "Bridge clip b01 failed: test"):
+                with self.assertRaisesRegex(RuntimeError, r"^Bridge clip b01 failed\.$"):
                     factory.generate_bridge_clip("Visual bible", {"id": "b01"}, {}, first, last, Path(tmpdir) / "bridge.mp4")
 
             payload = request.call_args_list[0].args[1]

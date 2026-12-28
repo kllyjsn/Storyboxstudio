@@ -1,5 +1,6 @@
 import {
   ALLOWED_VOICES,
+  approvalAvailable,
   checkRateLimit,
   cleanText,
   getOpenRouterKey,
@@ -10,6 +11,7 @@ import {
   storyDigest,
   verifyApprovalToken,
 } from "../lib/storybox.mjs";
+import { moderate, policy } from "../lib/moderation.mjs";
 import { requireUser, withRefreshedSession } from "../lib/auth.mjs";
 import { saveCloudAudio, validStoryId } from "../lib/cloud-library.mjs";
 
@@ -26,7 +28,7 @@ export default async (req, context) => {
   const body = parsed.body || {};
 
   const voice = cleanText(body.voice, 32);
-  if (!(voice in ALLOWED_VOICES)) {
+  if (!Object.hasOwn(ALLOWED_VOICES, voice)) {
     return jsonResponse({ error: "Choose a supported narrator." }, 400);
   }
 
@@ -39,6 +41,7 @@ export default async (req, context) => {
     return jsonResponse({ error: err.message }, 400);
   }
 
+  if (!approvalAvailable()) return jsonResponse({ error: policy.approvalUnavailable }, 503);
   const approvalToken = body.approval_token;
   if (approvalToken === undefined || approvalToken === null || approvalToken === "") {
     return jsonResponse({ error: "Approve the story before creating audio." }, 403);
@@ -53,13 +56,6 @@ export default async (req, context) => {
     );
   }
 
-  if (!getOpenRouterKey()) {
-    return jsonResponse(
-      { error: "Audio narration is not enabled on this preview yet." },
-      503
-    );
-  }
-
   const hasChapterIndex = body.chapter_index !== undefined && body.chapter_index !== null;
   const chapterIndex = hasChapterIndex ? Number(body.chapter_index) : null;
   if (hasChapterIndex) {
@@ -68,17 +64,22 @@ export default async (req, context) => {
     }
   }
 
+  const chaptersToNarrate = hasChapterIndex
+    ? [normalized.chapters[chapterIndex]]
+    : normalized.chapters;
+  const transcript = chaptersToNarrate
+    .filter((chapter) => chapter.text)
+    .map((chapter) => `${chapter.title}. ${chapter.text}`)
+    .join("\n\n");
+  if (!transcript.trim()) {
+    return jsonResponse({ error: "That chapter has no text to narrate." }, 400);
+  }
+  if (!getOpenRouterKey()) return jsonResponse({ error: policy.audioUnavailable }, 503);
+  const rejection = await moderate(
+    "narration_transcript", normalized.title, normalized.chapters, storyTitle, storyChapters
+  );
+  if (rejection) return jsonResponse(...rejection);
   try {
-    const chaptersToNarrate = hasChapterIndex
-      ? [normalized.chapters[chapterIndex]]
-      : normalized.chapters;
-    const transcript = chaptersToNarrate
-      .filter((chapter) => chapter.text)
-      .map((chapter) => `${chapter.title}. ${chapter.text}`)
-      .join("\n\n");
-    if (!transcript.trim()) {
-      return jsonResponse({ error: "That chapter has no text to narrate." }, 400);
-    }
     const audio = await openrouterAudio(transcript, voice);
     let cloudSaved = false;
     let auth = null;
@@ -108,11 +109,8 @@ export default async (req, context) => {
       },
     });
     return withRefreshedSession(response, auth);
-  } catch (err) {
-    return jsonResponse(
-      { error: err?.message || "The audio came back incomplete. Please try again." },
-      502
-    );
+  } catch {
+    return jsonResponse({ error: policy.audioUnavailable }, 503);
   }
 };
 

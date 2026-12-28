@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { getStore } from "@netlify/blobs";
-import { buildStorySpreads, cleanText, getOpenRouterKey, jsonResponse } from "./storybox.mjs";
+import { buildStorySpreads, cleanText, getOpenRouterKey, jsonResponse, OPENROUTER_PROVIDER } from "./storybox.mjs";
 
 export const MOVIE_MODEL = process.env.MOVIE_MODEL || "tbc/mischief-2";
 export const MOVIE_RESOLUTION = process.env.MOVIE_RESOLUTION || "768p";
@@ -559,9 +559,11 @@ export async function submitOpenRouterMovieClip({ prompt, frameDataUrl, nextFram
   }
   const response = await fetch(`${baseUrl}/videos`, {
     method: "POST",
+    redirect: "error",
     headers: openrouterHeaders(),
     body: JSON.stringify({
       model: MOVIE_MODEL,
+      provider: OPENROUTER_PROVIDER,
       prompt,
       duration: MOVIE_CLIP_DURATION_SECONDS,
       resolution: MOVIE_RESOLUTION,
@@ -578,8 +580,7 @@ export async function submitOpenRouterMovieClip({ prompt, frameDataUrl, nextFram
     data = {};
   }
   if (!response.ok && response.status !== 202) {
-    const errMsg = data?.error?.message || data?.error || `Video request failed (${response.status}).`;
-    throw new Error(String(errMsg).slice(0, 240));
+    throw new Error(`Video request failed (${response.status}).`);
   }
   const jobId = data.id;
   const rawPollingUrl = data.polling_url || (jobId ? `/api/v1/videos/${jobId}` : "");
@@ -602,6 +603,7 @@ export async function pollOpenRouterMovieClip(pollingUrl) {
   }
   const response = await fetch(pollingUrl, {
     method: "GET",
+    redirect: "error",
     headers: {
       Authorization: `Bearer ${getOpenRouterKey()}`,
       "HTTP-Referer": "https://storybox-studio.netlify.app",
@@ -616,7 +618,7 @@ export async function pollOpenRouterMovieClip(pollingUrl) {
     data = {};
   }
   if (!response.ok) {
-    throw new Error(data?.error?.message || `Video status check failed (${response.status}).`);
+    throw new Error(`Video status check failed (${response.status}).`);
   }
   const status = String(data.status || "pending").toLowerCase();
   if (status === "completed") {
@@ -627,9 +629,7 @@ export async function pollOpenRouterMovieClip(pollingUrl) {
     }
     const videoResponse = await fetch(downloadUrl, {
       method: "GET",
-      headers: {
-        Authorization: `Bearer ${getOpenRouterKey()}`,
-      },
+      headers: isAllowedOpenRouterVideoUrl(downloadUrl) ? openrouterHeaders() : {},
     });
     if (!videoResponse.ok) {
       throw new Error(`Could not download finished clip (${videoResponse.status}).`);
@@ -646,7 +646,7 @@ export async function pollOpenRouterMovieClip(pollingUrl) {
   if (["failed", "cancelled", "expired"].includes(status)) {
     return {
       status: "failed",
-      error: data?.error?.message || data?.error || `Video generation ${status}.`,
+      error: `Video generation ${status}.`,
     };
   }
   return { status: "pending" };

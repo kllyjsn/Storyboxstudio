@@ -13,8 +13,10 @@ import {
   sanitizeCharacterReferences,
   sanitizeStyleAnchorReference,
   storyDigest,
+  approvalAvailable,
   verifyApprovalToken,
 } from "../lib/storybox.mjs";
+import { policy } from "../lib/moderation.mjs";
 import { issueIllustrationToken } from "../lib/movie-pilot.mjs";
 
 export default async (req, context) => {
@@ -54,6 +56,7 @@ export default async (req, context) => {
 
   const visualBible = typeof body.visual_bible === "string" ? body.visual_bible : "";
   const digest = storyDigest(normalized.title, normalized.chapters, visualBible, body.learning_guide);
+  if (!approvalAvailable()) return jsonResponse({ error: policy.approvalUnavailable }, 503);
   const approvalToken = body.approval_token;
   if (approvalToken === undefined || approvalToken === null || approvalToken === "") {
     return jsonResponse({ error: "Approve the story before illustrating chapters." }, 403);
