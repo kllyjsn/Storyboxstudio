@@ -315,12 +315,19 @@ export function normalizeLearningFocus(value) {
   return ALLOWED_LEARNING_FOCUSES.has(cleaned) ? cleaned : "whole-child";
 }
 
+const UNSAFE_LEARNING_GUIDE_RE =
+  /\b(knife|knives|blade|razor|match(?:es)?|lighter|candle\s*flame|open\s*flame|fire|stove|oven|boiling|bleach|chemical|detergent|medicine|pills?|drugs?|weapon|gun|poison|electrical\s*outlet|power\s*socket|roof|ladder|go\s+outside\s+alone|leave\s+the\s+house\s+alone|sneak\s+out|keep\s+a?\s*secret\s+from\s+(?:your\s+)?(?:parents?|mom|dad|grown-?ups?))\b/i;
+
+function isSafeGuideText(text) {
+  return Boolean(text) && !UNSAFE_LEARNING_GUIDE_RE.test(text);
+}
+
 export function sanitizeLearningGuide(raw) {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const wonder_questions = Array.isArray(raw.wonder_questions)
     ? raw.wonder_questions
         .map((q) => cleanText(q, 220))
-        .filter(Boolean)
+        .filter((q) => isSafeGuideText(q))
         .slice(0, 3)
     : [];
   const story_words = Array.isArray(raw.story_words)
@@ -329,12 +336,15 @@ export function sanitizeLearningGuide(raw) {
           if (!item || typeof item !== "object") return null;
           const word = cleanText(item.word, 48);
           const meaning = cleanText(item.meaning, 180);
-          return word && meaning ? { word, meaning } : null;
+          return word && meaning && isSafeGuideText(word) && isSafeGuideText(meaning)
+            ? { word, meaning }
+            : null;
         })
         .filter(Boolean)
         .slice(0, 3)
     : [];
-  const hands_on_activity = cleanText(raw.hands_on_activity, 260);
+  const rawActivity = cleanText(raw.hands_on_activity, 260);
+  const hands_on_activity = isSafeGuideText(rawActivity) ? rawActivity : "";
   if (!wonder_questions.length && !story_words.length && !hands_on_activity) {
     return null;
   }
