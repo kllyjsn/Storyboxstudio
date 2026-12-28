@@ -12,11 +12,18 @@ from unittest import mock
 import server
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
-SPEC = importlib.util.spec_from_file_location(
-    "build_youtube_episode", REPO_ROOT / "scripts" / "build_youtube_episode.py"
-)
-factory = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(factory)
+
+
+def load_factory():
+    spec = importlib.util.spec_from_file_location(
+        "build_youtube_episode", REPO_ROOT / "scripts" / "build_youtube_episode.py"
+    )
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+factory = load_factory()
 
 ZDR = {"data_collection": "deny", "zdr": True, "allow_fallbacks": False}
 TOKEN = "Bearer sk-containment-test"
@@ -52,6 +59,18 @@ class FactoryBearerTokenTests(unittest.TestCase):
             self.assertEqual(factory.openrouter_request(url).get_header("Authorization"), TOKEN, url)
         for url in EVIL_URLS:
             self.assertFalse(factory.openrouter_request(url).has_header("Authorization"), url)
+
+    def test_base_url_env_override_never_receives_the_token(self):
+        for override in ("http://evil.example/api/v1", "http://openrouter.ai/api/v1", "https://evil.example/api/v1"):
+            with mock.patch.dict("os.environ", {"OPENROUTER_BASE_URL": override}):
+                module = load_factory()
+                self.assertEqual(module.OR_BASE, "https://openrouter.ai/api/v1")
+                url = f"{override}/chat/completions"
+                self.assertFalse(module.openrouter_request(url).has_header("Authorization"), override)
+                with mock.patch.object(module.API_OPENER, "open") as opener_open:
+                    with self.assertRaisesRegex(RuntimeError, "non-allowlisted"):
+                        module.http_json(url, {})
+                    opener_open.assert_not_called()
 
     def test_json_calls_to_other_origins_are_refused_before_any_request(self):
         with mock.patch.object(factory.API_OPENER, "open") as opener_open:

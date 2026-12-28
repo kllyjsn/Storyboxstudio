@@ -41,7 +41,7 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SERIES = REPO_ROOT / "factory" / "series" / "pippa-and-bramble.json"
-OR_BASE = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+OR_BASE = "https://openrouter.ai/api/v1"
 
 SCRIPT_MODEL = os.environ.get("STORYBOX_FACTORY_SCRIPT_MODEL", "google/gemini-3.8-flash")
 IMAGE_MODEL = os.environ.get("STORYBOX_FACTORY_IMAGE_MODEL", "google/gemini-nano-banana-3")
@@ -165,7 +165,7 @@ def url_origin(url: str) -> str:
 
 
 def is_allowed_openrouter_url(url: str) -> bool:
-    return url_origin(url) in {"https://openrouter.ai", url_origin(OR_BASE)}
+    return url_origin(url) == url_origin(OR_BASE)
 
 
 def is_allowed_download_url(url: str) -> bool:
