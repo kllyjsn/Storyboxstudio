@@ -128,6 +128,9 @@ const OPENAI_STORY_CHAPTER_SCHEMA = {
 
 const requestTimes = new Map();
 
+// G3 Trust hold: applies to every deploy context; a provider key alone must never enable image generation.
+export const ILLUSTRATIONS_ENABLED = false;
+
 export function getOpenRouterKey() {
   return (process.env.OPENROUTER_API_KEY || "").trim();
 }

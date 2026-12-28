@@ -349,10 +349,6 @@
                 <button type="button" class="secondary-button compact" data-story-feedback="positive">👍 Loved it</button>
                 <button type="button" class="text-button" data-story-feedback="negative">👎 Needs work</button>
               </div>
-              <form class="story-feedback-note-form hidden" id="story-feedback-note-form">
-                <input id="story-feedback-note" type="text" maxlength="180" autocomplete="off" aria-label="Optional feedback note" placeholder="Optional: what delighted you or felt clunky? (No names or personal details)">
-                <button type="submit" class="secondary-button compact" id="story-feedback-note-submit">Send note</button>
-              </form>
               <p class="status" id="story-feedback-status" role="status" aria-live="polite" tabindex="-1"></p>
             </section>
             <div class="narration-box">
@@ -711,7 +707,7 @@
         <p>Create and approve a story to save it here on this device.</p>
         <button class="primary-button compact" data-go-create>Create a story</button>
       </div>
-      <section class="parent-invite-panel" id="parent-invite-panel" aria-labelledby="parent-invite-title">
+      <section class="parent-invite-panel hidden" id="parent-invite-panel" aria-labelledby="parent-invite-title">
         <div class="parent-invite-copy">
           <p class="eyebrow">Share Storybox</p>
           <h2 id="parent-invite-title">Invite a parent friend</h2>
@@ -730,7 +726,7 @@
             </select>
           </label>
           <div class="parent-invite-actions">
-            <button type="button" class="secondary-button compact" id="copy-parent-invite-btn">Copy invite link</button>
+            <button type="button" class="secondary-button compact" id="copy-parent-invite-btn" disabled>Copy invite link</button>
             <button type="button" class="text-button hidden" id="share-parent-invite-btn">Share invite</button>
           </div>
         </div>
@@ -1024,7 +1020,7 @@
               <span class="pdf-format-name">Home Booklet (Letter)</span>
               <span class="pdf-format-meta">8.5×11" · Home printer or AirPrint</span>
             </button>
-            <button type="button" class="pdf-format-btn" id="pdf-format-square" data-pdf-format="keepsake-square" aria-pressed="false">
+            <button type="button" class="pdf-format-btn hidden" disabled id="pdf-format-square" data-pdf-format="keepsake-square" aria-pressed="false">
               <span class="pdf-format-name">8×8" Keepsake Square</span>
               <span class="pdf-format-meta">8.25×8.25" w/ 0.125" bleed · print-ready</span>
             </button>

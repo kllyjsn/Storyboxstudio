@@ -1,6 +1,7 @@
 import { isSameOrigin, requireUser, withRefreshedSession } from "../lib/auth.mjs";
 import { buildCharacterPortraitPrompt } from "../lib/characters.mjs";
 import {
+  ILLUSTRATIONS_ENABLED,
   IMAGE_MODEL,
   checkIllustrationRateLimit,
   getOpenRouterKey,
@@ -40,7 +41,7 @@ export default async (req, context) => {
     return jsonResponse({ error: err?.message || "Describe your character before painting a portrait." }, 400);
   }
 
-  if (!getOpenRouterKey()) {
+  if (!ILLUSTRATIONS_ENABLED || !getOpenRouterKey()) {
     return jsonResponse(
       { error: "Character portraits are not enabled on this preview yet." },
       503

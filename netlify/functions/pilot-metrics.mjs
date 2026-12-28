@@ -13,9 +13,6 @@ import { isYouTubeFactoryAdmin } from "../lib/youtube-factory.mjs";
 const METRICS_STORE = "storybox-pilot-metrics";
 const FEEDBACK_NOTES_KEY = "feedback/notes";
 export const MAX_FEEDBACK_NOTE_LENGTH = 180;
-const MAX_RECENT_FEEDBACK_NOTES = 50;
-const FEEDBACK_PII_RE =
-  /([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|https?:\/\/\S+|\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b)/i;
 const VIDEO_VOTE_COOKIE = "storybox-video-vote";
 const VIDEO_INTEREST_EVENTS = new Set(["video_interest_yes", "video_interest_no"]);
 const FEEDBACK_EVENTS = new Set([
@@ -77,38 +74,10 @@ export function sanitizeFeedbackNote(value) {
     .trim();
 }
 
-export function containsFeedbackPii(note) {
-  if (typeof note !== "string" || !note) return false;
-  return FEEDBACK_PII_RE.test(note);
-}
-
 export function normalizeFeedbackSentiment(sentiment, eventName = "") {
   if (eventName === "story_feedback_positive" || sentiment === "positive") return "positive";
   if (eventName === "story_feedback_negative" || sentiment === "negative") return "negative";
   return "";
-}
-
-export async function recordFeedbackNote(store, { sentiment = "", note = "" } = {}, now = new Date()) {
-  const cleanedNote = sanitizeFeedbackNote(note);
-  if (!cleanedNote) return null;
-  const entry = {
-    sentiment: normalizeFeedbackSentiment(sentiment),
-    note: cleanedNote,
-    createdAt: now.toISOString(),
-  };
-  for (let attempt = 0; attempt < 5; attempt += 1) {
-    const existing = await store.getWithMetadata(FEEDBACK_NOTES_KEY, { type: "json" });
-    const prevNotes = Array.isArray(existing?.data?.notes) ? existing.data.notes : [];
-    const notes = [...prevNotes, entry].slice(-MAX_RECENT_FEEDBACK_NOTES);
-    const writeOptions = existing?.etag ? { onlyIfMatch: existing.etag } : { onlyIfNew: true };
-    const result = await store.setJSON(
-      FEEDBACK_NOTES_KEY,
-      { notes, updatedAt: now.toISOString() },
-      writeOptions
-    );
-    if (result?.modified !== false) return entry;
-  }
-  throw new Error(`Concurrent update conflict for ${FEEDBACK_NOTES_KEY}`);
 }
 
 async function incrementCounterKey(store, key, eventNames, transform = null) {
@@ -244,20 +213,11 @@ export default async (req, context) => {
     return jsonResponse({ error: "Unsupported pilot event." }, 400);
   }
 
+  // Trust hold: free text is unmoderated, so no request may write feedback/notes.
+  if (eventName === "story_feedback_note" || parsed.body?.note !== undefined) {
+    return jsonResponse({ error: "Free-text feedback is not enabled." }, 403);
+  }
   const isFeedbackEvent = FEEDBACK_EVENTS.has(eventName);
-  const cleanedNote = isFeedbackEvent ? sanitizeFeedbackNote(parsed.body?.note) : "";
-  if (eventName === "story_feedback_note" && !cleanedNote) {
-    return jsonResponse({ error: "Please enter a short feedback note." }, 400);
-  }
-  if (cleanedNote && containsFeedbackPii(cleanedNote)) {
-    return jsonResponse(
-      { error: "Please leave out emails, phone numbers, links, or personal details." },
-      400
-    );
-  }
-  const sentiment = isFeedbackEvent
-    ? normalizeFeedbackSentiment(parsed.body?.sentiment, eventName)
-    : "";
 
   const isVideoVote = VIDEO_INTEREST_EVENTS.has(eventName);
   if (isVideoVote && parseCookies(req)[VIDEO_VOTE_COOKIE] === "1") {
@@ -268,9 +228,6 @@ export default async (req, context) => {
   try {
     const store = getStore(METRICS_STORE, { consistency: "strong" });
     await recordMetricEvent(store, eventName, isFeedbackEvent ? "" : visitorId);
-    if (cleanedNote) {
-      await recordFeedbackNote(store, { sentiment, note: cleanedNote });
-    }
   } catch {
     counted = false;
   }

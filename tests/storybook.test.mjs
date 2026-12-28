@@ -57,12 +57,10 @@ import narrateStory from "../netlify/functions/narrate.mjs";
 import pilotMetrics, {
   ALLOWED_PILOT_EVENTS,
   MAX_FEEDBACK_NOTE_LENGTH,
-  containsFeedbackPii,
   conversionRate,
   hashVisitorId,
   normalizeFeedbackSentiment,
   readDashboardData,
-  recordFeedbackNote,
   recordMetricEvent,
   sanitizeFeedbackNote,
 } from "../netlify/functions/pilot-metrics.mjs";
@@ -2668,22 +2666,11 @@ test("Keepsake 8x8 square PDF format, dedication sanitization, page-count math, 
     assert.ok(dedCountMatch);
     assert.ok(letterDedPdf.includes(`${dedCountMatch[1]} pages total`));
 
-    // 4c. 8x8 Keepsake Square -> 594x594 MediaBox + TrimBox + BleedBox + 2475x2475 image + Dedication page + accurate total count
-    const squareBlob = await reader.renderStorybookPdfBlob(sampleStory, sampleSpreads, [], {
-      format: "keepsake-square",
-      dedication: "For Avery — Love, Dad",
-    });
-    const squarePdf = Buffer.from(await squareBlob.arrayBuffer()).toString("latin1");
-    assert.ok(squarePdf.includes("/MediaBox [0 0 594 594] /BleedBox [0 0 594 594] /TrimBox [9 9 585 585]"));
-    assert.ok(squarePdf.includes("/Width 2475 /Height 2475"));
-    assert.ok(squarePdf.includes("(DEDICATION) Tj"));
-    assert.ok(squarePdf.includes("(For Avery - Love, Dad) Tj"));
-    assert.ok(squarePdf.includes("(Page 3 of "));
-    const squareCountMatch = squarePdf.match(/\/Count (\d+) \/Kids/);
-    assert.ok(squareCountMatch);
-    const squareTotalPages = Number(squareCountMatch[1]);
-    assert.ok(squareTotalPages >= 4);
-    assert.ok(squarePdf.includes(`${squareTotalPages} pages total`));
+    // 4c. 8x8 Keepsake Square export is held
+    await assert.rejects(
+      reader.renderStorybookPdfBlob(sampleStory, sampleSpreads, [], { format: "keepsake-square" }),
+      /Keepsake Square export is not available/
+    );
     // 4d. Unbroken long dedication text wraps across multiple lines instead of clipping
     const longTokenDed = "Supercalifragilisticexpialidocious".repeat(3);
     const wrappedBlob = await reader.renderStorybookPdfBlob(sampleStory, sampleSpreads, [], {
@@ -2802,7 +2789,6 @@ test("landing ?age= and ?spark= presets switch to Create without auto-checking p
   assert.match(html, /id="copy-parent-invite-btn"/);
   assert.match(html, /id="share-parent-invite-btn"/);
   assert.match(css, /\.parent-invite-actions button\s*\{\s*min-height:\s*44px;/);
-  assert.match(css, /\.story-feedback-note-form button\s*\{\s*min-height:\s*44px;/);
 
   const fnStart = app.indexOf("function applyLandingPresetParams(");
   const fnEnd = app.indexOf("async function copyTextToClipboard(", fnStart);
@@ -2897,16 +2883,12 @@ test("landing ?age= and ?spark= presets switch to Create without auto-checking p
   assert.equal(ageOnlyElements["#parent-confirm"].checked, false);
 });
 
-test("pilot-metrics validates bounded anonymous feedback notes and surfaces them for admin", async () => {
+test("pilot-metrics still sanitizes previously stored feedback notes for admin", async () => {
   const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
-  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
 
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_feedback_note"));
   assert.equal(MAX_FEEDBACK_NOTE_LENGTH, 180);
-  assert.match(html, /id="story-feedback-note"[^>]*maxlength="180"/);
-  assert.match(html, /id="story-feedback-note-submit"/);
   assert.match(html, /id="admin-feedback-notes"/);
-  assert.match(app, /event:\s*"story_feedback_note"/);
 
   // Sanitization strips control chars, collapses whitespace, and caps at 180 chars
   assert.equal(sanitizeFeedbackNote("  Loved\u0000 the\r\nwatercolor\tfox!\u007F  "), "Loved the watercolor fox!");
@@ -2921,41 +2903,7 @@ test("pilot-metrics validates bounded anonymous feedback notes and surfaces them
   assert.equal(normalizeFeedbackSentiment("evil", "story_feedback_positive"), "positive");
   assert.equal(normalizeFeedbackSentiment("evil"), "");
 
-  // Handler rejects empty or control-only story_feedback_note with 400
-  const emptyNoteRes = await pilotMetrics(
-    new Request("https://storybox.example/api/pilot-metrics", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Origin: "https://storybox.example",
-      },
-      body: JSON.stringify({ event: "story_feedback_note", sentiment: "positive", note: " \u0000\n " }),
-    }),
-    { ip: "127.0.0.1" }
-  );
-  assert.equal(emptyNoteRes.status, 400);
-
-  const piiNoteRes = await pilotMetrics(
-    new Request("https://storybox.example/api/pilot-metrics", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Origin: "https://storybox.example",
-      },
-      body: JSON.stringify({
-        event: "story_feedback_note",
-        sentiment: "positive",
-        note: "Email me at parent@example.com about this",
-      }),
-    }),
-    { ip: "127.0.0.1" }
-  );
-  assert.equal(piiNoteRes.status, 400);
-  assert.equal(containsFeedbackPii("Great for our 20 minute drive!"), false);
-  assert.equal(containsFeedbackPii("Loved this on a 15 min way home"), false);
-  assert.equal(containsFeedbackPii("Call 555-123-4567"), true);
-
-  // Storage records bounded anonymous notes (no visitor_id) and returns newest first in admin dashboard
+  // Previously stored notes are returned newest first in the admin dashboard
   const blobs = new Map();
   let version = 0;
   const memStore = {
@@ -2982,22 +2930,13 @@ test("pilot-metrics validates bounded anonymous feedback notes and surfaces them
     },
   };
 
-  const t1 = new Date("2026-12-28T10:00:00.000Z");
   const t2 = new Date("2026-12-28T10:05:00.000Z");
-  assert.equal(await recordFeedbackNote(memStore, { sentiment: "positive", note: "   " }, t1), null);
-  const first = await recordFeedbackNote(
-    memStore,
-    { sentiment: "positive", note: "My toddler loved the sleepy owl!" },
-    t1
-  );
-  const second = await recordFeedbackNote(
-    memStore,
-    { sentiment: "negative", note: "Chapter 2\n\u0000 felt a bit long" },
-    t2
-  );
-  assert.equal(first.note, "My toddler loved the sleepy owl!");
-  assert.equal(second.note, "Chapter 2 felt a bit long");
-  assert.equal("visitor_id" in first, false);
+  await memStore.setJSON("feedback/notes", {
+    notes: [
+      { sentiment: "positive", note: "My toddler loved the sleepy owl!", createdAt: "2026-12-28T10:00:00.000Z" },
+      { sentiment: "negative", note: "Chapter 2\n\u0000 felt a bit long", createdAt: t2.toISOString() },
+    ],
+  });
 
   await recordMetricEvent(memStore, "story_feedback_note", "", t2);
   const dashboard = await readDashboardData(memStore, t2);
