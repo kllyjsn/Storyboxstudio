@@ -1990,6 +1990,15 @@ test("Keepsake 8x8 square PDF format, dedication sanitization, page-count math, 
     const squareTotalPages = Number(squareCountMatch[1]);
     assert.ok(squareTotalPages >= 4);
     assert.ok(squarePdf.includes(`${squareTotalPages} pages total`));
+    // 4d. Unbroken long dedication text wraps across multiple lines instead of clipping
+    const longTokenDed = "Supercalifragilisticexpialidocious".repeat(3);
+    const wrappedBlob = await reader.renderStorybookPdfBlob(sampleStory, sampleSpreads, [], {
+      format: "letter",
+      dedication: longTokenDed,
+    });
+    const wrappedPdf = Buffer.from(await wrappedBlob.arrayBuffer()).toString("latin1");
+    assert.ok(wrappedPdf.includes("(DEDICATION) Tj"));
+    assert.ok(!wrappedPdf.includes(`(${longTokenDed}) Tj`));
   } finally {
     globalThis.document = prevDocument;
   }
@@ -2004,6 +2013,10 @@ test("Keepsake 8x8 square PDF format, dedication sanitization, page-count math, 
   assert.match(html, /private on this device/i);
   assert.match(app, /regenerateReadyPdf/);
   assert.match(app, /PDF_DEDICATION_STORAGE_PREFIX/);
+  assert.match(app, /if \(!modalState \|\| pdfReadyState\) return;/);
+  assert.match(app, /pdfReadyState !== stateRef \|\| stateRef\.renderToken !== token/);
+  assert.match(app, /saveLocalPdfDedication\(evictedStory\.id, ""\)/);
+  assert.match(app, /saveLocalPdfDedication\(button\.dataset\.deleteStory, ""\)/);
   assert.match(app, /#pdf-ready-modal button, #pdf-ready-modal a\[href\], #pdf-ready-modal input/);
   assert.doesNotMatch(app, /window\.print\(\)/);
   assert.match(css, /\.pdf-format-grid/);
