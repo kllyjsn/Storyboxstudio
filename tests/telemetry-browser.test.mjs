@@ -17,6 +17,7 @@ test("at 390px pilot telemetry stays off until keyboard opt-in and reset clears 
   const methods = [];
   let failReset = false;
   let holdVote;
+  let onHeldVote;
   const server = createServer(async (req, res) => {
     try {
       if (req.url === "/api/pilot-metrics") {
@@ -30,7 +31,10 @@ test("at 390px pilot telemetry stays off until keyboard opt-in and reset clears 
             return res.end(JSON.stringify({ ok: true, alreadyCounted: true }));
           }
           if (body.event === "video_interest_yes") {
-            if (holdVote) await holdVote;
+            if (holdVote) {
+              onHeldVote();
+              await holdVote;
+            }
             res.setHeader("Set-Cookie", "storybox-video-vote=1; Path=/api/pilot-metrics; HttpOnly; Secure; SameSite=Lax");
           }
           return res.end(JSON.stringify({ ok: true, counted: true }));
@@ -162,6 +166,9 @@ test("at 390px pilot telemetry stays off until keyboard opt-in and reset clears 
   })()`);
   assert.deepEqual(await evaluate("telemetryAccess"), []);
   assert.deepEqual(methods, []);
+  await evaluate('$("#telemetry-reset-button").click()');
+  await until('$("#telemetry-consent-status").textContent.includes("data was cleared")');
+  assert.deepEqual(methods, []);
   const voteCookies = async () => (await send("Storage.getCookies")).cookies
     .filter((cookie) => cookie.name === "storybox-video-vote");
   assert.deepEqual(await voteCookies(), []);
@@ -210,16 +217,7 @@ test("at 390px pilot telemetry stays off until keyboard opt-in and reset clears 
   await evaluate('$("#telemetry-consent-checkbox").click()');
   let releaseVote;
   holdVote = new Promise((resolve) => { releaseVote = resolve; });
-  const secondVoteReceived = new Promise((resolve) => {
-    server.on("request", function observeVote(req) {
-      if (req.method !== "POST" || req.url !== "/api/pilot-metrics") return;
-      req.once("end", () => {
-        if (posts.at(-1)?.event !== "video_interest_yes") return;
-        server.off("request", observeVote);
-        resolve();
-      });
-    });
-  });
+  const secondVoteReceived = new Promise((resolve) => { onHeldVote = resolve; });
   await evaluate("window.pendingVoteTest = submitVideoInterest(true); void 0");
   await secondVoteReceived;
   await evaluate(`(() => {
@@ -240,7 +238,14 @@ test("at 390px pilot telemetry stays off until keyboard opt-in and reset clears 
   assert.equal(methods.at(-1), "DELETE");
   assert.deepEqual(await voteCookies(), []);
   assert.equal(await evaluate('localStorage.getItem("storybox-video-vote")'), null);
+  await evaluate('$("#telemetry-consent-checkbox").click()');
   failReset = true;
   await evaluate('$("#telemetry-reset-button").click()');
   await until('$("#telemetry-consent-status").textContent.includes("Could not clear")');
+  assert.equal(methods.at(-1), "DELETE");
+  failReset = false;
+  await evaluate('$("#telemetry-reset-button").click()');
+  await until('$("#telemetry-consent-status").textContent.includes("data was cleared")');
+  assert.deepEqual(methods.slice(-2), ["DELETE", "DELETE"]);
+  assert.equal(await evaluate('localStorage.getItem("storybox-telemetry-cookie-retry")'), null);
 });

@@ -11,6 +11,7 @@ import {
   buildStoryChapterPrompt,
   buildStoryPrompt,
   buildStorySpreads,
+  checkRateLimit,
   demoStory,
   issueApprovalToken,
   normalizeLearningFocus,
@@ -1048,6 +1049,7 @@ test("pilot-metrics rejects invalid payloads without reflecting input or setting
     null, [], true, "landing_visit", 42, {},
     { event: "landing_visit" }, { ...funnel, consent: false }, { ...funnel, consent: "true" },
     { ...funnel, event: 1 }, { ...funnel, event: "unknown" },
+    { ...funnel, event: " landing_visit " }, { ...funnel, event: "x".repeat(4096) },
     { ...funnel, prompt: "Never echo this" }, { ...funnel, email: "Never echo this" },
     { ...funnel, extra: null }, { ...funnel, note: "Never echo this" },
     ...[null, {}, 1234, "a".repeat(15), "a".repeat(81), "g".repeat(16), " " + "a".repeat(16)]
@@ -1057,28 +1059,61 @@ test("pilot-metrics rejects invalid payloads without reflecting input or setting
     { event: "video_interest_yes", consent: true, note: "Never echo this" },
     { event: "video_interest_yes", consent: false },
     { event: "audio_created", consent: true, visitor_id: "a".repeat(16) },
-    ...[null, [], 7, "a".repeat(181), "Email me at parent@example.com", "Never echo this", "Story needs work"]
+    ...[null, [], 7, "a".repeat(181), "a".repeat(4096), " Loved the story", "Loved the story ",
+      " ".repeat(181) + "Loved the story", "Email me at parent@example.com", "Never echo this", "Story needs work"]
       .map((note) => ({ ...detail, note })),
     { ...detail, sentiment: " positive " }, { ...detail, sentiment: null },
   ]) {
     const res = await pilotMetrics(new Request("https://storybox.example/api/pilot-metrics", {
       method: "POST",
+      headers: { Origin: "https://storybox.example" },
       body: JSON.stringify(body),
-    }));
+    }), { ip: "192.0.2.4" });
     assert.equal(res.status, 400, JSON.stringify(body));
     assert.equal(res.headers.get("set-cookie"), null);
     assert.doesNotMatch(await res.text(), /Never echo this|parent@example\.com/);
   }
   for (const body of [
-    funnel, { ...funnel, event: " landing_visit ", visitor_id: "f".repeat(80) }, detail,
+    funnel, { ...funnel, visitor_id: "f".repeat(80) }, detail,
   ]) {
     const res = await pilotMetrics(new Request("https://storybox.example/api/pilot-metrics", {
       method: "POST",
+      headers: { Origin: "https://storybox.example" },
       body: JSON.stringify(body),
-    }));
+    }), { ip: "192.0.2.4" });
     assert.equal(res.status, 200);
     assert.equal((await res.json()).ok, true);
   }
+});
+
+test("pilot-metrics requires explicit same-origin mutations and shares their rate limit", async () => {
+  const url = "https://storybox.example/api/pilot-metrics";
+  const request = (method, headers) => new Request(url, {
+    method, headers,
+    body: method === "POST" ? JSON.stringify({ event: "landing_visit", consent: true }) : undefined,
+  });
+  for (const method of ["POST", "DELETE"]) {
+    for (const headers of [{}, { Origin: "null" }, { Origin: "https://other.example" }]) {
+      const res = await pilotMetrics(request(method, headers));
+      assert.equal(res.status, 403);
+      assert.equal(res.headers.get("set-cookie"), null);
+    }
+  }
+  const origin = { Origin: "https://storybox.example" };
+  const context = { ip: "192.0.2.5" };
+  for (let i = 0; i < 60; i++) {
+    const method = i % 2 === 0 ? "POST" : "DELETE";
+    const res = await pilotMetrics(request(method, { ...origin, "X-Forwarded-For": `spoof-${i}` }), context);
+    assert.equal(res.status, 200);
+  }
+  for (const method of ["POST", "DELETE"]) {
+    const res = await pilotMetrics(request(method, { ...origin, "X-Forwarded-For": "another" }), context);
+    assert.equal(res.status, 429);
+    assert.equal(res.headers.get("set-cookie"), null);
+  }
+  const settings = { bucketName: "test-untrusted-forwarded-ip", max: 1 };
+  assert.equal(await checkRateLimit(request("POST", { "X-Forwarded-For": "192.0.2.6" }), null, settings), true);
+  assert.equal(await checkRateLimit(request("DELETE", { "X-Forwarded-For": "192.0.2.7" }), null, settings), false);
 });
 
 test("pilot-metrics clears the HttpOnly vote cookie only for a same-origin reset", async () => {
@@ -3073,13 +3108,21 @@ test("pilot-metrics validates bounded anonymous feedback notes and surfaces them
   assert.equal(second.note, "Chapter 2 felt a bit long");
   assert.equal("visitor_id" in first, false);
 
+  await recordFeedbackNote(memStore, { sentiment: "positive", note: "Loved the story" }, t1);
+  await recordFeedbackNote(memStore, { sentiment: "negative", note: "Illustrations need work" }, t2);
+  const { notes } = await memStore.get("feedback/notes");
+  await memStore.setJSON("feedback/notes", {
+    notes: [...notes, { sentiment: "positive", note: "Email me at parent@example.com" },
+      { sentiment: "negative", note: "Loved the story" },
+      { sentiment: "positive", note: " Loved the story" }],
+  });
   await recordMetricEvent(memStore, "story_feedback_note", "", t2);
   const dashboard = await readDashboardData(memStore, t2);
   assert.equal(dashboard.totals.story_feedback_note, 1);
   assert.equal(dashboard.feedbackNotes.length, 2);
-  assert.equal(dashboard.feedbackNotes[0].note, "Chapter 2 felt a bit long");
+  assert.equal(dashboard.feedbackNotes[0].note, "Illustrations need work");
   assert.equal(dashboard.feedbackNotes[0].sentiment, "negative");
-  assert.equal(dashboard.feedbackNotes[1].note, "My toddler loved the sleepy owl!");
+  assert.equal(dashboard.feedbackNotes[1].note, "Loved the story");
   assert.equal(dashboard.feedbackNotes[1].sentiment, "positive");
   assert.equal(
     [...blobs.keys()].some((k) => k.startsWith("unique/story_feedback") || k.startsWith("daily-unique/")),

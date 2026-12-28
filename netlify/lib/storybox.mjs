@@ -159,7 +159,6 @@ export async function checkRateLimit(
   const ip =
     context?.ip ||
     (req.headers.get("x-nf-client-connection-ip") || "").trim() ||
-    (req.headers.get("x-forwarded-for") || "").split(",")[0].trim() ||
     "unknown";
   const key = `${bucketName}:${ip}`;
   const now = Date.now();

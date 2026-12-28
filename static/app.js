@@ -724,6 +724,7 @@ function stitchWavBuffers(buffers, pauseSeconds = 0.75) {
 }
 
 const TELEMETRY_CONSENT_KEY = "storybox-telemetry-consent";
+const TELEMETRY_COOKIE_RETRY_KEY = "storybox-telemetry-cookie-retry";
 const TELEMETRY_VISITOR_KEY = "storybox-anonymous-visitor";
 const TELEMETRY_FIRST_SEEN_KEY = "storybox-first-seen";
 const VIDEO_VOTE_STORAGE_KEY = "storybox-video-vote";
@@ -735,6 +736,7 @@ let createVisitObserver;
 let pendingVideoVote;
 let resettingTelemetry = false;
 let telemetryRevoked = false;
+let retryVideoCookieCleanup = false;
 
 function hasTelemetryConsent() {
   try {
@@ -829,16 +831,25 @@ function renderTelemetryConsent() {
 }
 
 async function clearVideoVoteCookie() {
+  let cleared = false;
   try {
     const response = await fetch("/api/pilot-metrics", { method: "DELETE" });
-    return response.ok && (await response.json()).cleared === true;
-  } catch {
-    return false;
-  }
+    cleared = response.ok && (await response.json()).cleared === true;
+  } catch {}
+  retryVideoCookieCleanup = !cleared;
+  try {
+    if (cleared) localStorage.removeItem(TELEMETRY_COOKIE_RETRY_KEY);
+    else localStorage.setItem(TELEMETRY_COOKIE_RETRY_KEY, "1");
+  } catch {}
+  return cleared;
 }
 
 async function resetTelemetry() {
   if (resettingTelemetry) return;
+  let needsCookieCleanup = hasTelemetryConsent() || Boolean(pendingVideoVote) || retryVideoCookieCleanup;
+  try {
+    needsCookieCleanup ||= localStorage.getItem(TELEMETRY_COOKIE_RETRY_KEY) === "1";
+  } catch {}
   resettingTelemetry = true;
   telemetryRevoked = true;
   telemetryRevision += 1;
@@ -859,7 +870,7 @@ async function resetTelemetry() {
   } catch {}
   renderTelemetryConsent();
   await pendingVideoVote;
-  const cookieCleared = await clearVideoVoteCookie();
+  const cookieCleared = !needsCookieCleanup || await clearVideoVoteCookie();
   resettingTelemetry = false;
   checkbox.disabled = false;
   reset.disabled = false;
@@ -1540,7 +1551,7 @@ function renderStoryFeedback(story = state.currentStory) {
   setStatus(
     $("#story-feedback-status"),
     feedback && noteSent
-      ? "Thank you. Your anonymous feedback and note were recorded."
+      ? "Thank you. Your anonymous feedback and detail were recorded."
       : feedback
         ? "Thank you. Your anonymous feedback was recorded. You can choose an optional detail below."
         : ""
@@ -3202,15 +3213,15 @@ $("#story-feedback-note-form")?.addEventListener("submit", async (event) => {
     return;
   }
   if (submitBtn) submitBtn.disabled = true;
-  setStatus($("#story-feedback-status"), "Sending anonymous note…", true);
+  setStatus($("#story-feedback-status"), "Sending anonymous detail…", true);
   const revision = telemetryRevision;
   try {
     const response = await trackPilotEvent("story_feedback_note", { sentiment: feedback, note });
-    if (!response) throw new Error("Could not send note right now. Please try again.");
+    if (!response) throw new Error("Could not send detail right now. Please try again.");
     const data = await response.json().catch(() => ({}));
     if (revision !== telemetryRevision || !hasTelemetryConsent()) return;
     if (!response.ok || data.counted === false) {
-      throw new Error(data.error || "Could not send note right now. Please try again.");
+      throw new Error(data.error || "Could not send detail right now. Please try again.");
     }
     try {
       localStorage.setItem(feedbackNoteStorageKey(story.id), "1");
@@ -3225,7 +3236,7 @@ $("#story-feedback-note-form")?.addEventListener("submit", async (event) => {
     if (revision === telemetryRevision && hasTelemetryConsent() && state.currentStory?.id === story.id) {
       setStatus(
         $("#story-feedback-status"),
-        error?.message || "Could not send note right now. Please try again."
+        error?.message || "Could not send detail right now. Please try again."
       );
     }
   } finally {
@@ -7837,7 +7848,7 @@ async function loadAdminFunnelDashboard() {
                   ? "👍 Loved it"
                   : item.sentiment === "negative"
                     ? "👎 Needs work"
-                    : "Note";
+                    : "Detail";
               const pillClass =
                 item.sentiment === "positive"
                   ? "positive"
@@ -7854,7 +7865,7 @@ async function loadAdminFunnelDashboard() {
               </li>`;
             })
             .join("")
-        : '<li class="admin-feedback-note-empty">No parent feedback notes yet.</li>';
+        : '<li class="admin-feedback-note-empty">No parent feedback details yet.</li>';
     }
     if (period) {
       period.textContent = data.trackingStartedAt

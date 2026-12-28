@@ -82,6 +82,12 @@ export function containsFeedbackPii(note) {
   return FEEDBACK_PII_RE.test(note);
 }
 
+function isAllowedFeedbackDetail(sentiment, note) {
+  return (sentiment === "positive" || sentiment === "negative") &&
+    typeof note === "string" && note.length > 0 && note.length <= MAX_FEEDBACK_NOTE_LENGTH &&
+    !containsFeedbackPii(note) && FEEDBACK_NOTE_OPTIONS[sentiment].has(note);
+}
+
 export function normalizeFeedbackSentiment(sentiment, eventName = "") {
   if (eventName === "story_feedback_positive" || sentiment === "positive") return "positive";
   if (eventName === "story_feedback_negative" || sentiment === "negative") return "negative";
@@ -142,12 +148,12 @@ export async function readDashboardData(store, now = new Date()) {
   const unique = uniqueTotals || {};
   const visits = Number(unique.landing_visit || 0);
   const feedbackNotes = (Array.isArray(feedbackNotesRecord?.notes) ? feedbackNotesRecord.notes : [])
+    .filter((item) => isAllowedFeedbackDetail(item?.sentiment, item?.note))
     .map((item) => ({
-      sentiment: normalizeFeedbackSentiment(item?.sentiment),
-      note: sanitizeFeedbackNote(item?.note),
+      sentiment: item.sentiment,
+      note: item.note,
       createdAt: typeof item?.createdAt === "string" ? item.createdAt : "",
     }))
-    .filter((item) => item.note)
     .reverse();
   return {
     trackingStartedAt: uniqueTotals?.trackingStartedAt || null,
@@ -234,7 +240,12 @@ export default async (req, context) => {
   if (req.method !== "POST" && req.method !== "DELETE") {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
-  if (!isSameOrigin(req)) return jsonResponse({ error: "Invalid request." }, 403);
+  if (!req.headers.get("origin") || !isSameOrigin(req)) {
+    return jsonResponse({ error: "Invalid request." }, 403);
+  }
+  if (!(await checkRateLimit(req, context, { bucketName: "pilot-metrics", max: 60 }))) {
+    return jsonResponse({ error: "Too many pilot metric requests." }, 429);
+  }
   if (req.method === "DELETE") {
     const response = jsonResponse({ ok: true, cleared: true });
     response.headers.append(
@@ -244,12 +255,12 @@ export default async (req, context) => {
     return response;
   }
   const parsed = await parseJsonBody(req, 2048);
-  if (parsed.error) return parsed.error;
+  if (parsed.error) return jsonResponse({ error: "Invalid pilot event payload size." }, 400);
   const body = parsed.body;
   if (!body || body.consent !== true) {
     return jsonResponse({ error: "Explicit adult telemetry consent is required." }, 400);
   }
-  const eventName = typeof body.event === "string" ? body.event.trim() : "";
+  const eventName = body.event;
   if (!ALLOWED_PILOT_EVENTS.has(eventName)) {
     return jsonResponse({ error: "Unsupported pilot event." }, 400);
   }
@@ -268,19 +279,9 @@ export default async (req, context) => {
     return jsonResponse({ error: "Invalid anonymous visitor ID." }, 400);
   }
 
-  const sentiment = body.sentiment;
-  const trimmedNote = typeof body.note === "string" ? body.note.trim() : "";
-  if (isFeedbackNote &&
-      ((sentiment !== "positive" && sentiment !== "negative") ||
-        !trimmedNote || trimmedNote.length > MAX_FEEDBACK_NOTE_LENGTH ||
-        containsFeedbackPii(trimmedNote) || !FEEDBACK_NOTE_OPTIONS[sentiment].has(trimmedNote))) {
+  const { sentiment, note } = body;
+  if (isFeedbackNote && !isAllowedFeedbackDetail(sentiment, note)) {
     return jsonResponse({ error: "Choose a feedback option for your rating." }, 400);
-  }
-  if (!(await checkRateLimit(req, context, { bucketName: "pilot-metrics", max: 60 }))) {
-    return jsonResponse(
-      { error: "Too many pilot metric requests." },
-      429
-    );
   }
 
   const isVideoVote = VIDEO_INTEREST_EVENTS.has(eventName);
@@ -293,7 +294,7 @@ export default async (req, context) => {
     const store = getStore(METRICS_STORE, { consistency: "strong" });
     await recordMetricEvent(store, eventName, visitorId);
     if (isFeedbackNote) {
-      await recordFeedbackNote(store, { sentiment, note: trimmedNote });
+      await recordFeedbackNote(store, { sentiment, note });
     }
   } catch {
     counted = false;
