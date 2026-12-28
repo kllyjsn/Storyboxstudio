@@ -1137,6 +1137,35 @@ test("Visual Character Lock, Story Series sequels, and cloud metadata sanitize s
   assert.equal(cloudStory.partNumber, 2);
 });
 
+test("My Stories renders playful visual covers with approved artwork and a title-card fallback", () => {
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
+
+  assert.match(app, /class="library-cover library-cover-tone-/);
+  assert.match(app, /length > 52 \? " is-long" : ""/);
+  assert.match(app, /A Storybox story/);
+  assert.match(app, /const coverTone = getLibraryCoverTone\(story\)/);
+  assert.match(app, /hash = \(hash \* 31 \+ character\.codePointAt\(0\)\) >>> 0/);
+  assert.match(app, /story\.illustrationsApproved !== true/);
+  assert.match(app, /getLocalIllustration\(story\.id, 0, layout\)/);
+  assert.match(app, /await artwork\.decode\(\)/);
+  assert.match(app, /Artwork couldn’t be opened/);
+  assert.match(app, /Promise\.all\(\[coverLoads, audioLoads\]\)/);
+  assert.match(app, /libraryCoverUrls\.add\(url\)/);
+  assert.match(app, /libraryCoverUrls\.forEach\(\(url\) => URL\.revokeObjectURL\(url\)\)/);
+  assert.match(css, /\.library-cover\.has-art img/);
+  assert.match(css, /\.library-cover-art-title/);
+  assert.match(css, /\.library-cover-art-title \{[^}]*background: rgb\(28 22 17 \/ 68%\)/);
+  assert.match(css, /overflow-wrap: anywhere/);
+  assert.match(css, /\.library-cover\.is-long strong/);
+  assert.match(css, /\.library-cover\.has-art\.is-long \.library-cover-art-title/);
+  assert.match(css, /min-height: 300px/);
+  assert.match(css, /-webkit-line-clamp: unset/);
+  assert.match(css, /-webkit-line-clamp: 6/);
+  assert.match(css, /\.library-card h2 \{[^}]*overflow-wrap: anywhere/);
+  assert.match(css, /\.library-cover\.has-art img \{ object-fit: contain/);
+});
+
 test("StoryboxBookReader splits read-along sentences cleanly, computes timings, and builds XSS-safe printable book HTML", async () => {
   await import("../static/book-reader.js");
   const reader = globalThis.StoryboxBookReader;
