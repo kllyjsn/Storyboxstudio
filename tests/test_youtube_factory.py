@@ -4,15 +4,203 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FACTORY_SCRIPT = REPO_ROOT / "scripts" / "build_youtube_episode.py"
 SERIES_BIBLE = REPO_ROOT / "factory" / "series" / "pippa-and-bramble.json"
+MATH_BIBLE = SERIES_BIBLE.with_name("pippa-and-bramble-math-proto.json")
+MATH_EPISODE = "ep01b-stepping-stone-pattern"
 
 
 class TestYouTubeEpisodeFactory(unittest.TestCase):
+    def test_interactive_screenplay_retries_with_word_shortfall(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        series = factory.load_series(MATH_BIBLE)
+        episode = factory.find_episode(series, MATH_EPISODE)
+
+        def response(words, pause=3.0):
+            beats = [{"lines": [{"text": "word " * words}]} for _ in range(18)]
+            beats[0].update(bridge_to_next=True, bridge_prompt="Move to the next beat.")
+            if pause is not None:
+                beats[0]["lines"][0]["pause_after"] = pause
+            return {"choices": [{"message": {"content": json.dumps({"beats": beats})}}]}
+
+        for first, second, expected_calls in ((38, 38, 1), (34, 38, 2), (34, 34, 2)):
+            with self.subTest(first=first, second=second), tempfile.TemporaryDirectory() as tmpdir, \
+                 mock.patch.object(factory, "http_json", side_effect=[response(first), response(second)]) as request:
+                script_path = Path(tmpdir) / "script.json"
+                if second == 34:
+                    with self.assertRaisesRegex(RuntimeError, "at least 669 spoken words.*got 612"):
+                        factory.generate_episode_script(series, episode, Path(tmpdir), 18, 0, interactive_pauses=True)
+                    self.assertFalse(script_path.exists())
+                else:
+                    script = factory.generate_episode_script(series, episode, Path(tmpdir), 18, 0, interactive_pauses=True)
+                    self.assertEqual(len(script["beats"]), 18)
+                    self.assertFalse(script["beats"][0]["bridge_to_next"])
+                    self.assertEqual(script["beats"][0]["bridge_prompt"], "")
+                    self.assertTrue(script_path.is_file())
+                self.assertEqual(request.call_count, expected_calls)
+                first_messages = request.call_args_list[0].args[1]["messages"]
+                self.assertIn("43-53 spoken words per beat", first_messages[0]["content"])
+                if expected_calls == 2:
+                    retry_messages = request.call_args_list[1].args[1]["messages"]
+                    self.assertIn("57 short of the 669 minimum", retry_messages[-1]["content"])
+
+        for second_pause in (3.0, None):
+            with self.subTest(second_pause=second_pause), tempfile.TemporaryDirectory() as tmpdir, \
+                 mock.patch.object(factory, "http_json", side_effect=[response(38, 1.9), response(38, second_pause)]) as request:
+                if second_pause is None:
+                    with self.assertRaisesRegex(RuntimeError, "at least one interactive line"):
+                        factory.generate_episode_script(series, episode, Path(tmpdir), 18, 1, interactive_pauses=True)
+                    self.assertFalse((Path(tmpdir) / "script.json").exists())
+                else:
+                    script = factory.generate_episode_script(series, episode, Path(tmpdir), 18, 1, interactive_pauses=True)
+                    self.assertEqual(script["beats"][0]["lines"][0]["pause_after"], 3.0)
+                    self.assertFalse(script["beats"][0]["bridge_to_next"])
+                retry_messages = request.call_args_list[1].args[1]["messages"]
+                self.assertIn('at least one interactive question line', retry_messages[-1]["content"])
+
+    def test_short_screenplay_prompt_and_learn_cache(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        series = factory.load_series(MATH_BIBLE)
+        episode = factory.find_episode(series, MATH_EPISODE)
+        beats = [{"lines": [{"text": "word " * 12}]} for _ in range(18)]
+        response = {"choices": [{"message": {"content": json.dumps({"beats": beats})}}]}
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch.object(factory, "http_json", return_value=response) as request:
+            path = Path(tmpdir)
+            first = factory.generate_episode_script(series, episode, path, 18, 0, target_minutes=1.0)
+            self.assertIn("12-22 spoken words per beat", request.call_args.args[1]["messages"][0]["content"])
+            self.assertEqual(first, factory.generate_episode_script(series, episode, path, 18, 0, target_minutes=1.0))
+            self.assertEqual(request.call_count, 1)
+            changed = {**episode, "learn": {"topic": "shapes"}}
+            refreshed = factory.generate_episode_script(series, changed, path, 18, 0, target_minutes=1.0)
+            self.assertEqual(request.call_count, 2)
+            self.assertNotEqual(first["_meta"]["bible_hash"], refreshed["_meta"]["bible_hash"])
+
+    def test_math_dry_run_includes_all_beat_animations_and_runtime_override(self):
+        command = [sys.executable, str(FACTORY_SCRIPT), "--series", str(MATH_BIBLE), "--episode", MATH_EPISODE, "--dry-run"]
+        proc = subprocess.run(command + ["--animate-all-beats", "--target-minutes", "5.25"], capture_output=True, text=True, check=True)
+        plan = json.loads(proc.stdout)
+        budget = plan["budget"]
+        self.assertEqual(plan["target_minutes"], 5.25)
+        self.assertEqual(budget["beat_animations"], 18)
+        self.assertEqual(budget["bridges"], 0)
+        self.assertAlmostEqual(budget["beat_animations_usd"], 1.80)
+        self.assertAlmostEqual(
+            budget["estimated_total_usd"],
+            sum(budget[key] for key in ("script_usd", "art_usd", "tts_usd", "beat_animations_usd")),
+        )
+        invalid = subprocess.run(command + ["--target-minutes", "nan"], capture_output=True, text=True)
+        self.assertEqual(invalid.returncode, 2)
+        self.assertIn("positive, finite", invalid.stderr)
+
+    def test_math_smoke_test_animates_each_beat_and_writes_review_assets(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            proc = subprocess.run(
+                [
+                    sys.executable, str(FACTORY_SCRIPT), "--series", str(MATH_BIBLE), "--episode", MATH_EPISODE,
+                    "--smoke-test", "--animate-all-beats", "--interactive-pauses", "--foley", "--out", tmpdir,
+                ],
+                capture_output=True, text=True, check=True,
+            )
+            result = json.loads(proc.stdout)
+            self.assertEqual(result["beat_count"], 4)
+            self.assertEqual(result["beat_animation_count"], result["beat_count"])
+            self.assertEqual(result["bridge_count"], 0)
+            self.assertAlmostEqual(result["duration_sec"], 26.5, delta=0.15)
+            video = Path(result["video_path"])
+            self.assertEqual(len(list((video.parent / "render").glob("beat_*_anim.mp4"))), 4)
+            self.assertFalse(list((video.parent / "render").glob("beat_*_wc.mp4")))
+            self.assertIn("00:00:08,500 --> 00:00:12,000", Path(result["srt_path"]).read_text())
+            self.assertTrue((video.parent / "audio" / "foley_master.wav").is_file())
+            learn = json.loads(Path(result["learn_metadata_path"]).read_text())
+            self.assertIn("How many stepping stones?", learn["transcript"])
+            probe = subprocess.run(
+                ["ffprobe", "-v", "error", "-show_entries", "stream=width,height",
+                 "-of", "csv=p=0", result["contact_sheet_path"]],
+                capture_output=True, text=True, check=True,
+            )
+            self.assertEqual(probe.stdout.strip(), "1320,196")
+
+    def test_per_line_pauses_insert_silence_and_move_caption_cues(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            path = Path(tmpdir)
+            line, combined, captions = (path / name for name in ("line.wav", "combined.wav", "captions.srt"))
+            factory.write_silence_wav(line, 1.0)
+            timings = [
+                {"text": "How many?", "duration": 1.0, "pause_after": 3.0},
+                {"text": "One.", "duration": 1.0},
+                {"text": "Two.", "duration": 1.0},
+            ]
+            self.assertAlmostEqual(factory.concat_wavs_with_pauses([line] * 3, combined, timings), 6.45)
+            self.assertEqual([line["pause_after"] for line in timings], [3.0, 0.45, 0.0])
+            factory.write_srt(captions, [{"start": 0, "end": 6.45, "line_timings": timings}])
+            self.assertIn("00:00:04,000 --> 00:00:05,000", captions.read_text())
+            self.assertEqual(factory.concat_wavs_with_pauses([], combined, []), 0.0)
+            for invalid in (-1, float("inf")):
+                with self.assertRaises(ValueError):
+                    factory.concat_wavs_with_pauses([line], combined, [{"pause_after": invalid}])
+
+    def test_foley_is_soft_and_confined_to_beat_windows(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            out = Path(tmpdir) / "foley.wav"
+            cues = factory.FOLEY_CUES
+            duration = len(cues) + 2
+            factory.synthesize_foley_wav(
+                out, duration, [{"start": i, "end": i + 1, "foley": cue} for i, cue in enumerate(cues, 1)]
+            )
+            with wave.open(str(out)) as wav:
+                rate = wav.getframerate()
+                self.assertEqual(wav.getnframes(), duration * rate)
+                self.assertEqual(wav.readframes(rate), bytes(rate * 4))
+                for cue in cues:
+                    self.assertEqual(any(wav.readframes(rate)), cue != "none")
+                self.assertEqual(wav.readframes(rate), bytes(rate * 4))
+            factory.synthesize_foley_wav(out, 1, [])
+            with wave.open(str(out)) as wav:
+                self.assertFalse(any(wav.readframes(wav.getnframes())))
+
+    def test_contact_sheet_rejects_an_empty_plate_list(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            with self.assertRaisesRegex(ValueError, "at least one plate"):
+                factory.render_contact_sheet([], Path(tmpdir) / "sheet.png")
+
+    def test_beat_animation_submits_only_first_frame_and_focal_motion(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            plate = Path(tmpdir) / "plate.png"
+            path = Path(tmpdir) / "animations" / "beat_01_anim.mp4"
+            plate.write_bytes(b"plate")
+            with mock.patch.object(factory, "bridge_frame_data_url", return_value="data:image/jpeg;base64,plate"), \
+                 mock.patch.object(factory, "http_json", side_effect=[{"id": "job"}, {"status": "failed", "error": "test"}]) as request, \
+                 mock.patch.object(factory.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, "Beat animation beat_01_anim.mp4 failed: test"):
+                    factory.generate_beat_animation("Visual bible", {"motion_prompt": "A ripple widens."}, plate, path)
+            payload = request.call_args_list[0].args[1]
+            self.assertEqual(payload["duration"], 5)
+            self.assertFalse(payload["generate_audio"])
+            self.assertIn("A ripple widens.", payload["prompt"])
+            self.assertEqual([frame["frame_type"] for frame in payload["frame_images"]], ["first_frame"])
+            self.assertFalse(path.with_suffix(".pending.json").exists())
+
     def test_series_bible_has_five_original_episodes_and_cast(self):
         bible = json.loads(SERIES_BIBLE.read_text(encoding="utf-8"))
         self.assertEqual(bible["series_id"], "pippa-and-bramble")

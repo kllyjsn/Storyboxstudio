@@ -27,6 +27,7 @@ import hashlib
 import json
 import math
 import os
+import random
 import re
 import shutil
 import struct
@@ -194,12 +195,20 @@ def find_episode(series: dict[str, Any], episode_id: str) -> dict[str, Any]:
     raise SystemExit(f"Episode '{episode_id}' not found. Available: {available}")
 
 
-def estimate_episode_budget(series: dict[str, Any], beats: int, bridges: int) -> dict[str, Any]:
+def episode_target_minutes(series: dict[str, Any], episode: dict[str, Any], override: float | None = None) -> float:
+    minutes = float(override if override is not None else episode.get("target_minutes", series.get("target_minutes", 10)))
+    if not math.isfinite(minutes) or minutes <= 0:
+        raise ValueError("Target minutes must be a positive, finite number.")
+    return minutes
+
+
+def estimate_episode_budget(series: dict[str, Any], beats: int, bridges: int, animate_all_beats: bool = False) -> dict[str, Any]:
     images = beats + 1  # beats + 1280x720 thumbnail
     art_usd = round(images * EST_COST_PER_IMAGE_USD, 2)
     bridge_usd = round(bridges * EST_COST_PER_BRIDGE_USD, 2)
     tts_usd = round(beats * EST_COST_PER_TTS_BEAT_USD, 2)
-    total_usd = round(EST_COST_SCRIPT_USD + art_usd + bridge_usd + tts_usd, 2)
+    animation_usd = round(beats * EST_COST_PER_BRIDGE_USD, 2) if animate_all_beats else 0.0
+    total_usd = round(EST_COST_SCRIPT_USD + art_usd + bridge_usd + animation_usd + tts_usd, 2)
     return {
         "beats": beats,
         "images_including_thumbnail": images,
@@ -207,6 +216,7 @@ def estimate_episode_budget(series: dict[str, Any], beats: int, bridges: int) ->
         "script_usd": EST_COST_SCRIPT_USD,
         "art_usd": art_usd,
         "bridges_usd": bridge_usd,
+        **({"beat_animations": beats, "beat_animations_usd": animation_usd} if animate_all_beats else {}),
         "tts_usd": tts_usd,
         "cinema_score_usd": 0.0,
         "ffmpeg_render_usd": 0.0,
@@ -226,9 +236,34 @@ def extract_json_object(raw: str) -> dict[str, Any]:
     return json.loads(cleaned[start : end + 1])
 
 
-def generate_episode_script(series: dict[str, Any], episode: dict[str, Any], out_dir: Path, target_beats: int, target_bridges: int) -> dict[str, Any]:
+FOLEY_CUES = ("stream_splash", "leaves_rustle", "footsteps", "stones_clink", "crickets_twilight", "none")
+
+
+def generate_episode_script(
+    series: dict[str, Any], episode: dict[str, Any], out_dir: Path, target_beats: int, target_bridges: int,
+    *, target_minutes: float | None = None, animate_all_beats: bool = False,
+    interactive_pauses: bool = False, foley: bool = False,
+) -> dict[str, Any]:
     script_path = out_dir / "script.json"
-    target_minutes = float(series.get("target_minutes", 10))
+    target_minutes = episode_target_minutes(series, episode, target_minutes)
+    extras = []
+    if animate_all_beats:
+        extras.append('- Every beat must have a "motion_prompt": describe one clear, gentle focal micro-action over five seconds. Keep a locked camera and watercolor continuity; avoid cuts, fast action, morphing, and new objects appearing.')
+    if interactive_pauses:
+        pause_count = max(1, round(target_minutes * 60 / 45) - 1)
+        extras.append(
+            f'- Weave {pause_count} short participatory look-and-count or See-Think-Wonder early-math moments, about every 45 seconds. '
+            'Give each a warm question as its own line with "pause_after": 3.0, followed by a gentle count-along or answer in the same beat. '
+            'Keep the same countable objects clearly visible and unchanged throughout the beat, including during the pause. '
+            'Do not mark beats with counting pauses for scene bridges. '
+            'Make the last act a quiet wind-down; place the final question before the bedtime close.'
+        )
+    if foley:
+        extras.append(f'- Each beat must have "foley": one of {json.dumps(FOLEY_CUES)}, matching the focal action or background; choose "none" for quiet.')
+    extra_requirements = "\n".join(extras)
+    motion_field = '\n      "motion_prompt": "string",' if animate_all_beats else ""
+    foley_field = '\n      "foley": "none",' if foley else ""
+    pause_field = ', "pause_after": 3.0' if interactive_pauses else ""
     bible_hash = content_digest(
         SCRIPT_MODEL,
         str(target_minutes),
@@ -236,6 +271,8 @@ def generate_episode_script(series: dict[str, Any], episode: dict[str, Any], out
         episode.get("title", ""),
         episode.get("premise", ""),
         json.dumps(episode.get("acts", []), sort_keys=True),
+        json.dumps(episode.get("learn") or {}, sort_keys=True),
+        *extras,
     )
     if script_path.exists():
         cached = json.loads(script_path.read_text(encoding="utf-8"))
@@ -249,10 +286,14 @@ def generate_episode_script(series: dict[str, Any], episode: dict[str, Any], out
             return cached
 
     acts = episode.get("acts", [])
-    min_words = int(target_minutes * 130)
+    spoken_minutes = max(1.0, target_minutes - 0.35) if interactive_pauses else target_minutes
+    min_words = int(spoken_minutes * 130)
     target_words_high = int(target_minutes * 150)
-    words_per_beat_low = max(35, math.ceil(min_words / max(1, target_beats)))
+    words_per_beat_low = max(12, math.ceil(min_words / max(1, target_beats)))
     words_per_beat_high = max(words_per_beat_low + 10, math.ceil(target_words_high / max(1, target_beats)))
+    if interactive_pauses:
+        words_per_beat_low += 5
+        words_per_beat_high += 5
     prompt = f"""You are the showrunner for "{series['series_title']}", a calm, warm, wholesome original watercolor bedtime animated series for children ages 3-8.
 
 Create a complete {target_minutes:g}-minute episode screenplay in strict JSON for Episode {episode['episode_number']}: "{episode['title']}".
@@ -261,7 +302,8 @@ Four Acts: {json.dumps(acts)}
 Visual Bible (keep consistent in every scene): {series['visual_bible']}
 
 Requirements:
-- Return exactly {target_beats} sequential visual beats evenly distributed across the 4 acts (~{words_per_beat_low}-{words_per_beat_high} spoken words per beat, ~{min_words:,}-{target_words_high:,} words total so narration lasts ~{target_minutes:g} minutes).
+{extra_requirements}
+- Return exactly {target_beats} sequential visual beats evenly distributed across the 4 acts. Aim for {words_per_beat_low}-{words_per_beat_high} spoken words per beat and at least {min_words:,} spoken words total. Count only words inside lines[].text, not visual directions or metadata. Use full narration sentences even on beats with short questions.
 - Mark exactly {target_bridges} beats (never the final beat) with `"bridge_to_next": true`, focusing on act transitions and emotional turning points where an animated first_frame->last_frame transition shines.
 - Each beat has `"lines"`: an array of 1-3 short spoken items with `"speaker"` in `["narrator", "pippa", "friend"]` and `"text"` (warm, rhythmic, read-aloud prose, zero sound-effect brackets, strictly child-safe).
 - `"mood"` must be one of `["meadow", "adventure", "lullaby", "winter"]`, easing into `"lullaby"` for Act 4.
@@ -285,40 +327,66 @@ Return ONLY valid JSON with this exact shape:
       "camera_move": "push_in",
       "bridge_to_next": false,
       "visual_prompt": "string",
-      "bridge_prompt": "",
-      "lines": [{{"speaker": "narrator", "text": "string"}}]
+      "bridge_prompt": "",{motion_field}{foley_field}
+      "lines": [{{"speaker": "narrator", "text": "string"{pause_field}}}]
     }}
   ]
 }}"""
 
-    resp = http_json(
-        f"{OR_BASE}/chat/completions",
-        {
-            "model": SCRIPT_MODEL,
-            "temperature": 0.7,
-            "max_tokens": 12000,
-            "response_format": {"type": "json_object"},
-            "messages": [{"role": "user", "content": prompt}],
-        },
-        timeout=120,
-    )
-    content = resp["choices"][0]["message"]["content"]
-    script = extract_json_object(content)
-    beats = script.get("beats", [])
-    if len(beats) != target_beats:
-        raise RuntimeError(f"Expected exactly {target_beats} beats, got {len(beats)}")
-    word_count = sum(
-        len(str(line.get("text") or "").split())
-        for beat in beats
-        for line in beat.get("lines", [])
-    )
-    if word_count < min_words:
-        raise RuntimeError(
-            f"Expected at least {min_words} spoken words for a {target_minutes:g}-minute episode, got {word_count}"
+    messages = [{"role": "user", "content": prompt}]
+    for _ in range(2):
+        resp = http_json(
+            f"{OR_BASE}/chat/completions",
+            {
+                "model": SCRIPT_MODEL,
+                "temperature": 0.7,
+                "max_tokens": 12000,
+                "response_format": {"type": "json_object"},
+                "messages": messages,
+            },
+            timeout=120,
         )
-    # Ensure final beat never requests a bridge past the end
-    beats[-1]["bridge_to_next"] = False
-    beats[-1]["bridge_prompt"] = ""
+        content = resp["choices"][0]["message"]["content"]
+        script = extract_json_object(content)
+        beats = script.get("beats", [])
+        if len(beats) != target_beats:
+            raise RuntimeError(f"Expected exactly {target_beats} beats, got {len(beats)}")
+        word_count = sum(
+            len(str(line.get("text") or "").split())
+            for beat in beats
+            for line in beat.get("lines", [])
+        )
+        pause_beats = [
+            beat for beat in beats
+            if any(float(line.get("pause_after") or 0) >= 2.0 for line in beat.get("lines", []))
+        ] if interactive_pauses else []
+        problems = []
+        if word_count < min_words:
+            problems.append(
+                f"The draft has {word_count} spoken words, {min_words - word_count} short of the {min_words} minimum. "
+                "Expand the spoken narration with calm, specific story details, not filler."
+            )
+        if interactive_pauses and not pause_beats:
+            problems.append('Include at least one interactive question line with "pause_after": 3.0 (minimum 2.0 seconds).')
+        if not problems:
+            break
+        messages = [
+            *messages,
+            {"role": "assistant", "content": content},
+            {"role": "user", "content": (
+                " ".join(problems) + " " +
+                f"Return the complete revised JSON with the same {target_beats} beats and all original requirements."
+            )},
+        ]
+    else:
+        if word_count < min_words:
+            raise RuntimeError(
+                f"Expected at least {min_words} spoken words for a {target_minutes:g}-minute episode, got {word_count}"
+            )
+        raise RuntimeError('Expected at least one interactive line with "pause_after" of 2.0 seconds or more.')
+    for beat in [*pause_beats, beats[-1]]:
+        beat["bridge_to_next"] = False
+        beat["bridge_prompt"] = ""
     script["_meta"] = {
         "script_model": SCRIPT_MODEL,
         "target_minutes": target_minutes,
@@ -422,8 +490,6 @@ def generate_bridge_clip(
     last_png: Path,
     out_mp4: Path,
 ) -> float:
-    first_bytes = first_png.read_bytes()
-    last_bytes = last_png.read_bytes()
     prompt = (
         f"Gentle 2D hand-painted cold-press watercolor picture-book film transition. {visual_bible} "
         f"Transition smoothly over 5 seconds without looping or cutting from {beat.get('chapter_title', 'this scene')} "
@@ -431,13 +497,26 @@ def generate_bridge_clip(
         f"{beat.get('bridge_prompt') or 'Fluid continuous camera glide and gentle character motion landing seamlessly on the exact next scene composition.'} "
         "Strictly wholesome and child-safe. No text, letters, logos, or watermarks."
     )
-    sig = content_digest(
-        VIDEO_MODEL,
-        str(int(BRIDGE_DURATION_SEC)),
-        prompt,
-        hashlib.sha256(first_bytes).hexdigest(),
-        hashlib.sha256(last_bytes).hexdigest(),
+    return generate_motion_clip(prompt, first_png, out_mp4, f"Bridge clip {beat.get('id', out_mp4.name)}", last_png=last_png)
+
+
+def generate_beat_animation(visual_bible: str, beat: dict[str, Any], first_png: Path, out_mp4: Path) -> float:
+    prompt = (
+        f"Gentle 2D cold-press watercolor picture-book animation. {visual_bible} "
+        "Use the first frame as the exact composition. Animate only one gentle focal action over five seconds: "
+        f"{beat.get('motion_prompt') or 'Let a focal detail in the existing scene move softly.'} "
+        "Ease into and out of the motion. Keep the camera fixed and preserve all characters, "
+        "objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe."
     )
+    return generate_motion_clip(prompt, first_png, out_mp4, f"Beat animation {out_mp4.name}")
+
+
+def generate_motion_clip(prompt: str, first_png: Path, out_mp4: Path, label: str, last_png: Path | None = None) -> float:
+    frames = {"first_frame": first_png.read_bytes()}
+    if last_png is not None:
+        frames["last_frame"] = last_png.read_bytes()
+    frame_hashes = {f"{role}_sha256": hashlib.sha256(data).hexdigest() for role, data in frames.items()}
+    sig = content_digest(VIDEO_MODEL, str(int(BRIDGE_DURATION_SEC)), prompt, *frame_hashes.values())
     meta_path = out_mp4.with_suffix(".json")
     pending_path = out_mp4.with_suffix(".pending.json")
     if out_mp4.exists() and meta_path.exists() and out_mp4.stat().st_size > 80000:
@@ -448,8 +527,7 @@ def generate_bridge_clip(
                     "model": VIDEO_MODEL,
                     "prompt": prompt,
                     "duration_s": round(probe_duration(out_mp4), 2),
-                    "first_frame_sha256": hashlib.sha256(first_bytes).hexdigest(),
-                    "last_frame_sha256": hashlib.sha256(last_bytes).hexdigest(),
+                    **frame_hashes,
                 }
             )
             meta_path.write_text(json.dumps(cached_meta, indent=2), encoding="utf-8")
@@ -473,8 +551,8 @@ def generate_bridge_clip(
                 "aspect_ratio": "16:9",
                 "generate_audio": False,
                 "frame_images": [
-                    {"type": "image_url", "image_url": {"url": bridge_frame_data_url(first_bytes)}, "frame_type": "first_frame"},
-                    {"type": "image_url", "image_url": {"url": bridge_frame_data_url(last_bytes)}, "frame_type": "last_frame"},
+                    {"type": "image_url", "image_url": {"url": bridge_frame_data_url(data)}, "frame_type": role}
+                    for role, data in frames.items()
                 ],
             },
             timeout=90,
@@ -505,8 +583,7 @@ def generate_bridge_clip(
                         "cost_usd": round(cost, 4),
                         "duration_s": round(probe_duration(out_mp4), 2),
                         "content_hash": sig,
-                        "first_frame_sha256": hashlib.sha256(first_bytes).hexdigest(),
-                        "last_frame_sha256": hashlib.sha256(last_bytes).hexdigest(),
+                        **frame_hashes,
                     },
                     indent=2,
                 ),
@@ -516,8 +593,8 @@ def generate_bridge_clip(
             return cost
         if status in ("failed", "cancelled", "expired"):
             pending_path.unlink(missing_ok=True)
-            raise RuntimeError(f"Bridge clip {beat['id']} {status}: {st.get('error')}")
-    raise RuntimeError(f"Bridge clip {beat['id']} timed out while polling.")
+            raise RuntimeError(f"{label} {status}: {st.get('error')}")
+    raise RuntimeError(f"{label} timed out while polling.")
 
 
 def synthesize_tts_line(text: str, voice_cfg: dict[str, str], out_wav: Path) -> None:
@@ -564,9 +641,23 @@ def write_silence_wav(out_wav: Path, duration_sec: float) -> None:
 
 
 def concat_wavs(wav_paths: list[Path], out_wav: Path, pause_sec: float = 0.0) -> float:
+    return concat_wavs_with_pauses(
+        wav_paths, out_wav,
+        [{"pause_after": pause_sec}] * max(0, len(wav_paths) - 1) + [{"pause_after": 0.0}] if wav_paths else [],
+    )
+
+
+def concat_wavs_with_pauses(
+    wav_paths: list[Path], out_wav: Path, line_timings: list[dict[str, Any]],
+) -> float:
+    if len(wav_paths) != len(line_timings):
+        raise ValueError("Each narration WAV needs one line timing.")
+    for idx, line in enumerate(line_timings):
+        pause = float(line.get("pause_after", 0.45 if idx < len(wav_paths) - 1 else 0.0))
+        if not math.isfinite(pause) or pause < 0:
+            raise ValueError("Narration pauses must be finite and non-negative.")
+        line["pause_after"] = pause
     out_wav.parent.mkdir(parents=True, exist_ok=True)
-    pause_frames = int(round(pause_sec * AUDIO_SAMPLE_RATE)) if pause_sec > 0 else 0
-    silence_bytes = b"\x00\x00\x00\x00" * pause_frames
     with wave.open(str(out_wav), "wb") as out_wf:
         out_wf.setnchannels(2)
         out_wf.setsampwidth(2)
@@ -574,9 +665,8 @@ def concat_wavs(wav_paths: list[Path], out_wav: Path, pause_sec: float = 0.0) ->
         for idx, p in enumerate(wav_paths):
             with wave.open(str(p), "rb") as in_wf:
                 out_wf.writeframes(in_wf.readframes(in_wf.getnframes()))
-            if pause_frames and idx < len(wav_paths) - 1:
-                out_wf.writeframes(silence_bytes)
-    return probe_duration(out_wav)
+            out_wf.writeframes(b"\x00\x00\x00\x00" * round(line_timings[idx]["pause_after"] * AUDIO_SAMPLE_RATE))
+    return probe_duration(out_wav) if wav_paths else 0.0
 
 
 def synthesize_cinema_score_wav(
@@ -676,13 +766,65 @@ def synthesize_cinema_score_wav(
         wf.writeframes(pcm)
 
 
-def mix_and_master_audio(narration_wav: Path, score_wav: Path, out_wav: Path, intro_sec: float) -> float:
+def synthesize_foley_wav(out_wav: Path, total_duration_sec: float, beat_timings: list[dict[str, Any]]) -> None:
+    cues = {
+        # (spacing, length, noise smoothing, pitch, gain)
+        "stream_splash": (2.7, 0.95, 0.09, 160, 3900),
+        "leaves_rustle": (3.7, 1.15, 0.24, 0, 3200),
+        "footsteps": (1.10, 0.29, 0.035, 95, 3500),
+        "stones_clink": (2.3, 0.24, 0.15, 560, 1500),
+        "crickets_twilight": (3.4, 0.54, 0.25, 1840, 720),
+    }
+    rate = AUDIO_SAMPLE_RATE
+    frames = max(0, round(total_duration_sec * rate))
+    rng = random.Random(0)
+    cursor = 0
+    out_wav.parent.mkdir(parents=True, exist_ok=True)
+    with wave.open(str(out_wav), "wb") as out:
+        out.setparams((2, 2, rate, 0, "NONE", "not compressed"))
+
+        def silence(count: int) -> None:
+            for pos in range(0, count, rate):
+                out.writeframesraw(bytes(4 * min(rate, count - pos)))
+
+        for beat in beat_timings:
+            cue = beat.get("foley")
+            if cue not in cues:
+                continue
+            spacing, length, smoothing, pitch, gain = cues[cue]
+            event = max(cursor, round((float(beat["start"]) + 0.25) * rate))
+            stop = min(frames, round(float(beat["end"]) * rate))
+            while event < stop:
+                count = min(round(length * rate), stop - event)
+                silence(event - cursor)
+                data = bytearray(count * 4)
+                noise = 0.0
+                for i in range(count):
+                    t = i / rate
+                    noise += smoothing * (rng.uniform(-1, 1) - noise)
+                    env = min(1.0, i / (rate * 0.04)) * (1.0 - i / count) ** 2
+                    tone = math.sin(math.tau * pitch * t) if pitch else 0.0
+                    if cue == "crickets_twilight":
+                        env *= math.sin(math.pi * 6 * t) ** 2
+                    sample = int(gain * env * (noise + 0.28 * tone))
+                    struct.pack_into("<hh", data, i * 4, sample, int(sample * 0.88))
+                out.writeframesraw(data)
+                cursor = event + count
+                event += round(spacing * rate)
+        silence(frames - cursor)
+
+
+def mix_and_master_audio(
+    narration_wav: Path, score_wav: Path, out_wav: Path, intro_sec: float, foley_wav: Path | None = None,
+) -> float:
     """Mix narration (delayed by intro_sec) over ducked Cinema Audio and master to -14 LUFS."""
     delay_ms = int(round(intro_sec * 1000))
+    foley_filter = f"[2:a]aresample={AUDIO_SAMPLE_RATE},volume=0.10[foley];" if foley_wav else ""
+    foley_mix = "[foley]" if foley_wav else ""
     filter_complex = (
         f"[0:a]aresample={AUDIO_SAMPLE_RATE},adelay={delay_ms}|{delay_ms},volume=1.0[narr];"
         f"[1:a]aresample={AUDIO_SAMPLE_RATE},volume=0.30[score];"
-        "[narr][score]amix=inputs=2:duration=longest:dropout_transition=2:normalize=0,"
+        f"{foley_filter}[narr][score]{foley_mix}amix=inputs={3 if foley_wav else 2}:duration=longest:dropout_transition=2:normalize=0,"
         "loudnorm=I=-14:TP=-1.5:LRA=11[out]"
     )
     subprocess.run(
@@ -693,6 +835,7 @@ def mix_and_master_audio(narration_wav: Path, score_wav: Path, out_wav: Path, in
             str(narration_wav),
             "-i",
             str(score_wav),
+            *(["-i", str(foley_wav)] if foley_wav else []),
             "-filter_complex",
             filter_complex,
             "-map",
@@ -881,6 +1024,61 @@ def normalize_bridge_segment(bridge_mp4: Path, out_mp4: Path, target_duration_se
         check=True,
         stdout=subprocess.DEVNULL,
         stderr=subprocess.DEVNULL,
+    )
+
+
+def normalize_beat_animation_segment(anim_mp4: Path, out_mp4: Path, target_duration_sec: float) -> None:
+    actual = probe_duration(anim_mp4)
+    if not math.isfinite(actual) or actual <= 0 or not math.isfinite(target_duration_sec) or target_duration_sec <= 0:
+        raise ValueError("Animation source and target durations must be positive and finite.")
+    size_filter = (
+        f"scale={VIDEO_WIDTH}:{VIDEO_HEIGHT}:force_original_aspect_ratio=increase,"
+        f"crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},setsar=1"
+    )
+    cmd = ["ffmpeg", "-y", "-loglevel", "error", "-filter_threads", "2", "-filter_complex_threads", "2"]
+    target_args = [
+        "-t", f"{target_duration_sec:.3f}", "-an", "-c:v", "libx264",
+        "-preset", "fast", "-pix_fmt", "yuv420p", "-crf", "19", str(out_mp4),
+    ]
+    if target_duration_sec <= actual * 1.5:
+        slow = f"setpts={max(1, target_duration_sec / actual):.9f}*(PTS-STARTPTS),fps={VIDEO_FPS}"
+        subprocess.run(cmd + ["-i", str(anim_mp4), "-vf", f"{slow},{size_filter}"] + target_args, check=True)
+        return
+
+    loop_path = out_mp4.with_suffix(".cycle.mp4")
+    try:
+        subprocess.run(
+            cmd + [
+                "-i", str(anim_mp4),
+                "-filter_complex",
+                f"[0:v]setpts=(PTS-STARTPTS)/0.75,fps={VIDEO_FPS},format=yuv420p,split[fwd][back];"
+                "[back]reverse[r];[fwd][r]concat=n=2:v=1:a=0[cycle]",
+                "-map", "[cycle]", "-c:v", "libx264", "-preset", "fast", "-crf", "16", str(loop_path),
+            ],
+            check=True,
+        )
+        subprocess.run(
+            cmd + ["-stream_loop", "-1", "-i", str(loop_path), "-vf", f"{size_filter},fps={VIDEO_FPS}"] + target_args,
+            check=True,
+        )
+    finally:
+        loop_path.unlink(missing_ok=True)
+
+
+def render_contact_sheet(plates: list[Path], out_png: Path) -> None:
+    if not plates:
+        raise ValueError("A contact sheet needs at least one plate.")
+    columns = min(4, len(plates))
+    rows = math.ceil(len(plates) / columns)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-loglevel", "error", "-filter_threads", "2",
+            "-f", "image2pipe", "-c:v", "png", "-i", "pipe:0", "-frames:v", "1",
+            "-vf", f"scale=320:180,tile={columns}x{rows}:margin=8:padding=8:color=white",
+            "-threads", "1", str(out_png),
+        ],
+        input=b"".join(plate.read_bytes() for plate in plates),
+        check=True,
     )
 
 
@@ -1102,6 +1300,27 @@ def create_smoke_test_assets(work_dir: Path, series: dict[str, Any], episode: di
     return script, plates, {0: bridge0}, beat_wavs
 
 
+def create_smoke_animations(work_dir: Path, plates: list[Path]) -> dict[int, Path]:
+    animations = work_dir / "animations"
+    animations.mkdir(exist_ok=True)
+    result = {}
+    for i, plate in enumerate(plates):
+        path = animations / f"beat_{i+1:02d}_anim.mp4"
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-loglevel", "error", "-filter_threads", "2",
+                "-loop", "1", "-framerate", "24", "-i", str(plate),
+                "-f", "lavfi", "-i", "color=c=#d3b68d:s=48x48:r=24",
+                "-filter_complex_threads", "2",
+                "-filter_complex", "[0:v]scale=640:360[base];[base][1:v]overlay=x=290:y='150+18*sin(2*PI*t/5)'",
+                "-t", "5", "-an", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path),
+            ],
+            check=True,
+        )
+        result[i] = path
+    return result
+
+
 def stitch_episode_video(
     work_dir: Path,
     series: dict[str, Any],
@@ -1112,6 +1331,9 @@ def stitch_episode_video(
     beat_wavs: list[Path],
     intro_sec: float = TITLE_CARD_SEC,
     outro_sec: float = END_CARD_SEC,
+    *,
+    beat_animations: dict[int, Path] | None = None,
+    foley: bool = False,
 ) -> dict[str, Any]:
     render_dir = work_dir / "render"
     audio_dir = work_dir / "audio"
@@ -1142,6 +1364,7 @@ def stitch_episode_video(
                 "duration": round(dur, 3),
                 "lines": beat.get("lines", []),
                 "line_timings": line_timings,
+                "foley": beat.get("foley", "none"),
             }
         )
         cursor += dur
@@ -1151,7 +1374,10 @@ def stitch_episode_video(
     score_wav = audio_dir / "score_master.wav"
     synthesize_cinema_score_wav(score_wav, total_duration_sec, beat_timings)
     final_audio_wav = audio_dir / "final_mix.wav"
-    mix_and_master_audio(narration_wav, score_wav, final_audio_wav, intro_sec=intro_sec)
+    foley_wav = audio_dir / "foley_master.wav" if foley else None
+    if foley_wav is not None:
+        synthesize_foley_wav(foley_wav, total_duration_sec, beat_timings)
+    mix_and_master_audio(narration_wav, score_wav, final_audio_wav, intro_sec=intro_sec, foley_wav=foley_wav)
 
     # 3. Render Title Card, Beat Segments (watercolor + non-looping bridges), and End Card
     segments: list[Path] = []
@@ -1169,16 +1395,24 @@ def stitch_episode_video(
         dur = bt["duration"]
         beat = beats[i]
         bridge_src = bridges.get(i)
+        anim_src = (beat_animations or {}).get(i)
         if bridge_src and bridge_src.exists():
             bridge_len = min(BRIDGE_DURATION_SEC, max(1.5, dur * 0.55 if dur < BRIDGE_DURATION_SEC + 1.0 else BRIDGE_DURATION_SEC))
             wc_len = max(0.0, dur - bridge_len)
             if wc_len >= 0.6:
                 wc_seg = render_dir / f"beat_{i+1:02d}_wc.mp4"
-                render_watercolor_beat_segment(plates[i], wc_seg, wc_len, beat.get("camera_move", "push_in"), settle_for_bridge=True)
+                if anim_src is not None:
+                    normalize_beat_animation_segment(anim_src, wc_seg, wc_len)
+                else:
+                    render_watercolor_beat_segment(plates[i], wc_seg, wc_len, beat.get("camera_move", "push_in"), settle_for_bridge=True)
                 segments.append(wc_seg)
             br_seg = render_dir / f"beat_{i+1:02d}_bridge.mp4"
             normalize_bridge_segment(bridge_src, br_seg, bridge_len)
             segments.append(br_seg)
+        elif anim_src is not None:
+            anim_seg = render_dir / f"beat_{i+1:02d}_anim.mp4"
+            normalize_beat_animation_segment(anim_src, anim_seg, dur)
+            segments.append(anim_seg)
         else:
             wc_seg = render_dir / f"beat_{i+1:02d}_wc.mp4"
             render_watercolor_beat_segment(plates[i], wc_seg, dur, beat.get("camera_move", "push_in"), settle_for_bridge=False)
@@ -1236,26 +1470,48 @@ def stitch_episode_video(
     yt_meta = build_youtube_metadata(series, episode, script, beat_timings)
     meta_path = work_dir / "youtube_metadata.json"
     meta_path.write_text(json.dumps(yt_meta, indent=2), encoding="utf-8")
+    learn_result = {}
+    if "learn" in episode:
+        learn_path = work_dir / "learn_metadata.json"
+        transcript = "\n".join(
+            line["text"].strip() for beat in beats for line in beat.get("lines", []) if line.get("text")
+        )
+        learn_path.write_text(json.dumps({**episode["learn"], "transcript": transcript}, indent=2), encoding="utf-8")
+        learn_result["learn_metadata_path"] = str(learn_path)
+    contact_sheet_path = work_dir / "review_contact_sheet.png"
+    render_contact_sheet(plates, contact_sheet_path)
 
     return {
         "video_path": str(out_mp4),
         "duration_sec": round(probe_duration(out_mp4), 2),
         "srt_path": str(srt_path),
         "metadata_path": str(meta_path),
+        **learn_result,
         "thumbnail_path": str(work_dir / "thumbnail.png"),
+        "contact_sheet_path": str(contact_sheet_path),
         "beat_count": len(beat_timings),
         "bridge_count": len(bridges),
+        **({"beat_animation_count": len(beat_animations)} if beat_animations is not None else {}),
     }
 
 
-def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_root: Path, beats_override: int | None, bridges_override: int | None) -> dict[str, Any]:
+def run_production_episode(
+    series: dict[str, Any], episode: dict[str, Any], out_root: Path,
+    beats_override: int | None, bridges_override: int | None,
+    *, target_minutes: float | None = None, animate_all_beats: bool = False,
+    interactive_pauses: bool = False, foley: bool = False,
+) -> dict[str, Any]:
     work_dir = out_root / episode["id"]
     work_dir.mkdir(parents=True, exist_ok=True)
     target_beats = beats_override or int(series.get("target_beats", 28))
     target_bridges = min(target_beats - 1, bridges_override if bridges_override is not None else int(series.get("target_bridges", 10)))
 
     print(f"[1/5] Generating {target_beats}-beat screenplay for {episode['title']}…", flush=True)
-    script = generate_episode_script(series, episode, work_dir, target_beats, target_bridges)
+    target_minutes = episode_target_minutes(series, episode, target_minutes)
+    script = generate_episode_script(
+        series, episode, work_dir, target_beats, target_bridges, target_minutes=target_minutes,
+        animate_all_beats=animate_all_beats, interactive_pauses=interactive_pauses, foley=foley,
+    )
     beats = script["beats"]
 
     print(f"[2/5] Synthesizing multi-voice narration ({len(beats)} beats) & verifying episode duration…", flush=True)
@@ -1276,7 +1532,6 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
         ):
             line_wavs: list[Path] = []
             line_timings: list[dict[str, Any]] = []
-            line_pause = 0.45
             valid_lines = [line for line in beat.get("lines", []) if (line.get("text") or "").strip()]
             for li, line in enumerate(valid_lines):
                 text = (line.get("text") or "").strip()
@@ -1290,23 +1545,23 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
                         "speaker": speaker,
                         "text": text,
                         "duration": round(probe_duration(lw), 3),
-                        "pause_after": line_pause if li < len(valid_lines) - 1 else 0.0,
+                        **({"pause_after": line["pause_after"]} if "pause_after" in line else {}),
                     }
                 )
             if line_wavs:
-                concat_wavs(line_wavs, beat_wav, pause_sec=line_pause)
+                concat_wavs_with_pauses(line_wavs, beat_wav, line_timings)
             else:
                 write_silence_wav(beat_wav, 4.0)
             timings_path.write_text(json.dumps(line_timings, indent=2), encoding="utf-8")
             beat_hash_path.write_text(beat_sig, encoding="utf-8")
         beat_wavs.append(beat_wav)
 
-    expected_total_sec = float(series.get("target_minutes", 10)) * 60.0
+    expected_total_sec = target_minutes * 60.0
     narration_total_sec = sum(probe_duration(path) for path in beat_wavs) + max(0, len(beat_wavs) - 1) * 0.5
     rendered_total_sec = TITLE_CARD_SEC + narration_total_sec + END_CARD_SEC
     if rendered_total_sec < expected_total_sec * 0.95:
         raise RuntimeError(
-            f"Narration is too short for the {series.get('target_minutes', 10)}-minute target "
+            f"Narration is too short for the {target_minutes:g}-minute target "
             f"({rendered_total_sec:.1f}s rendered vs >= {expected_total_sec * 0.95:.1f}s required). "
             "Regenerate or expand script.json before generating artwork or rendering."
         )
@@ -1326,9 +1581,11 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
             art_cost += fut.result()
 
     bridge_indices = [i for i, b in enumerate(beats[:-1]) if b.get("bridge_to_next")][:target_bridges]
-    print(f"[4/5] Generating {len(bridge_indices)} Mischief 2 first_frame->last_frame scene bridges…", flush=True)
-    bridges: dict[int, Path] = {}
+    print(f"[4/5] Generating {len(bridge_indices)} scene bridges and {len(beats) if animate_all_beats else 0} beat animations…", flush=True)
+    bridges = {i: work_dir / "bridges" / f"bridge_{i+1:02d}.mp4" for i in bridge_indices}
+    beat_animations = {i: work_dir / "animations" / f"beat_{i+1:02d}_anim.mp4" for i in range(len(beats))} if animate_all_beats else {}
     bridge_cost = 0.0
+    animation_cost = 0.0
     with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
         fut_map = {
             pool.submit(
@@ -1338,17 +1595,25 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
                 beats[i + 1],
                 plates[i],
                 plates[i + 1],
-                work_dir / "bridges" / f"bridge_{i+1:02d}.mp4",
-            ): i
-            for i in bridge_indices
+                bridge,
+            ): "bridge"
+            for i, bridge in bridges.items()
         }
+        fut_map.update(
+            {pool.submit(generate_beat_animation, series["visual_bible"], beats[i], plates[i], path): "animation"
+             for i, path in beat_animations.items()}
+        )
         for fut in concurrent.futures.as_completed(fut_map):
-            idx = fut_map[fut]
-            bridge_cost += fut.result()
-            bridges[idx] = work_dir / "bridges" / f"bridge_{idx+1:02d}.mp4"
+            if fut_map[fut] == "bridge":
+                bridge_cost += fut.result()
+            else:
+                animation_cost += fut.result()
 
     print("[5/5] Mastering -14 LUFS audio & rendering 1080p 30fps YouTube MP4…", flush=True)
-    result = stitch_episode_video(work_dir, series, episode, script, plates, bridges, beat_wavs)
+    result = stitch_episode_video(
+        work_dir, series, episode, script, plates, bridges, beat_wavs,
+        beat_animations=beat_animations if animate_all_beats else None, foley=foley,
+    )
     scene_assets = []
     for plate in plates:
         if not plate.is_file():
@@ -1364,20 +1629,19 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
                 "generation": json.loads(provenance_path.read_text(encoding="utf-8")),
             }
         )
-    for bridge in bridges.values():
-        if not bridge.is_file():
-            continue
-        provenance_path = bridge.with_suffix(".json")
-        if not provenance_path.is_file():
-            raise RuntimeError(f"Missing bridge provenance: {provenance_path}")
-        scene_assets.append(
-            {
-                "kind": "scene-bridge",
-                "file": bridge.name,
-                "sha256": file_sha256(bridge),
-                "generation": json.loads(provenance_path.read_text(encoding="utf-8")),
-            }
-        )
+    for kind, clips in (("scene-bridge", bridges), ("beat-animation", beat_animations)):
+        for clip in clips.values():
+            provenance_path = clip.with_suffix(".json")
+            if not provenance_path.is_file():
+                raise RuntimeError(f"Missing {kind} provenance: {provenance_path}")
+            scene_assets.append(
+                {
+                    "kind": kind,
+                    "file": clip.name,
+                    "sha256": file_sha256(clip),
+                    "generation": json.loads(provenance_path.read_text(encoding="utf-8")),
+                }
+            )
     final_video = Path(result["video_path"])
     manifest = {
         **result,
@@ -1405,9 +1669,10 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
         "costs_usd": {
             "art_est": round(art_cost, 2),
             "bridges_measured": round(bridge_cost, 2),
+            **({"beat_animations_measured": round(animation_cost, 2)} if animate_all_beats else {}),
             "tts_est": round(len(beats) * EST_COST_PER_TTS_BEAT_USD, 2),
             "score": 0.0,
-            "total_est": round(EST_COST_SCRIPT_USD + art_cost + bridge_cost + len(beats) * EST_COST_PER_TTS_BEAT_USD, 2),
+            "total_est": round(EST_COST_SCRIPT_USD + art_cost + bridge_cost + animation_cost + len(beats) * EST_COST_PER_TTS_BEAT_USD, 2),
         },
     }
     (work_dir / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
@@ -1424,6 +1689,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--out", type=Path, default=REPO_ROOT / "factory" / "output", help="Output directory")
     parser.add_argument("--beats", type=int, default=None, help="Override target beat count")
     parser.add_argument("--bridges", type=int, default=None, help="Override target bridge clip count")
+    parser.add_argument("--target-minutes", type=float, default=None, help="Override the episode runtime target")
+    parser.add_argument("--animate-all-beats", action="store_true", help="Generate a gentle first-frame animation for every beat")
+    parser.add_argument("--interactive-pauses", action="store_true", help="Add look-and-count questions with quiet response time")
+    parser.add_argument("--foley", action="store_true", help="Mix gentle procedural foley matched to the beats")
     parser.add_argument(
         "--admin-email",
         type=str,
@@ -1440,6 +1709,10 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     episode = find_episode(series, args.episode)
+    try:
+        target_minutes = episode_target_minutes(series, episode, args.target_minutes)
+    except ValueError as exc:
+        parser.error(str(exc))
     target_beats = args.beats or int(series.get("target_beats", 28))
     target_bridges = min(target_beats - 1, args.bridges if args.bridges is not None else int(series.get("target_bridges", 10)))
 
@@ -1448,9 +1721,10 @@ def main(argv: list[str] | None = None) -> int:
             "mode": "dry-run",
             "series": series["series_title"],
             "episode": episode,
+            "target_minutes": target_minutes,
             "models": {"script": SCRIPT_MODEL, "image": IMAGE_MODEL, "tts": TTS_MODEL, "video": VIDEO_MODEL},
             "output_spec": {"resolution": f"{VIDEO_WIDTH}x{VIDEO_HEIGHT}", "fps": VIDEO_FPS, "loudness": "-14 LUFS", "thumbnail": "1280x720"},
-            "budget": estimate_episode_budget(series, target_beats, target_bridges),
+            "budget": estimate_episode_budget(series, target_beats, target_bridges, args.animate_all_beats),
         }
         print(json.dumps(plan, indent=2))
         return 0
@@ -1459,6 +1733,22 @@ def main(argv: list[str] | None = None) -> int:
         work_dir = args.out / f"{episode['id']}-smoke"
         work_dir.mkdir(parents=True, exist_ok=True)
         script, plates, bridges, beat_wavs = create_smoke_test_assets(work_dir, series, episode)
+        beat_animations = create_smoke_animations(work_dir, plates) if args.animate_all_beats else None
+        if args.animate_all_beats and not target_bridges:
+            bridges = {}
+        if args.foley:
+            for beat, cue in zip(script["beats"], ("stream_splash", "leaves_rustle", "footsteps", "crickets_twilight")):
+                beat["foley"] = cue
+        if args.interactive_pauses:
+            tone = beat_wavs[0]
+            question = {"speaker": "pippa", "text": "How many stepping stones?", "duration": 3.5, "pause_after": 3.0}
+            answer = {"speaker": "narrator", "text": "One, two, three.", "duration": 3.5}
+            timings = [question, answer]
+            question_wav = tone.with_name("beat_01_interactive.wav")
+            concat_wavs_with_pauses([tone, tone], question_wav, timings)
+            question_wav.with_suffix(".timings.json").write_text(json.dumps(timings), encoding="utf-8")
+            script["beats"][0]["lines"] = timings
+            beat_wavs[0] = question_wav
         result = stitch_episode_video(
             work_dir,
             series,
@@ -1469,12 +1759,17 @@ def main(argv: list[str] | None = None) -> int:
             beat_wavs,
             intro_sec=2.0,
             outro_sec=2.5,
+            beat_animations=beat_animations,
+            foley=args.foley,
         )
         print(json.dumps({"mode": "smoke-test", **result}, indent=2))
         return 0
 
     require_factory_admin(args.admin_email)
-    manifest = run_production_episode(series, episode, args.out, args.beats, args.bridges)
+    manifest = run_production_episode(
+        series, episode, args.out, args.beats, args.bridges, target_minutes=target_minutes,
+        animate_all_beats=args.animate_all_beats, interactive_pauses=args.interactive_pauses, foley=args.foley,
+    )
     print(json.dumps(manifest, indent=2))
     return 0
 
