@@ -1096,6 +1096,7 @@ function hasSameStoryContent(left, right) {
     && left.id === right.id
     && left.title === right.title
     && (left.visual_bible || "") === (right.visual_bible || "")
+    && JSON.stringify(left.learning_guide || null) === JSON.stringify(right.learning_guide || null)
     && JSON.stringify(left.chapters) === JSON.stringify(right.chapters);
 }
 
