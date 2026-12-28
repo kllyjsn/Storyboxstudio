@@ -38,10 +38,14 @@ import illustrateChapter from "../netlify/functions/illustrate-chapter.mjs";
 import narrateStory from "../netlify/functions/narrate.mjs";
 import pilotMetrics, {
   ALLOWED_PILOT_EVENTS,
+  MAX_FEEDBACK_NOTE_LENGTH,
   conversionRate,
   hashVisitorId,
+  normalizeFeedbackSentiment,
   readDashboardData,
+  recordFeedbackNote,
   recordMetricEvent,
+  sanitizeFeedbackNote,
 } from "../netlify/functions/pilot-metrics.mjs";
 
 test("one-to-two-year-old stories use toddler-safe rhythm and simple language guidance", () => {
@@ -1837,4 +1841,235 @@ test("Cinema and video quality upgrades pick dynamic hero shots, enforce anti-ar
   assert.ok(drawnTexts.includes("The Silver Stream"));
   assert.ok(drawnTexts.includes("TALK & WONDER TOGETHER"));
   assert.ok(drawnTexts.some((t) => t.includes("What clue did Milo notice first?")));
+});
+
+test("parent invite URL builder creates clean origin links without leaking family or story data", () => {
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const start = app.indexOf("const ALLOWED_INVITE_AGES =");
+  const end = app.indexOf("function applyLandingPresetParams(", start);
+  assert.ok(start > 0 && end > start);
+
+  const sandbox = {
+    URL,
+    URLSearchParams,
+    window: { location: { origin: "https://storybox-studio.netlify.app" } },
+    firstStorySparks: {
+      waldkindergarten: {},
+      "pattern-detective": {},
+      "pestalozzi-courage": {},
+      "world-words": {},
+      moon: {},
+      garden: {},
+      space: {},
+    },
+  };
+  vm.runInNewContext(
+    `${app.slice(start, end)}
+     globalThis.__inviteExports = {
+       parseLandingPresetParams,
+       buildParentInviteUrl,
+       buildParentInviteMessage,
+     };`,
+    sandbox
+  );
+  const { parseLandingPresetParams, buildParentInviteUrl, buildParentInviteMessage } =
+    sandbox.__inviteExports;
+
+  assert.equal(
+    buildParentInviteUrl({ origin: "https://storybox-studio.netlify.app", age: "1-2" }),
+    "https://storybox-studio.netlify.app/?age=1-2"
+  );
+  assert.equal(
+    buildParentInviteUrl({
+      origin: "https://storybox-studio.netlify.app/story/private-123?nickname=Milo&storyId=secret#hash",
+      age: "4-5",
+      spark: "waldkindergarten",
+    }),
+    "https://storybox-studio.netlify.app/?age=4-5&spark=waldkindergarten"
+  );
+  // Extra private fields or invalid age/spark must never leak into invite URL
+  const sanitizedUrl = buildParentInviteUrl({
+    origin: "https://storybox-studio.netlify.app",
+    age: "99-100",
+    spark: "unknown-spark",
+    storyId: "story-private-999",
+    nickname: "Milo",
+    childName: "Secret Child",
+  });
+  assert.equal(sanitizedUrl, "https://storybox-studio.netlify.app/");
+  assert.doesNotMatch(sanitizedUrl, /Milo|Secret|story-private|99-100|unknown-spark/i);
+
+  const msg = buildParentInviteMessage({ origin: "https://storybox-studio.netlify.app", age: "2-3" });
+  assert.equal(msg.url, "https://storybox-studio.netlify.app/?age=2-3");
+  assert.match(msg.text, /2–3 years/);
+  assert.match(msg.text, /https:\/\/storybox-studio\.netlify\.app\/\?age=2-3/);
+
+  assert.deepEqual({ ...parseLandingPresetParams("?age=1-2&spark=moon&storyId=abc") }, {
+    age: "1-2",
+    spark: "moon",
+  });
+  assert.deepEqual({ ...parseLandingPresetParams("?age=invalid&spark=evil") }, {
+    age: "",
+    spark: "",
+  });
+});
+
+test("landing ?age= and ?spark= presets switch to Create without auto-checking parent consent", () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
+
+  assert.match(html, /id="parent-invite-panel"/);
+  assert.match(html, /id="parent-invite-age"/);
+  for (const age of ["1-2", "2-3", "4-5", "6-7", "8-10"]) {
+    assert.match(html, new RegExp(`id="parent-invite-age"[\\s\\S]*?value="${age}"`));
+  }
+  assert.match(html, /id="copy-parent-invite-btn"/);
+  assert.match(html, /id="share-parent-invite-btn"/);
+  assert.match(css, /\.parent-invite-actions button\s*\{\s*min-height:\s*44px;/);
+  assert.match(css, /\.story-feedback-note-form button\s*\{\s*min-height:\s*44px;/);
+
+  const fnStart = app.indexOf("function applyLandingPresetParams(");
+  const fnEnd = app.indexOf("async function copyTextToClipboard(", fnStart);
+  assert.ok(fnStart > 0 && fnEnd > fnStart);
+  const fnSrc = app.slice(fnStart, fnEnd);
+  assert.doesNotMatch(fnSrc, /parent-confirm.*checked\s*=\s*true/);
+  assert.match(fnSrc, /parent-confirm.*checked\s*=\s*false/);
+
+  // Execute applyLandingPresetParams against a minimal mock DOM
+  const elements = {
+    '.view[data-view="create"]': { classList: { contains: () => false } },
+    "#age": { value: "" },
+    "#parent-confirm": { checked: true },
+    "#form-status": { textContent: "" },
+  };
+  let switchedTo = "";
+  let appliedSpark = "";
+  let statusMessage = "";
+  const helperStart = app.indexOf("const ALLOWED_INVITE_AGES =");
+  const sandbox = {
+    URL,
+    URLSearchParams,
+    window: { location: { origin: "https://storybox.example", search: "?age=1-2&spark=moon" } },
+    firstStorySparks: { moon: { label: "Bedtime Calm", age: "4-5" } },
+    $: (selector) => elements[selector] || null,
+    showView: (name) => {
+      switchedTo = name;
+    },
+    applyFirstStorySpark: (sparkName) => {
+      appliedSpark = sparkName;
+      elements["#age"].value = "4-5";
+      elements["#parent-confirm"].checked = false;
+    },
+    setStatus: (_el, msg) => {
+      statusMessage = msg;
+    },
+  };
+  vm.runInNewContext(
+    `${app.slice(helperStart, fnEnd)}
+     globalThis.__result = applyLandingPresetParams("?age=1-2&spark=moon");`,
+    sandbox
+  );
+  assert.equal(sandbox.__result, true);
+  assert.equal(switchedTo, "create");
+  assert.equal(appliedSpark, "moon");
+  assert.equal(elements["#age"].value, "1-2");
+  assert.equal(elements["#parent-confirm"].checked, false);
+  assert.match(statusMessage, /1–2 years/);
+});
+
+test("pilot-metrics validates bounded anonymous feedback notes and surfaces them for admin", async () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_feedback_note"));
+  assert.equal(MAX_FEEDBACK_NOTE_LENGTH, 180);
+  assert.match(html, /id="story-feedback-note"[^>]*maxlength="180"/);
+  assert.match(html, /id="story-feedback-note-submit"/);
+  assert.match(html, /id="admin-feedback-notes"/);
+  assert.match(app, /event:\s*"story_feedback_note"/);
+
+  // Sanitization strips control chars, collapses whitespace, and caps at 180 chars
+  assert.equal(sanitizeFeedbackNote("  Loved\u0000 the\r\nwatercolor\tfox!\u007F  "), "Loved the watercolor fox!");
+  assert.equal(sanitizeFeedbackNote("\u0000\u0007   \n\t"), "");
+  assert.equal(sanitizeFeedbackNote(null), "");
+  const longInput = `  ${"a".repeat(240)}  `;
+  const cleanedLong = sanitizeFeedbackNote(longInput);
+  assert.equal(cleanedLong.length, 180);
+
+  assert.equal(normalizeFeedbackSentiment("positive"), "positive");
+  assert.equal(normalizeFeedbackSentiment("negative"), "negative");
+  assert.equal(normalizeFeedbackSentiment("evil", "story_feedback_positive"), "positive");
+  assert.equal(normalizeFeedbackSentiment("evil"), "");
+
+  // Handler rejects empty or control-only story_feedback_note with 400
+  const emptyNoteRes = await pilotMetrics(
+    new Request("https://storybox.example/api/pilot-metrics", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://storybox.example",
+      },
+      body: JSON.stringify({ event: "story_feedback_note", sentiment: "positive", note: " \u0000\n " }),
+    }),
+    { ip: "127.0.0.1" }
+  );
+  assert.equal(emptyNoteRes.status, 400);
+
+  // Storage records bounded anonymous notes (no visitor_id) and returns newest first in admin dashboard
+  const blobs = new Map();
+  let version = 0;
+  const memStore = {
+    async get(key) {
+      return blobs.has(key) ? structuredClone(blobs.get(key).data) : null;
+    },
+    async getWithMetadata(key) {
+      if (!blobs.has(key)) return null;
+      const entry = blobs.get(key);
+      return { data: structuredClone(entry.data), etag: entry.etag, metadata: {} };
+    },
+    async set(key, value, opts = {}) {
+      if (opts.onlyIfNew && blobs.has(key)) return { modified: false };
+      if (opts.onlyIfMatch && blobs.get(key)?.etag !== opts.onlyIfMatch) return { modified: false };
+      const etag = `v${++version}`;
+      blobs.set(key, { data: value, etag });
+      return { modified: true, etag };
+    },
+    async setJSON(key, value, opts = {}) {
+      return this.set(key, structuredClone(value), opts);
+    },
+    async delete(key) {
+      blobs.delete(key);
+    },
+  };
+
+  const t1 = new Date("2026-12-28T10:00:00.000Z");
+  const t2 = new Date("2026-12-28T10:05:00.000Z");
+  assert.equal(await recordFeedbackNote(memStore, { sentiment: "positive", note: "   " }, t1), null);
+  const first = await recordFeedbackNote(
+    memStore,
+    { sentiment: "positive", note: "My toddler loved the sleepy owl!" },
+    t1
+  );
+  const second = await recordFeedbackNote(
+    memStore,
+    { sentiment: "negative", note: "Chapter 2\n\u0000 felt a bit long" },
+    t2
+  );
+  assert.equal(first.note, "My toddler loved the sleepy owl!");
+  assert.equal(second.note, "Chapter 2 felt a bit long");
+  assert.equal("visitor_id" in first, false);
+
+  await recordMetricEvent(memStore, "story_feedback_note", "", t2);
+  const dashboard = await readDashboardData(memStore, t2);
+  assert.equal(dashboard.totals.story_feedback_note, 1);
+  assert.equal(dashboard.feedbackNotes.length, 2);
+  assert.equal(dashboard.feedbackNotes[0].note, "Chapter 2 felt a bit long");
+  assert.equal(dashboard.feedbackNotes[0].sentiment, "negative");
+  assert.equal(dashboard.feedbackNotes[1].note, "My toddler loved the sleepy owl!");
+  assert.equal(dashboard.feedbackNotes[1].sentiment, "positive");
+  assert.equal(
+    [...blobs.keys()].some((k) => k.startsWith("unique/story_feedback") || k.startsWith("daily-unique/")),
+    false
+  );
 });

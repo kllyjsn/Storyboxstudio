@@ -345,9 +345,13 @@
               <strong id="story-feedback-title">How did this story turn out?</strong>
               <p>One anonymous tap helps improve Storybox. No story text is sent.</p>
               <div class="story-feedback-actions">
-                <button type="button" class="secondary-button compact" data-story-feedback="positive">Loved it</button>
-                <button type="button" class="text-button" data-story-feedback="negative">Needs work</button>
+                <button type="button" class="secondary-button compact" data-story-feedback="positive">👍 Loved it</button>
+                <button type="button" class="text-button" data-story-feedback="negative">👎 Needs work</button>
               </div>
+              <form class="story-feedback-note-form hidden" id="story-feedback-note-form">
+                <input id="story-feedback-note" type="text" maxlength="180" autocomplete="off" aria-label="Optional feedback note" placeholder="Optional: what delighted you or felt clunky?">
+                <button type="submit" class="secondary-button compact" id="story-feedback-note-submit">Send note</button>
+              </form>
               <p class="status" id="story-feedback-status" role="status" aria-live="polite"></p>
             </section>
             <div class="narration-box">
@@ -662,6 +666,31 @@
         <p>Create and approve a story to save it here on this device.</p>
         <button class="primary-button compact" data-go-create>Create a story</button>
       </div>
+      <section class="parent-invite-panel" id="parent-invite-panel" aria-labelledby="parent-invite-title">
+        <div class="parent-invite-copy">
+          <p class="eyebrow">Share Storybox</p>
+          <h2 id="parent-invite-title">Invite a parent friend</h2>
+          <p>Send a clean Storybox link pre-set for their child’s age. No stories, names, or family details are ever included.</p>
+        </div>
+        <div class="parent-invite-controls">
+          <label class="parent-invite-field" for="parent-invite-age">
+            <span>Age preset</span>
+            <select id="parent-invite-age">
+              <option value="">Any age</option>
+              <option value="1-2">1–2 years</option>
+              <option value="2-3">2–3 years</option>
+              <option value="4-5">4–5 years</option>
+              <option value="6-7">6–7 years</option>
+              <option value="8-10">8–10 years</option>
+            </select>
+          </label>
+          <div class="parent-invite-actions">
+            <button type="button" class="secondary-button compact" id="copy-parent-invite-btn">Copy invite link</button>
+            <button type="button" class="text-button hidden" id="share-parent-invite-btn">Share invite</button>
+          </div>
+        </div>
+        <p class="status" id="parent-invite-status" role="status" aria-live="polite"></p>
+      </section>
     </section>
 
     <section class="view page-section" data-view="shop">
@@ -798,6 +827,10 @@
             </thead>
             <tbody id="admin-funnel-daily"></tbody>
           </table>
+        </div>
+        <div class="admin-feedback-notes">
+          <h3>Recent parent feedback notes</h3>
+          <ul class="admin-feedback-notes-list" id="admin-feedback-notes" aria-live="polite"></ul>
         </div>
       </section>
       <div class="factory-status-line" id="factory-status" role="status" aria-live="polite"></div>

@@ -61,6 +61,7 @@ const storyCirclePortraitUrls = new Set();
 const libraryAudioUrls = new Set();
 const libraryCoverUrls = new Set();
 const storyFeedbackResponses = new Map();
+const storyFeedbackNotesSent = new Set();
 const previewIllustrationUrls = new Set();
 const modalIllustrationUrls = new Set();
 const modalMovieUrls = new Set();
@@ -851,6 +852,146 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
+const ALLOWED_INVITE_AGES = ["1-2", "2-3", "4-5", "6-7", "8-10"];
+const INVITE_AGE_LABELS = {
+  "1-2": "1–2 years",
+  "2-3": "2–3 years",
+  "4-5": "4–5 years",
+  "6-7": "6–7 years",
+  "8-10": "8–10 years",
+};
+
+function parseLandingPresetParams(search, validSparkIds = Object.keys(firstStorySparks)) {
+  const params = new URLSearchParams(typeof search === "string" ? search : "");
+  const rawAge = (params.get("age") || "").trim();
+  const rawSpark = (params.get("spark") || "").trim();
+  const age = ALLOWED_INVITE_AGES.includes(rawAge) ? rawAge : "";
+  const spark = Array.isArray(validSparkIds) && validSparkIds.includes(rawSpark) ? rawSpark : "";
+  return { age, spark };
+}
+
+function buildParentInviteUrl(
+  { origin = window.location.origin, age = "", spark = "" } = {},
+  validSparkIds = Object.keys(firstStorySparks)
+) {
+  const base = new URL("/", origin);
+  const safeAge = typeof age === "string" && ALLOWED_INVITE_AGES.includes(age.trim()) ? age.trim() : "";
+  const safeSpark =
+    typeof spark === "string" && Array.isArray(validSparkIds) && validSparkIds.includes(spark.trim())
+      ? spark.trim()
+      : "";
+  if (safeAge) base.searchParams.set("age", safeAge);
+  if (safeSpark) base.searchParams.set("spark", safeSpark);
+  return base.toString();
+}
+
+function buildParentInviteMessage(
+  { origin = window.location.origin, age = "", spark = "" } = {},
+  validSparkIds = Object.keys(firstStorySparks)
+) {
+  const url = buildParentInviteUrl({ origin, age, spark }, validSparkIds);
+  const safeAge = typeof age === "string" && ALLOWED_INVITE_AGES.includes(age.trim()) ? age.trim() : "";
+  const shareText = safeAge
+    ? `We’ve been making personalized watercolor bedtime stories on Storybox Studio—here’s a link set up for ${INVITE_AGE_LABELS[safeAge]}:`
+    : "We’ve been making personalized watercolor bedtime stories on Storybox Studio—try making a story together here:";
+  return {
+    title: "Storybox Studio",
+    url,
+    shareText,
+    text: `${shareText} ${url}`,
+  };
+}
+
+function applyLandingPresetParams(search = window.location.search) {
+  const { age, spark } = parseLandingPresetParams(search);
+  if (!age && !spark) return false;
+  if (!$('.view[data-view="create"]')?.classList.contains("active")) {
+    showView("create");
+  }
+  if (spark) {
+    applyFirstStorySpark(spark);
+    if (age && $("#age")) {
+      $("#age").value = age;
+      setStatus(
+        $("#form-status"),
+        `${firstStorySparks[spark].label || "Starting point"} spark ready for ${INVITE_AGE_LABELS[age]}. Add a nickname if you want, review the details, then confirm you are the parent or guardian.`
+      );
+    }
+  } else if (age && $("#age")) {
+    $("#age").value = age;
+    setStatus(
+      $("#form-status"),
+      `Age preset ready (${INVITE_AGE_LABELS[age]}). Pick a spark or enter your own idea, then confirm you are the parent or guardian.`
+    );
+  }
+  if ($("#parent-confirm")) $("#parent-confirm").checked = false;
+  return true;
+}
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.className = "offscreen-copy-buffer";
+  document.body.appendChild(textarea);
+  textarea.select();
+  const ok = document.execCommand("copy");
+  textarea.remove();
+  if (!ok) throw new Error("Copy failed");
+}
+
+function initParentInviteControl() {
+  const ageSelect = $("#parent-invite-age");
+  const copyBtn = $("#copy-parent-invite-btn");
+  const shareBtn = $("#share-parent-invite-btn");
+  const statusEl = $("#parent-invite-status");
+  if (!ageSelect || !copyBtn) return;
+
+  if (shareBtn && typeof navigator.share === "function") {
+    shareBtn.classList.remove("hidden");
+  }
+
+  copyBtn.addEventListener("click", async () => {
+    const invite = buildParentInviteMessage({
+      origin: window.location.origin,
+      age: ageSelect.value,
+    });
+    try {
+      await copyTextToClipboard(invite.text);
+      setStatus(statusEl, `Copied invite link (${invite.url}). Ready to paste in a message.`);
+    } catch {
+      setStatus(statusEl, `Share this clean link: ${invite.url}`);
+    }
+  });
+
+  shareBtn?.addEventListener("click", async () => {
+    const invite = buildParentInviteMessage({
+      origin: window.location.origin,
+      age: ageSelect.value,
+    });
+    try {
+      await navigator.share({
+        title: invite.title,
+        text: invite.shareText,
+        url: invite.url,
+      });
+      setStatus(statusEl, "Invite ready to send.");
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      try {
+        await copyTextToClipboard(invite.text);
+        setStatus(statusEl, `Copied invite link (${invite.url}). Ready to paste in a message.`);
+      } catch {
+        setStatus(statusEl, `Share this clean link: ${invite.url}`);
+      }
+    }
+  });
+}
+
 function showView(name) {
   if (name === "factory" && !state.youtubeFactoryAdmin) {
     name = "create";
@@ -1174,12 +1315,25 @@ function feedbackStorageKey(storyId) {
   return `storybox-feedback-${storyId}`;
 }
 
+function feedbackNoteStorageKey(storyId) {
+  return `storybox-feedback-note-${storyId}`;
+}
+
 function getStoryFeedback(storyId) {
   if (storyFeedbackResponses.has(storyId)) return storyFeedbackResponses.get(storyId);
   try {
     return localStorage.getItem(feedbackStorageKey(storyId)) || "";
   } catch {
     return "";
+  }
+}
+
+function hasSentStoryFeedbackNote(storyId) {
+  if (storyFeedbackNotesSent.has(storyId)) return true;
+  try {
+    return localStorage.getItem(feedbackNoteStorageKey(storyId)) === "1";
+  } catch {
+    return false;
   }
 }
 
@@ -1200,12 +1354,24 @@ function renderStoryFeedback(story = state.currentStory) {
   panel.classList.toggle("hidden", !visible);
   if (!visible) return;
   const feedback = getStoryFeedback(story.id);
+  const noteSent = hasSentStoryFeedbackNote(story.id);
   $$("#story-feedback [data-story-feedback]").forEach((button) => {
     button.hidden = Boolean(feedback);
   });
+  const noteForm = $("#story-feedback-note-form");
+  const noteInput = $("#story-feedback-note");
+  if (noteForm) {
+    const showNoteForm = Boolean(feedback) && !noteSent;
+    noteForm.classList.toggle("hidden", !showNoteForm);
+    if (!showNoteForm && noteInput) noteInput.value = "";
+  }
   setStatus(
     $("#story-feedback-status"),
-    feedback ? "Thank you. Your anonymous feedback was recorded." : ""
+    feedback && noteSent
+      ? "Thank you. Your anonymous feedback and note were recorded."
+      : feedback
+        ? "Thank you. Your anonymous feedback was recorded."
+        : ""
   );
 }
 
@@ -2838,6 +3004,59 @@ $$("[data-story-feedback]").forEach((button) => {
       });
     }
   });
+});
+
+$("#story-feedback-note-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const story = state.currentStory;
+  const feedback = story ? getStoryFeedback(story.id) : "";
+  const noteInput = $("#story-feedback-note");
+  const submitBtn = $("#story-feedback-note-submit");
+  if (!story?.approved || !feedback || hasSentStoryFeedbackNote(story.id) || submitBtn?.disabled) {
+    return;
+  }
+  const note = String(noteInput?.value || "")
+    .replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180)
+    .trim();
+  if (!note) {
+    setStatus(
+      $("#story-feedback-status"),
+      "Add a short note first, or skip—your tap was already saved."
+    );
+    noteInput?.focus();
+    return;
+  }
+  if (submitBtn) submitBtn.disabled = true;
+  setStatus($("#story-feedback-status"), "Sending anonymous note…", true);
+  try {
+    const response = await fetch("/api/pilot-metrics", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event: "story_feedback_note", sentiment: feedback, note }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.counted === false) {
+      throw new Error(data.error || "Could not send note right now. Please try again.");
+    }
+    try {
+      localStorage.setItem(feedbackNoteStorageKey(story.id), "1");
+    } catch {}
+    storyFeedbackNotesSent.add(story.id);
+    if (noteInput) noteInput.value = "";
+    if (state.currentStory?.id === story.id) renderStoryFeedback(story);
+  } catch (error) {
+    if (state.currentStory?.id === story.id) {
+      setStatus(
+        $("#story-feedback-status"),
+        error?.message || "Could not send note right now. Please try again."
+      );
+    }
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
 });
 
 $("#narrate-button").addEventListener("click", async () => {
@@ -5610,6 +5829,37 @@ async function loadAdminFunnelDashboard() {
           )
           .join("")
       : '<tr><td colspan="6">No post-launch funnel data yet.</td></tr>';
+    const notesList = $("#admin-feedback-notes");
+    if (notesList) {
+      const notes = Array.isArray(data.feedbackNotes) ? data.feedbackNotes : [];
+      notesList.innerHTML = notes.length
+        ? notes
+            .slice(0, 20)
+            .map((item) => {
+              const badge =
+                item.sentiment === "positive"
+                  ? "👍 Loved it"
+                  : item.sentiment === "negative"
+                    ? "👎 Needs work"
+                    : "Note";
+              const pillClass =
+                item.sentiment === "positive"
+                  ? "positive"
+                  : item.sentiment === "negative"
+                    ? "negative"
+                    : "";
+              const when = item.createdAt ? new Date(item.createdAt).toLocaleDateString() : "";
+              return `<li class="admin-feedback-note-item">
+                <div class="admin-feedback-note-meta">
+                  <span class="admin-feedback-pill ${pillClass}">${escapeHtml(badge)}</span>
+                  ${when ? `<time>${escapeHtml(when)}</time>` : ""}
+                </div>
+                <p>${escapeHtml(item.note || "")}</p>
+              </li>`;
+            })
+            .join("")
+        : '<li class="admin-feedback-note-empty">No parent feedback notes yet.</li>';
+    }
     if (period) {
       period.textContent = data.trackingStartedAt
         ? `Unique conversion tracking since ${new Date(data.trackingStartedAt).toLocaleDateString()}. Anonymous IDs are hashed server-side; no names or child data are collected.`
@@ -7016,6 +7266,7 @@ async function initialize() {
     await renderLibrary();
   }
   const params = new URLSearchParams(window.location.search);
+  initParentInviteControl();
   if (params.has("signed_in")) {
     history.replaceState({}, "", window.location.pathname);
     showView("library");
@@ -7024,6 +7275,8 @@ async function initialize() {
     showView("library");
     $("#library-description").textContent =
       "Parent sign-in did not finish. Please try Parent sign in again.";
+  } else {
+    applyLandingPresetParams(window.location.search);
   }
 }
 

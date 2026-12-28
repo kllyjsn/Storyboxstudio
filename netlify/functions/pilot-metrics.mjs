@@ -11,8 +11,16 @@ import { checkRateLimit, jsonResponse, parseJsonBody } from "../lib/storybox.mjs
 import { isYouTubeFactoryAdmin } from "../lib/youtube-factory.mjs";
 
 const METRICS_STORE = "storybox-pilot-metrics";
+const FEEDBACK_NOTES_KEY = "feedback/notes";
+export const MAX_FEEDBACK_NOTE_LENGTH = 180;
+const MAX_RECENT_FEEDBACK_NOTES = 50;
 const VIDEO_VOTE_COOKIE = "storybox-video-vote";
 const VIDEO_INTEREST_EVENTS = new Set(["video_interest_yes", "video_interest_no"]);
+const FEEDBACK_EVENTS = new Set([
+  "story_feedback_positive",
+  "story_feedback_negative",
+  "story_feedback_note",
+]);
 const FUNNEL_EVENTS = [
   "landing_visit",
   "create_opened",
@@ -36,6 +44,7 @@ export const ALLOWED_PILOT_EVENTS = new Set([
   "generation_failed",
   "story_feedback_positive",
   "story_feedback_negative",
+  "story_feedback_note",
   "video_interest_yes",
   "video_interest_no",
 ]);
@@ -54,6 +63,45 @@ export function conversionRate(numerator, denominator) {
 
 export function hashVisitorId(visitorId) {
   return createHash("sha256").update(visitorId).digest("hex");
+}
+
+export function sanitizeFeedbackNote(value) {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, MAX_FEEDBACK_NOTE_LENGTH)
+    .trim();
+}
+
+export function normalizeFeedbackSentiment(sentiment, eventName = "") {
+  if (eventName === "story_feedback_positive" || sentiment === "positive") return "positive";
+  if (eventName === "story_feedback_negative" || sentiment === "negative") return "negative";
+  return "";
+}
+
+export async function recordFeedbackNote(store, { sentiment = "", note = "" } = {}, now = new Date()) {
+  const cleanedNote = sanitizeFeedbackNote(note);
+  if (!cleanedNote) return null;
+  const entry = {
+    sentiment: normalizeFeedbackSentiment(sentiment),
+    note: cleanedNote,
+    createdAt: now.toISOString(),
+  };
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const existing = await store.getWithMetadata(FEEDBACK_NOTES_KEY, { type: "json" });
+    const prevNotes = Array.isArray(existing?.data?.notes) ? existing.data.notes : [];
+    const notes = [...prevNotes, entry].slice(-MAX_RECENT_FEEDBACK_NOTES);
+    const writeOptions = existing?.etag ? { onlyIfMatch: existing.etag } : { onlyIfNew: true };
+    const result = await store.setJSON(
+      FEEDBACK_NOTES_KEY,
+      { notes, updatedAt: now.toISOString() },
+      writeOptions
+    );
+    if (result?.modified !== false) return entry;
+  }
+  throw new Error(`Concurrent update conflict for ${FEEDBACK_NOTES_KEY}`);
 }
 
 async function incrementCounterKey(store, key, eventNames, transform = null) {
@@ -78,13 +126,22 @@ export async function readDashboardData(store, now = new Date()) {
     date.setUTCDate(date.getUTCDate() - offset);
     return date.toISOString().slice(0, 10);
   });
-  const [totals, uniqueTotals, ...days] = await Promise.all([
+  const [totals, uniqueTotals, feedbackNotesRecord, ...days] = await Promise.all([
     store.get("totals", { type: "json" }),
     store.get("unique/totals", { type: "json" }),
+    store.get(FEEDBACK_NOTES_KEY, { type: "json" }),
     ...dates.map((date) => store.get(`day/${date}`, { type: "json" })),
   ]);
   const unique = uniqueTotals || {};
   const visits = Number(unique.landing_visit || 0);
+  const feedbackNotes = (Array.isArray(feedbackNotesRecord?.notes) ? feedbackNotesRecord.notes : [])
+    .map((item) => ({
+      sentiment: normalizeFeedbackSentiment(item?.sentiment),
+      note: sanitizeFeedbackNote(item?.note),
+      createdAt: typeof item?.createdAt === "string" ? item.createdAt : "",
+    }))
+    .filter((item) => item.note)
+    .reverse();
   return {
     trackingStartedAt: uniqueTotals?.trackingStartedAt || null,
     totals: totals || {},
@@ -97,6 +154,7 @@ export async function readDashboardData(store, now = new Date()) {
       sevenDayReturn: conversionRate(Number(unique.seven_day_return || 0), visits),
     },
     daily: dates.map((date, index) => ({ date, ...(days[index] || {}) })).reverse(),
+    feedbackNotes,
   };
 }
 
@@ -179,6 +237,15 @@ export default async (req, context) => {
     return jsonResponse({ error: "Unsupported pilot event." }, 400);
   }
 
+  const isFeedbackEvent = FEEDBACK_EVENTS.has(eventName);
+  const cleanedNote = isFeedbackEvent ? sanitizeFeedbackNote(parsed.body?.note) : "";
+  if (eventName === "story_feedback_note" && !cleanedNote) {
+    return jsonResponse({ error: "Please enter a short feedback note." }, 400);
+  }
+  const sentiment = isFeedbackEvent
+    ? normalizeFeedbackSentiment(parsed.body?.sentiment, eventName)
+    : "";
+
   const isVideoVote = VIDEO_INTEREST_EVENTS.has(eventName);
   if (isVideoVote && parseCookies(req)[VIDEO_VOTE_COOKIE] === "1") {
     return jsonResponse({ ok: true, alreadyCounted: true });
@@ -187,7 +254,10 @@ export default async (req, context) => {
   let counted = true;
   try {
     const store = getStore(METRICS_STORE, { consistency: "strong" });
-    await recordMetricEvent(store, eventName, visitorId);
+    await recordMetricEvent(store, eventName, isFeedbackEvent ? "" : visitorId);
+    if (cleanedNote) {
+      await recordFeedbackNote(store, { sentiment, note: cleanedNote });
+    }
   } catch {
     counted = false;
   }
