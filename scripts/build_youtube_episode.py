@@ -42,7 +42,7 @@ REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SERIES = REPO_ROOT / "factory" / "series" / "pippa-and-bramble.json"
 OR_BASE = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
 
-SCRIPT_MODEL = os.environ.get("STORYBOX_FACTORY_SCRIPT_MODEL", "google/gemini-2.5-flash")
+SCRIPT_MODEL = os.environ.get("STORYBOX_FACTORY_SCRIPT_MODEL", "google/gemini-3.8-flash")
 IMAGE_MODEL = os.environ.get("STORYBOX_FACTORY_IMAGE_MODEL", "google/gemini-nano-banana-3")
 TTS_MODEL = os.environ.get("STORYBOX_FACTORY_TTS_MODEL", "google/gemini-3.8-flash-lite-tts")
 VIDEO_MODEL = os.environ.get("STORYBOX_FACTORY_VIDEO_MODEL", "tbc/mischief-2")
@@ -398,6 +398,22 @@ def generate_watercolor_plate(visual_bible: str, prompt: str, out_png: Path, wid
     return EST_COST_PER_IMAGE_USD
 
 
+def bridge_frame_data_url(png_bytes: bytes) -> str:
+    jpeg = subprocess.run(
+        [
+            "ffmpeg", "-v", "error", "-f", "image2pipe", "-c:v", "png", "-i", "pipe:0",
+            "-vf", "scale=1280:720", "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "3",
+            "-threads", "1", "-f", "image2pipe", "pipe:1",
+        ],
+        input=png_bytes,
+        stdout=subprocess.PIPE,
+        check=True,
+    ).stdout
+    if not jpeg:
+        raise ValueError("FFmpeg produced no JPEG for the bridge frame.")
+    return f"data:image/jpeg;base64,{base64.b64encode(jpeg).decode('ascii')}"
+
+
 def generate_bridge_clip(
     visual_bible: str,
     beat: dict[str, Any],
@@ -447,8 +463,6 @@ def generate_bridge_clip(
             poll_url = str(pending["polling_url"])
 
     if not poll_url:
-        b64_first = base64.b64encode(first_bytes).decode("ascii")
-        b64_last = base64.b64encode(last_bytes).decode("ascii")
         job = http_json(
             f"{OR_BASE}/videos",
             {
@@ -459,8 +473,8 @@ def generate_bridge_clip(
                 "aspect_ratio": "16:9",
                 "generate_audio": False,
                 "frame_images": [
-                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_first}"}, "frame_type": "first_frame"},
-                    {"type": "image_url", "image_url": {"url": f"data:image/png;base64,{b64_last}"}, "frame_type": "last_frame"},
+                    {"type": "image_url", "image_url": {"url": bridge_frame_data_url(first_bytes)}, "frame_type": "first_frame"},
+                    {"type": "image_url", "image_url": {"url": bridge_frame_data_url(last_bytes)}, "frame_type": "last_frame"},
                 ],
             },
             timeout=90,

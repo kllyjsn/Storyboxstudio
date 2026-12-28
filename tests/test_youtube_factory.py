@@ -1,9 +1,11 @@
+import base64
 import json
 import subprocess
 import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 FACTORY_SCRIPT = REPO_ROOT / "scripts" / "build_youtube_episode.py"
@@ -147,6 +149,52 @@ class TestYouTubeEpisodeFactory(unittest.TestCase):
             factory.render_card_video(card_mp4, "The Lantern Owl's Lost Star", "Pippa & Bramble · Storybox Studio", 1.5)
             self.assertTrue(card_mp4.exists())
             self.assertGreater(card_mp4.stat().st_size, 1000)
+
+    def test_bridge_upload_uses_compact_jpegs_without_changing_plates(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            first, last = (Path(tmpdir) / name for name in ("first.png", "last.png"))
+            for plate, color in ((first, "red"), (last, "blue")):
+                subprocess.run(
+                    ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", f"color=c={color}:s=1920x1080",
+                     "-frames:v", "1", "-threads", "1", str(plate)],
+                    check=True,
+                )
+            original_plates = [first.read_bytes(), last.read_bytes()]
+            with mock.patch.object(factory, "http_json", side_effect=[{"id": "job"}, {"status": "failed", "error": "test"}]) as request, \
+                 mock.patch.object(factory.time, "sleep"):
+                with self.assertRaisesRegex(RuntimeError, "Bridge clip b01 failed: test"):
+                    factory.generate_bridge_clip("Visual bible", {"id": "b01"}, {}, first, last, Path(tmpdir) / "bridge.mp4")
+
+            payload = request.call_args_list[0].args[1]
+            self.assertLess(len(json.dumps(payload).encode("utf-8")), 8_000_000)
+            frames = payload["frame_images"]
+            self.assertEqual([frame["frame_type"] for frame in frames], ["first_frame", "last_frame"])
+            urls = [frame["image_url"]["url"] for frame in frames]
+            self.assertNotEqual(urls[0], urls[1])
+            for url in urls:
+                self.assertTrue(url.startswith("data:image/jpeg;base64,"))
+                jpeg = base64.b64decode(url.split(",", 1)[1], validate=True)
+                probe = subprocess.run(
+                    ["ffprobe", "-v", "error", "-show_entries", "stream=codec_name,width,height", "-of", "json", "pipe:0"],
+                    input=jpeg, capture_output=True, check=True,
+                )
+                self.assertEqual(json.loads(probe.stdout)["streams"], [{"codec_name": "mjpeg", "width": 1280, "height": 720}])
+            self.assertEqual([first.read_bytes(), last.read_bytes()], original_plates)
+
+    def test_bridge_frame_encoding_rejects_empty_output_and_propagates_ffmpeg_errors(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        with mock.patch.object(factory.subprocess, "run", return_value=mock.Mock(stdout=b"")):
+            with self.assertRaisesRegex(ValueError, "produced no JPEG"):
+                factory.bridge_frame_data_url(b"")
+        error = subprocess.CalledProcessError(1, "ffmpeg")
+        with mock.patch.object(factory.subprocess, "run", side_effect=error):
+            with self.assertRaises(subprocess.CalledProcessError):
+                factory.bridge_frame_data_url(b"not a PNG")
 
 
 if __name__ == "__main__":
