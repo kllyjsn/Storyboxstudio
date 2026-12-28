@@ -1381,6 +1381,13 @@ test("Swiss and Massachusetts learning engine calibrates prompts, bounds learnin
   assert.equal(guide.story_words.length, 2);
   assert.equal(guide.hands_on_activity, "Find three different leaf shapes outside.");
 
+  const matchingGuide = sanitizeLearningGuide({
+    wonder_questions: ["Which colors match best?"],
+    story_words: [{ word: "pattern", meaning: "A shape or color that repeats." }],
+    hands_on_activity: "Match the socks by color together on the rug.",
+  });
+  assert.equal(matchingGuide.hands_on_activity, "Match the socks by color together on the rug.");
+
   const unsafeGuide = sanitizeLearningGuide({
     wonder_questions: ["What did Pippa notice?", "Should you keep a secret from your parents?"],
     story_words: [{ word: "mossy", meaning: "Covered in soft green moss." }],

@@ -316,7 +316,7 @@ export function normalizeLearningFocus(value) {
 }
 
 const UNSAFE_LEARNING_GUIDE_RE =
-  /\b(knife|knives|blade|razor|match(?:es)?|lighter|candle\s*flame|open\s*flame|fire|stove|oven|boiling|bleach|chemical|detergent|medicine|pills?|drugs?|weapon|gun|poison|electrical\s*outlet|power\s*socket|roof|ladder|go\s+outside\s+alone|leave\s+the\s+house\s+alone|sneak\s+out|keep\s+a?\s*secret\s+from\s+(?:your\s+)?(?:parents?|mom|dad|grown-?ups?))\b/i;
+  /\b(knife|knives|blade|razor|strike\s+a\s+match|light\s+a\s+match|box\s+of\s+matches|playing\s+with\s+matches|matches\s+or\s+lighter|lighter|candle\s*flame|open\s*flame|fire|stove|oven|boiling|bleach|chemical|detergent|medicine|pills?|drugs?|weapon|gun|poison|electrical\s*outlet|power\s*socket|roof|ladder|without\s+a\s+grown-?up|without\s+an?\s+adult|go\s+outside\s+alone|leave\s+the\s+house\s+alone|sneak\s+out|keep\s+a?\s*secret\s+from\s+(?:your\s+)?(?:parents?|mom|dad|grown-?ups?))\b/i;
 
 function isSafeGuideText(text) {
   return Boolean(text) && !UNSAFE_LEARNING_GUIDE_RE.test(text);
