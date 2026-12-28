@@ -168,9 +168,11 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     ? rawContentType
     : "other";
   const rawQualityScore =
-    input.qualityScore !== undefined
-      ? Number(input.qualityScore)
-      : existing?.qualityScore ?? null;
+    input.qualityScore === null || input.qualityScore === ""
+      ? null
+      : input.qualityScore !== undefined
+        ? Number(input.qualityScore)
+        : existing?.qualityScore ?? null;
   const qualityScore =
     Number.isInteger(rawQualityScore) && rawQualityScore >= 0 && rawQualityScore <= 100
       ? rawQualityScore
@@ -442,6 +444,7 @@ export async function upsertEditorialInboxItem(payload, { store: overrideStore }
   const existing = requestedId
     ? await store.get(`item/${requestedId}`, { type: "json" }).catch(() => null)
     : null;
+  const item = sanitizeEditorialSubmission(payload, existing);
   let ids = await listItemIds(store);
   if (!existing && ids.length >= MAX_INBOX_ITEMS) {
     const candidates = await Promise.all(
@@ -470,7 +473,6 @@ export async function upsertEditorialInboxItem(payload, { store: overrideStore }
     ]);
     ids = ids.filter((id) => id !== oldestArchived.id);
   }
-  const item = sanitizeEditorialSubmission(payload, existing);
   await store.setJSON(`item/${item.id}`, item);
   if (typeof store.list !== "function") {
     await writeIndex(store, [item.id, ...ids]);

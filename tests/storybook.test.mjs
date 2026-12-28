@@ -104,7 +104,12 @@ test("editorial inbox accepts broad educational content from birth onward and sa
   assert.match(item.qualityRubric, /learning clarity/);
   assert.equal(item.status, "inbox");
   const unscored = sanitizeEditorialSubmission(
-    { id: item.id, title: item.title, qualityRubric: item.qualityRubric },
+    {
+      id: item.id,
+      title: item.title,
+      qualityRubric: item.qualityRubric,
+      qualityScore: null,
+    },
     { ...item, qualityScore: null }
   );
   assert.equal(unscored.qualityScore, null);
@@ -215,6 +220,11 @@ test("editorial thumbnails require provenance and stay out of list responses", a
     /Inbox is full/
   );
   records.set("review/existing-0", { status: "archived" });
+  await assert.rejects(
+    () => upsertEditorialInboxItem({ id: "invalid", title: "" }, { store }),
+    /title is required/
+  );
+  assert.equal(records.has("review/existing-0"), true);
   await assert.doesNotReject(() =>
     upsertEditorialInboxItem({ id: "replacement", title: "Replacement" }, { store })
   );
