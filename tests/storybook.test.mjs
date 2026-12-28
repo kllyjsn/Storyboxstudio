@@ -1,4 +1,4 @@
-import test from "node:test";
+import test, { after, before } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
@@ -764,6 +764,15 @@ test("approval starts missing media automatically and generation uses branded bo
   assert.match(appSource, /function startApprovedStoryMedia\(story\)/);
   assert.match(appSource, /if \(createAudio\) \$\("#narrate-button"\)\.click\(\)/);
   assert.match(appSource, /if \(createIllustrations\) \$\("#illustrate-button"\)\.click\(\)/);
+});
+
+const previousApprovalSecret = process.env.APPROVAL_SECRET;
+before(() => {
+  process.env.APPROVAL_SECRET = "a-test-approval-secret-at-least-32-bytes";
+});
+after(() => {
+  if (previousApprovalSecret === undefined) delete process.env.APPROVAL_SECRET;
+  else process.env.APPROVAL_SECRET = previousApprovalSecret;
 });
 
 test("buildIllustrationPrompt uses only parent-approved story text and child-safe rules", () => {

@@ -1,6 +1,7 @@
 import {
   ALLOWED_AGES,
   ALLOWED_LENGTHS,
+  approvalAvailable,
   buildStoryChapterPrompt,
   buildStoryOutlinePrompt,
   buildStoryPrompt,
@@ -20,6 +21,7 @@ import {
   storyDigest,
   verifyApprovalToken,
 } from "../lib/storybox.mjs";
+import { moderate, policy } from "../lib/moderation.mjs";
 
 function outlineDigest(outline) {
   return storyDigest(
@@ -69,8 +71,30 @@ export default async (req, context) => {
     return jsonResponse({ error: "Add at least one interest or story idea." }, 400);
   }
 
-  if (!getOpenRouterKey()) {
-    return jsonResponse(demoStory(nickname, interests, lesson, minutes, learningFocus));
+  const profile = { nickname, age, interests, characters, lesson, mood };
+  const rawProfile = Object.keys(profile).map((field) => body[field]).filter((value) => typeof value === "string");
+  const rawLearningFocus = typeof body.learning_focus === "string" ? body.learning_focus : "";
+  const rawSeries = ["series_title", "prior_title", "prior_summary", "prior_visual_bible"]
+    .map((field) => body.series_context?.[field]).filter((value) => typeof value === "string");
+  const inputReview = (...storyFields) => moderate(
+    "story_input", rawProfile, profile, rawLearningFocus, learningFocus, rawSeries, seriesContext, ...storyFields
+  );
+
+  const reviewedStory = async (story) => {
+    const result = await moderate("story_output", story);
+    return result ? jsonResponse(...result) : jsonResponse(story);
+  };
+
+  const openRouterEnabled = Boolean(getOpenRouterKey());
+  if (!openRouterEnabled || body.stage !== "chapter") {
+    const rejection = await inputReview();
+    if (rejection) return jsonResponse(...rejection);
+  }
+  if (!openRouterEnabled) {
+    return reviewedStory(demoStory(nickname, interests, lesson, minutes, learningFocus));
+  }
+  if (["outline", "chapter"].includes(body.stage) && !approvalAvailable()) {
+    return jsonResponse({ error: policy.approvalUnavailable }, 503);
   }
 
   const prompt = buildStoryPrompt({
@@ -113,6 +137,8 @@ export default async (req, context) => {
           beat: cleanText(chapter.beat, 800),
         })),
       };
+      const rejection = await moderate("story_output", safeOutline);
+      if (rejection) return jsonResponse(...rejection);
       return jsonResponse({
         ...safeOutline,
         outline_token: issueApprovalToken(outlineDigest(safeOutline), Math.floor(Date.now() / 1000)),
@@ -147,22 +173,28 @@ export default async (req, context) => {
       if (!verifyApprovalToken(body.outline_token, outlineDigest(safeOutline))) {
         return jsonResponse({ error: "That story plan is no longer valid. Please create the story again." }, 400);
       }
+      const priorChapterText = cleanText(body.prior_chapter_text, 1500);
+      const chapterInput = await inputReview(
+        outline.title, outline.summary, outline.visual_bible, outline.chapters, body.prior_chapter_text,
+        safeOutline, priorChapterText
+      );
+      if (chapterInput) return jsonResponse(...chapterInput);
       const chapter = await openrouterStoryChapter(
         buildStoryChapterPrompt({
           outline: safeOutline,
           chapterIndex,
           targetWords: Math.round(ALLOWED_LENGTHS[minutes] / chapters.length),
-          profile: { nickname, age, interests, characters, lesson, mood, learningFocus },
-          priorChapterText: cleanText(body.prior_chapter_text, 1500),
+          profile: { ...profile, learningFocus },
+          priorChapterText,
         }),
         chapters[chapterIndex].title
       );
-      return jsonResponse(chapter);
+      return reviewedStory(chapter);
     }
     const story = await openrouterStory(prompt);
-    return jsonResponse({ ...story, learning_focus: learningFocus });
-  } catch (err) {
-    return jsonResponse({ error: err?.message || "The storyteller is taking a break. Please try again." }, 502);
+    return reviewedStory({ ...story, learning_focus: learningFocus });
+  } catch {
+    return jsonResponse({ error: "The storyteller is taking a break. Please try again." }, 502);
   }
 };
 

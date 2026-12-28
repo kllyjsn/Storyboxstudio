@@ -10,6 +10,7 @@ import {
   saveCloudStory,
 } from "../lib/cloud-library.mjs";
 import {
+  approvalAvailable,
   jsonResponse,
   issueApprovalToken,
   normalizeStoryForNarration,
@@ -17,6 +18,7 @@ import {
   storyDigest,
   verifyApprovalToken,
 } from "../lib/storybox.mjs";
+import { policy } from "../lib/moderation.mjs";
 
 export default async (req) => {
   const auth = await requireUser(req);
@@ -26,8 +28,9 @@ export default async (req) => {
     if (req.method === "GET") {
       const stories = await listCloudStories(auth.user.id);
       const issuedAt = Math.floor(Date.now() / 1000);
+      const canIssueApproval = approvalAvailable();
       const authorizedStories = stories.map((story) => {
-        if (!story.approved) return story;
+        if (!story.approved || !canIssueApproval) return story;
         const normalized = normalizeStoryForNarration(story.title, story.chapters);
         return {
           ...story,
@@ -46,6 +49,7 @@ export default async (req) => {
       const requestedStory = parsed.body?.story;
       let approved = false;
       if (requestedStory?.approved === true) {
+        if (!approvalAvailable()) return jsonResponse({ error: policy.approvalUnavailable }, 503);
         const normalized = normalizeStoryForNarration(requestedStory.title, requestedStory.chapters);
         approved = verifyApprovalToken(
           requestedStory.approvalToken,

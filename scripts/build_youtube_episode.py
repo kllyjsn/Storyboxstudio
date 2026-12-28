@@ -34,6 +34,7 @@ import subprocess
 import sys
 import time
 import urllib.request
+from urllib.parse import urljoin, urlsplit
 import wave
 from pathlib import Path
 from typing import Any
@@ -41,6 +42,7 @@ from typing import Any
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SERIES = REPO_ROOT / "factory" / "series" / "pippa-and-bramble.json"
 OR_BASE = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+OPENROUTER_PROVIDER = {"data_collection": "deny", "zdr": True, "allow_fallbacks": False}
 
 SCRIPT_MODEL = os.environ.get("STORYBOX_FACTORY_SCRIPT_MODEL", "google/gemini-3.8-flash")
 IMAGE_MODEL = os.environ.get("STORYBOX_FACTORY_IMAGE_MODEL", "google/gemini-nano-banana-3")
@@ -151,14 +153,23 @@ def or_headers() -> dict[str, str]:
     }
 
 
+def is_openrouter_url(url: str) -> bool:
+    target = urlsplit(url)
+    return (target.scheme, target.netloc) == ("https", urlsplit(OR_BASE).netloc)
+
+
+def openrouter_request(url: str, data: bytes | None = None, method: str | None = None) -> urllib.request.Request:
+    if not is_openrouter_url(url):
+        raise RuntimeError("Invalid OpenRouter API URL.")
+    req = urllib.request.Request(url, data=data, method=method)
+    for name, value in or_headers().items():
+        req.add_unredirected_header(name, value)
+    return req
+
+
 def http_json(url: str, payload: dict[str, Any] | None = None, method: str | None = None, timeout: int = 90) -> dict[str, Any]:
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers=or_headers(),
-        method=method or ("POST" if data is not None else "GET"),
-    )
+    data = json.dumps({**payload, "provider": OPENROUTER_PROVIDER}).encode("utf-8") if payload is not None else None
+    req = openrouter_request(url, data=data, method=method)
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
@@ -480,8 +491,7 @@ def generate_bridge_clip(
             timeout=90,
         )
         poll_url = job.get("polling_url") or f"{OR_BASE}/videos/{job['id']}"
-        if poll_url.startswith("/"):
-            poll_url = f"https://openrouter.ai{poll_url}"
+        poll_url = urljoin(f"{OR_BASE}/", poll_url)
         pending_path.write_text(
             json.dumps({"job_id": job.get("id", ""), "polling_url": poll_url, "content_hash": sig}),
             encoding="utf-8",
@@ -493,7 +503,7 @@ def generate_bridge_clip(
         status = st.get("status")
         if status == "completed":
             video_url = st["unsigned_urls"][0]
-            req = urllib.request.Request(video_url, headers={"Authorization": or_headers()["Authorization"]})
+            req = openrouter_request(video_url) if is_openrouter_url(video_url) else urllib.request.Request(video_url)
             with urllib.request.urlopen(req, timeout=120) as vr:
                 out_mp4.write_bytes(vr.read())
             cost = float((st.get("usage") or {}).get("cost") or EST_COST_PER_BRIDGE_USD)
@@ -516,7 +526,7 @@ def generate_bridge_clip(
             return cost
         if status in ("failed", "cancelled", "expired"):
             pending_path.unlink(missing_ok=True)
-            raise RuntimeError(f"Bridge clip {beat['id']} {status}: {st.get('error')}")
+            raise RuntimeError(f"Bridge clip {beat['id']} {status}.")
     raise RuntimeError(f"Bridge clip {beat['id']} timed out while polling.")
 
 
@@ -526,18 +536,18 @@ def synthesize_tts_line(text: str, voice_cfg: dict[str, str], out_wav: Path) -> 
     if out_wav.exists() and out_wav.stat().st_size > 4000 and hash_path.exists() and hash_path.read_text(encoding="utf-8").strip() == sig:
         return
     out_wav.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(
+    req = openrouter_request(
         f"{OR_BASE}/audio/speech",
         data=json.dumps(
             {
                 "model": TTS_MODEL,
+                "provider": OPENROUTER_PROVIDER,
                 "input": text,
                 "voice": voice_cfg.get("voice", "Charon"),
                 "response_format": "wav",
                 "instructions": voice_cfg.get("instructions", "Warm, gentle children's storyteller."),
             }
         ).encode("utf-8"),
-        headers=or_headers(),
         method="POST",
     )
     with urllib.request.urlopen(req, timeout=90) as resp:

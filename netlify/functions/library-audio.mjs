@@ -7,11 +7,13 @@ import {
   saveCloudAudioPart,
 } from "../lib/cloud-library.mjs";
 import {
+  approvalAvailable,
   jsonResponse,
   normalizeStoryForNarration,
   storyDigest,
   verifyApprovalToken,
 } from "../lib/storybox.mjs";
+import { policy } from "../lib/moderation.mjs";
 
 export default async (req) => {
   const auth = await requireUser(req);
@@ -19,6 +21,7 @@ export default async (req) => {
   const storyId = new URL(req.url).searchParams.get("id");
   if (req.method === "POST") {
     if (!isSameOrigin(req)) return jsonResponse({ error: "Invalid request." }, 403);
+    if (!approvalAvailable()) return jsonResponse({ error: policy.approvalUnavailable }, 503);
     const url = new URL(req.url);
     const total = Number(url.searchParams.get("total"));
     const partValue = url.searchParams.get("part");
