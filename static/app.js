@@ -828,6 +828,15 @@ function renderTelemetryConsent() {
   }
 }
 
+async function clearVideoVoteCookie() {
+  try {
+    const response = await fetch("/api/pilot-metrics", { method: "DELETE" });
+    return response.ok && (await response.json()).cleared === true;
+  } catch {
+    return false;
+  }
+}
+
 async function resetTelemetry() {
   if (resettingTelemetry) return;
   resettingTelemetry = true;
@@ -849,12 +858,8 @@ async function resetTelemetry() {
     storageCleared = true;
   } catch {}
   renderTelemetryConsent();
-  let cookieCleared = false;
-  try {
-    await pendingVideoVote;
-    const response = await fetch("/api/pilot-metrics", { method: "DELETE" });
-    cookieCleared = response.ok && (await response.json()).cleared === true;
-  } catch {}
+  await pendingVideoVote;
+  const cookieCleared = await clearVideoVoteCookie();
   resettingTelemetry = false;
   checkbox.disabled = false;
   reset.disabled = false;
@@ -5851,8 +5856,16 @@ async function submitVideoInterest(interested) {
   setStatus($("#video-interest-status"), "Counting your free pilot vote…", true);
   pendingVideoVote = trackPilotEvent(interested ? "video_interest_yes" : "video_interest_no");
   const response = await pendingVideoVote;
+  const data = response?.ok && hasTelemetryConsent()
+    ? await response.json().catch(() => ({}))
+    : null;
   pendingVideoVote = null;
-  if (revision !== telemetryRevision || !hasTelemetryConsent()) {
+  if (!hasTelemetryConsent()) {
+    if (!resettingTelemetry) await clearVideoVoteCookie();
+    renderVideoInterest();
+    return;
+  }
+  if (revision !== telemetryRevision) {
     renderVideoInterest();
     return;
   }
@@ -5862,8 +5875,6 @@ async function submitVideoInterest(interested) {
     setStatus($("#video-interest-status"), "Your vote was not counted. Please try again.");
     return;
   }
-  const data = await response.json().catch(() => ({}));
-  if (revision !== telemetryRevision || !hasTelemetryConsent()) return;
   try {
     localStorage.setItem(VIDEO_VOTE_STORAGE_KEY, "1");
   } catch {}
