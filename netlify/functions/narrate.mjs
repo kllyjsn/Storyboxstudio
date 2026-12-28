@@ -45,7 +45,7 @@ export default async (req, context) => {
   }
   if (!verifyApprovalToken(
     approvalToken,
-    storyDigest(normalized.title, normalized.chapters, body.visual_bible)
+    storyDigest(normalized.title, normalized.chapters, body.visual_bible, body.learning_guide)
   )) {
     return jsonResponse(
       { error: "Story approval is invalid or expired. Please approve the story again." },

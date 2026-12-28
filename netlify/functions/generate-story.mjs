@@ -9,10 +9,12 @@ import {
   demoStory,
   getOpenRouterKey,
   jsonResponse,
+  normalizeLearningFocus,
   openrouterStory,
   openrouterStoryChapter,
   openrouterStoryOutline,
   parseJsonBody,
+  sanitizeLearningGuide,
   sanitizeSeriesContext,
   issueApprovalToken,
   storyDigest,
@@ -50,6 +52,7 @@ export default async (req, context) => {
   const interests = cleanText(body.interests, 240);
   const characters = cleanText(body.characters, 480);
   const lesson = cleanText(body.lesson, 180);
+  const learningFocus = normalizeLearningFocus(body.learning_focus);
   const mood = cleanText(body.mood, 40) || "gentle adventure";
   const parsedMinutes = Number.parseInt(String(body.minutes ?? 5), 10);
   const requestedMinutes = Number.isNaN(parsedMinutes) ? 5 : parsedMinutes;
@@ -67,7 +70,7 @@ export default async (req, context) => {
   }
 
   if (!getOpenRouterKey()) {
-    return jsonResponse(demoStory(nickname, interests, lesson, minutes));
+    return jsonResponse(demoStory(nickname, interests, lesson, minutes, learningFocus));
   }
 
   const prompt = buildStoryPrompt({
@@ -79,6 +82,7 @@ export default async (req, context) => {
     mood,
     minutes,
     targetWords: ALLOWED_LENGTHS[minutes],
+    learningFocus,
     seriesContext,
   });
 
@@ -93,13 +97,17 @@ export default async (req, context) => {
         mood,
         minutes,
         targetWords: ALLOWED_LENGTHS[minutes],
+        learningFocus,
         seriesContext,
       }));
+      const learningGuide = sanitizeLearningGuide(outline.learning_guide);
       const safeOutline = {
         ...outline,
         title: cleanText(outline.title, 100),
         summary: cleanText(outline.summary, 1000),
         visual_bible: cleanText(outline.visual_bible, 600),
+        learning_focus: learningFocus,
+        ...(learningGuide ? { learning_guide: learningGuide } : {}),
         chapters: outline.chapters.map((chapter) => ({
           title: cleanText(chapter.title, 100),
           beat: cleanText(chapter.beat, 800),
@@ -144,7 +152,7 @@ export default async (req, context) => {
           outline: safeOutline,
           chapterIndex,
           targetWords: Math.round(ALLOWED_LENGTHS[minutes] / chapters.length),
-          profile: { nickname, age, interests, characters, lesson, mood },
+          profile: { nickname, age, interests, characters, lesson, mood, learningFocus },
           priorChapterText: cleanText(body.prior_chapter_text, 1500),
         }),
         chapters[chapterIndex].title
@@ -152,7 +160,7 @@ export default async (req, context) => {
       return jsonResponse(chapter);
     }
     const story = await openrouterStory(prompt);
-    return jsonResponse(story);
+    return jsonResponse({ ...story, learning_focus: learningFocus });
   } catch (err) {
     return jsonResponse({ error: err?.message || "The storyteller is taking a break. Please try again." }, 502);
   }

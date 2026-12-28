@@ -32,7 +32,7 @@ export default async (req) => {
         return {
           ...story,
           approvalToken: issueApprovalToken(
-            storyDigest(normalized.title, normalized.chapters, story.visual_bible),
+            storyDigest(normalized.title, normalized.chapters, story.visual_bible, story.learning_guide),
             issuedAt
           ),
         };
@@ -49,7 +49,12 @@ export default async (req) => {
         const normalized = normalizeStoryForNarration(requestedStory.title, requestedStory.chapters);
         approved = verifyApprovalToken(
           requestedStory.approvalToken,
-          storyDigest(normalized.title, normalized.chapters, requestedStory.visual_bible)
+          storyDigest(
+            normalized.title,
+            normalized.chapters,
+            requestedStory.visual_bible,
+            requestedStory.learning_guide
+          )
         );
         if (!approved) return jsonResponse({ error: "Approve this story again before saving it." }, 403);
       }

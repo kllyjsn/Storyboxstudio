@@ -13,6 +13,16 @@ const state = {
   moviePilot: null,
   youtubeFactoryAdmin: false,
   youtubeFactoryCatalog: null,
+  editorialInbox: null,
+  editorialInboxFilter: "inbox",
+  editorialInboxRequestId: 0,
+  editorialDrafts: new Map(),
+  learnCatalog: null,
+  learnTopicFilter: "all",
+  learnAgeFilter: "all",
+  learnRequestId: 0,
+  learnActiveItem: null,
+  learnOpenerEl: null,
   pendingFactoryVisualBible: "",
   pendingFactoryPresetSignature: "",
   pendingSequel: null,
@@ -59,17 +69,37 @@ const characterPortraitUrls = new Set();
 const castChipPortraitUrls = new Set();
 const storyCirclePortraitUrls = new Set();
 const libraryAudioUrls = new Set();
+const libraryCoverUrls = new Set();
 const storyFeedbackResponses = new Map();
+const storyFeedbackNotesSent = new Set();
+let feedbackNoteStoryId = "";
 const previewIllustrationUrls = new Set();
 const modalIllustrationUrls = new Set();
 const modalMovieUrls = new Set();
 let libraryRenderId = 0;
 let previewIllustrationRenderId = 0;
 let modalAudioUrl = null;
+let modalFamilyAudioUrl = null;
 let modalTimer = null;
 let modalState = null;
 let modalTrigger = null;
 let writingStudioTimer = null;
+let libraryFamilyVoiceIds = new Set();
+const previewAudioState = {
+  storyId: null,
+  aiBlob: null,
+  aiMessage: "",
+  familyRecord: null,
+  activeSource: null,
+};
+const familyRecorderUi = {
+  controller: null,
+  draftBlob: null,
+  draftDuration: 0,
+  draftMimeType: "",
+  draftUrl: null,
+  draftStoryId: null,
+};
 const DEVICE_PREFERENCES_KEY = "storybox-device-preferences";
 const GENERATION_RECOVERY_KEY = "storybox-generation-recovery";
 
@@ -452,17 +482,25 @@ async function deleteLocalStoryMovieClips(storyId) {
   });
 }
 
+const MOVIE_VISUAL_MOTION_CUE_RE =
+  /\b(lanterns?|glow(?:s|ed|ing)?|shimmer(?:s|ed|ing)?|rippl(?:e|es|ed|ing)|river|stream|breeze|wind|leaves|flutter(?:s|ed|ing)?|sail(?:s|ed|ing)?|drift(?:s|ed|ing)?|swirl(?:s|ed|ing)?|danc(?:e|es|ed|ing)|stars?|firefl(?:y|ies)|snow(?:ing|flakes?)?|rain(?:ing|drops?)?|sparkl(?:e|es|ed|ing)|waves?|clouds?)\b/gi;
+
 function defaultMovieHeroShots(spreads) {
   if (!Array.isArray(spreads) || !spreads.length) return [];
-  const chosen = [];
-  const seenChapters = new Set();
+  const bestByChapter = new Map();
   spreads.forEach((spread, index) => {
     const ch = typeof spread?.chapterIndex === "number" ? spread.chapterIndex : index;
-    if (!seenChapters.has(ch)) {
-      seenChapters.add(ch);
-      chosen.push(index);
+    const text = String(spread?.text || "");
+    const matches = text ? text.match(MOVIE_VISUAL_MOTION_CUE_RE) : null;
+    const score = matches ? matches.length : 0;
+    const existing = bestByChapter.get(ch);
+    if (!existing || score > existing.score) {
+      bestByChapter.set(ch, { index, score });
     }
   });
+  const chosen = [...bestByChapter.values()]
+    .map((item) => item.index)
+    .sort((a, b) => a - b);
   const maxDefault = state.moviePilot?.unlimited
     ? spreads.length
     : Math.max(
@@ -735,7 +773,40 @@ function observeCreateFormVisit() {
 }
 
 const firstStorySparks = {
+  waldkindergarten: {
+    label: "Swiss Waldkindergarten",
+    age: "4-5",
+    interests: "Swiss forest trails, mossy stones, pine cones, animal tracks, and wondering how rain helps the woods grow",
+    characters: "A curious woodland explorer and a gentle red squirrel",
+    lesson: "Slowing down to notice nature with patience and wonder",
+    mood: "gentle adventure",
+  },
+  "pattern-detective": {
+    label: "Massachusetts Inquiry",
+    age: "6-7",
+    interests: "spotting patterns in leaves and stepping stones, following clues, testing clever ideas, and solving a gentle mystery",
+    characters: "An observant young inventor and a methodical badger",
+    lesson: "Asking curious questions, testing ideas, and trying again",
+    mood: "gentle adventure",
+  },
+  "pestalozzi-courage": {
+    label: "Pestalozzi Head, Heart & Hand",
+    age: "4-5",
+    interests: "noticing how a shy friend feels, lending a helping hand, and crafting a cozy lantern shelter together",
+    characters: "A warm-hearted hedgehog and a brave little robin",
+    lesson: "Using head, heart, and hands to care for others",
+    mood: "cozy and sleepy",
+  },
+  "world-words": {
+    label: "Swiss Multilingual",
+    age: "4-5",
+    interests: "wandering an Alpine meadow village, trading friendly greetings like Bonjour, Ciao, and Hallo, and sharing warm bread",
+    characters: "A cheerful mountain goat and a friendly traveling songbird",
+    lesson: "Curiosity and kindness welcome every voice",
+    mood: "silly and playful",
+  },
   moon: {
+    label: "Bedtime Calm",
     age: "4-5",
     interests: "moonlight, helping animals, and finding the way home",
     characters: "A small fox and a patient lantern owl",
@@ -743,6 +814,7 @@ const firstStorySparks = {
     mood: "cozy and sleepy",
   },
   garden: {
+    label: "See–Think–Wonder",
     age: "4-5",
     interests: "secret gardens, tiny doors, and growing flowers",
     characters: "A curious rabbit and a shy bumblebee",
@@ -750,6 +822,7 @@ const firstStorySparks = {
     mood: "gentle adventure",
   },
   space: {
+    label: "Playful Discovery",
     age: "6-7",
     interests: "friendly robots, colorful planets, and collecting moon rocks",
     characters: "A kind repair robot and a bold little comet",
@@ -758,10 +831,12 @@ const firstStorySparks = {
   },
 };
 
+let invitedAgePreset = "";
+
 function applyFirstStorySpark(sparkName) {
   const spark = firstStorySparks[sparkName];
   if (!spark) return;
-  $("#age").value = spark.age;
+  $("#age").value = invitedAgePreset || spark.age;
   $("#interests").value = spark.interests;
   $("#characters").value = spark.characters;
   $("#lesson").value = spark.lesson;
@@ -769,12 +844,13 @@ function applyFirstStorySpark(sparkName) {
   const shortLength = $('input[name="minutes"][value="3"]');
   if (mood) mood.checked = true;
   if (shortLength) shortLength.checked = true;
+  if ($("#parent-confirm")) $("#parent-confirm").checked = false;
   $$("[data-story-spark]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.storySpark === sparkName));
   });
   setStatus(
     $("#form-status"),
-    "Starting point ready. Add a nickname if you want, review the details, then confirm you are the parent or guardian."
+    `${spark.label || "Starting point"} spark ready. Add a nickname if you want, review the details, then confirm you are the parent or guardian.`
   );
   trackPilotEvent("onboarding_recipe_used");
   $("#nickname").focus();
@@ -789,6 +865,147 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
+const ALLOWED_INVITE_AGES = ["1-2", "2-3", "4-5", "6-7", "8-10"];
+const INVITE_AGE_LABELS = {
+  "1-2": "1–2 years",
+  "2-3": "2–3 years",
+  "4-5": "4–5 years",
+  "6-7": "6–7 years",
+  "8-10": "8–10 years",
+};
+
+function parseLandingPresetParams(search, validSparkIds = Object.keys(firstStorySparks)) {
+  const params = new URLSearchParams(typeof search === "string" ? search : "");
+  const rawAge = (params.get("age") || "").trim();
+  const rawSpark = (params.get("spark") || "").trim();
+  const age = ALLOWED_INVITE_AGES.includes(rawAge) ? rawAge : "";
+  const spark = Array.isArray(validSparkIds) && validSparkIds.includes(rawSpark) ? rawSpark : "";
+  return { age, spark };
+}
+
+function buildParentInviteUrl(
+  { origin = window.location.origin, age = "", spark = "" } = {},
+  validSparkIds = Object.keys(firstStorySparks)
+) {
+  const base = new URL("/", origin);
+  const safeAge = typeof age === "string" && ALLOWED_INVITE_AGES.includes(age.trim()) ? age.trim() : "";
+  const safeSpark =
+    typeof spark === "string" && Array.isArray(validSparkIds) && validSparkIds.includes(spark.trim())
+      ? spark.trim()
+      : "";
+  if (safeAge) base.searchParams.set("age", safeAge);
+  if (safeSpark) base.searchParams.set("spark", safeSpark);
+  return base.toString();
+}
+
+function buildParentInviteMessage(
+  { origin = window.location.origin, age = "", spark = "" } = {},
+  validSparkIds = Object.keys(firstStorySparks)
+) {
+  const url = buildParentInviteUrl({ origin, age, spark }, validSparkIds);
+  const safeAge = typeof age === "string" && ALLOWED_INVITE_AGES.includes(age.trim()) ? age.trim() : "";
+  const shareText = safeAge
+    ? `We’ve been making personalized watercolor bedtime stories on Storybox Studio—here’s a link set up for ${INVITE_AGE_LABELS[safeAge]}:`
+    : "We’ve been making personalized watercolor bedtime stories on Storybox Studio—try making a story together here:";
+  return {
+    title: "Storybox Studio",
+    url,
+    shareText,
+    text: `${shareText} ${url}`,
+  };
+}
+
+function applyLandingPresetParams(search = window.location.search) {
+  const { age, spark } = parseLandingPresetParams(search);
+  if (!age && !spark) return false;
+  invitedAgePreset = age;
+  if (!$('.view[data-view="create"]')?.classList.contains("active")) {
+    showView("create");
+  }
+  if (spark) {
+    applyFirstStorySpark(spark);
+    if (age && $("#age")) {
+      $("#age").value = age;
+      setStatus(
+        $("#form-status"),
+        `${firstStorySparks[spark].label || "Starting point"} spark ready for ${INVITE_AGE_LABELS[age]}. Add a nickname if you want, review the details, then confirm you are the parent or guardian.`
+      );
+    }
+  } else if (age && $("#age")) {
+    $("#age").value = age;
+    setStatus(
+      $("#form-status"),
+      `Age preset ready (${INVITE_AGE_LABELS[age]}). Pick a spark or enter your own idea, then confirm you are the parent or guardian.`
+    );
+  }
+  if ($("#parent-confirm")) $("#parent-confirm").checked = false;
+  return true;
+}
+
+async function copyTextToClipboard(text) {
+  if (navigator.clipboard?.writeText) {
+    await navigator.clipboard.writeText(text);
+    return;
+  }
+  const textarea = document.createElement("textarea");
+  textarea.value = text;
+  textarea.setAttribute("readonly", "");
+  textarea.className = "offscreen-copy-buffer";
+  document.body.appendChild(textarea);
+  textarea.select();
+  const ok = document.execCommand("copy");
+  textarea.remove();
+  if (!ok) throw new Error("Copy failed");
+}
+
+function initParentInviteControl() {
+  const ageSelect = $("#parent-invite-age");
+  const copyBtn = $("#copy-parent-invite-btn");
+  const shareBtn = $("#share-parent-invite-btn");
+  const statusEl = $("#parent-invite-status");
+  if (!ageSelect || !copyBtn) return;
+
+  if (shareBtn && typeof navigator.share === "function") {
+    shareBtn.classList.remove("hidden");
+  }
+
+  copyBtn.addEventListener("click", async () => {
+    const invite = buildParentInviteMessage({
+      origin: window.location.origin,
+      age: ageSelect.value,
+    });
+    try {
+      await copyTextToClipboard(invite.text);
+      setStatus(statusEl, `Copied invite link (${invite.url}). Ready to paste in a message.`);
+    } catch {
+      setStatus(statusEl, `Share this clean link: ${invite.url}`);
+    }
+  });
+
+  shareBtn?.addEventListener("click", async () => {
+    const invite = buildParentInviteMessage({
+      origin: window.location.origin,
+      age: ageSelect.value,
+    });
+    try {
+      await navigator.share({
+        title: invite.title,
+        text: invite.shareText,
+        url: invite.url,
+      });
+      setStatus(statusEl, "Invite ready to send.");
+    } catch (err) {
+      if (err?.name === "AbortError") return;
+      try {
+        await copyTextToClipboard(invite.text);
+        setStatus(statusEl, `Copied invite link (${invite.url}). Ready to paste in a message.`);
+      } catch {
+        setStatus(statusEl, `Share this clean link: ${invite.url}`);
+      }
+    }
+  });
+}
+
 function showView(name) {
   if (name === "factory" && !state.youtubeFactoryAdmin) {
     name = "create";
@@ -800,6 +1017,7 @@ function showView(name) {
     renderCharacterStage();
     renderCharactersGallery();
   }
+  if (name === "learn") loadLearnCatalog();
   if (name === "library") renderLibrary();
   if (name === "factory") loadYouTubeFactoryCatalog();
   if (name === "create") trackPilotEvent("create_opened");
@@ -812,6 +1030,9 @@ $$("[data-go-create]").forEach((button) => button.addEventListener("click", () =
 $$("[data-story-spark]").forEach((button) => {
   button.setAttribute("aria-pressed", "false");
   button.addEventListener("click", () => applyFirstStorySpark(button.dataset.storySpark));
+});
+$("#age")?.addEventListener("change", () => {
+  invitedAgePreset = "";
 });
 
 function setStatus(element, message, loading = false) {
@@ -1006,6 +1227,18 @@ function saveStory(story) {
   stories.slice(20).forEach((evictedStory) => {
     deleteLocalStoryAudio(evictedStory.id).catch(() => {});
     deleteLocalStoryIllustrations(evictedStory.id).catch(() => {});
+    const isSyncedCloudStory =
+      evictedStory._cloudOnly === true ||
+      state.cloudStories.has(evictedStory.id) ||
+      state.cloudStoryIds.has(evictedStory.id);
+    if (!isSyncedCloudStory) {
+      saveLocalPdfDedication(evictedStory.id, "");
+      const familyApi = getFamilyVoiceApi();
+      if (familyApi) {
+        familyApi.deleteFamilyVoice(evictedStory.id).catch(() => {});
+        familyApi.setStoryVoicePreference(evictedStory.id, "");
+      }
+    }
   });
   return savedStory;
 }
@@ -1087,6 +1320,7 @@ function hasSameStoryContent(left, right) {
     && left.id === right.id
     && left.title === right.title
     && (left.visual_bible || "") === (right.visual_bible || "")
+    && JSON.stringify(left.learning_guide || null) === JSON.stringify(right.learning_guide || null)
     && JSON.stringify(left.chapters) === JSON.stringify(right.chapters);
 }
 
@@ -1100,12 +1334,25 @@ function feedbackStorageKey(storyId) {
   return `storybox-feedback-${storyId}`;
 }
 
+function feedbackNoteStorageKey(storyId) {
+  return `storybox-feedback-note-${storyId}`;
+}
+
 function getStoryFeedback(storyId) {
   if (storyFeedbackResponses.has(storyId)) return storyFeedbackResponses.get(storyId);
   try {
     return localStorage.getItem(feedbackStorageKey(storyId)) || "";
   } catch {
     return "";
+  }
+}
+
+function hasSentStoryFeedbackNote(storyId) {
+  if (storyFeedbackNotesSent.has(storyId)) return true;
+  try {
+    return localStorage.getItem(feedbackNoteStorageKey(storyId)) === "1";
+  } catch {
+    return false;
   }
 }
 
@@ -1124,14 +1371,33 @@ function renderStoryFeedback(story = state.currentStory) {
   if (!panel) return;
   const visible = Boolean(story?.approved);
   panel.classList.toggle("hidden", !visible);
-  if (!visible) return;
+  const noteInput = $("#story-feedback-note");
+  if (!visible) {
+    feedbackNoteStoryId = "";
+    if (noteInput) noteInput.value = "";
+    return;
+  }
   const feedback = getStoryFeedback(story.id);
+  const noteSent = hasSentStoryFeedbackNote(story.id);
   $$("#story-feedback [data-story-feedback]").forEach((button) => {
     button.hidden = Boolean(feedback);
   });
+  const noteForm = $("#story-feedback-note-form");
+  if (noteForm) {
+    const showNoteForm = Boolean(feedback) && !noteSent;
+    noteForm.classList.toggle("hidden", !showNoteForm);
+    if ((!showNoteForm || feedbackNoteStoryId !== story.id) && noteInput) {
+      noteInput.value = "";
+    }
+    feedbackNoteStoryId = story.id;
+  }
   setStatus(
     $("#story-feedback-status"),
-    feedback ? "Thank you. Your anonymous feedback was recorded." : ""
+    feedback && noteSent
+      ? "Thank you. Your anonymous feedback and note were recorded."
+      : feedback
+        ? "Thank you. Your anonymous feedback was recorded. You can add an optional 1-line note below."
+        : ""
   );
 }
 
@@ -1189,6 +1455,7 @@ function renderApproval(message, loading = false) {
   }
   updateFirstStorySteps(story);
   renderStoryFeedback(story);
+  renderFamilyVoicePanel(story);
   renderMoviePilotStudio(story).catch(() => {});
 }
 
@@ -1608,10 +1875,15 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   }
 }
 
-function clearAudio() {
+function getFamilyVoiceApi() {
+  return globalThis.StoryboxFamilyVoice || null;
+}
+
+function clearAudioElementOnly() {
   $("#audio-result").classList.add("hidden");
   const player = $("#audio-player");
   if (state.audioUrl) {
+    player.pause();
     player.removeAttribute("src");
     player.load();
     URL.revokeObjectURL(state.audioUrl);
@@ -1619,19 +1891,207 @@ function clearAudio() {
   }
   $("#download-audio-button").removeAttribute("href");
   $("#download-audio-button").setAttribute("download", "");
+}
+
+function clearAudio() {
+  clearAudioElementOnly();
+  previewAudioState.storyId = state.currentStory?.id || null;
+  previewAudioState.aiBlob = null;
+  previewAudioState.aiMessage = "";
+  previewAudioState.activeSource = null;
+  const toggle = $("#preview-voice-toggle");
+  if (toggle) toggle.classList.add("hidden");
   setStatus($("#audio-status"), "");
 }
 
-function showAudio(blob, story, message = "Ready to listen. Play it here or download the WAV.") {
-  clearAudio();
-  state.audioUrl = URL.createObjectURL(blob);
-  $("#audio-player").src = state.audioUrl;
+function syncPreviewVoicePlayback(story, { aiMessage } = {}) {
+  const api = getFamilyVoiceApi();
+  if (!story || state.currentStory?.id !== story.id) return;
+  if (aiMessage !== undefined) previewAudioState.aiMessage = aiMessage;
+  const hasAiAudio = Boolean(previewAudioState.aiBlob && previewAudioState.storyId === story.id);
+  const familyRecord = previewAudioState.familyRecord && previewAudioState.familyRecord.storyId === story.id
+    ? previewAudioState.familyRecord
+    : null;
+  const hasFamilyAudio = Boolean(familyRecord?.blob);
+  const preferred = api ? api.getStoryVoicePreference(story.id) : "";
+  const resolved = api
+    ? api.resolveVoiceSource({ preferred, hasAiAudio, hasFamilyAudio })
+    : {
+        active: hasAiAudio ? "ai" : null,
+        showToggle: false,
+        canUseAi: hasAiAudio,
+        canUseFamily: false,
+      };
+
+  const toggle = $("#preview-voice-toggle");
+  const aiBtn = $("#preview-voice-ai");
+  const familyBtn = $("#preview-voice-family");
+  if (toggle && aiBtn && familyBtn) {
+    toggle.classList.toggle("hidden", !resolved.showToggle);
+    aiBtn.disabled = !resolved.canUseAi;
+    familyBtn.disabled = !resolved.canUseFamily;
+    aiBtn.setAttribute("aria-pressed", String(resolved.active === "ai"));
+    familyBtn.setAttribute("aria-pressed", String(resolved.active === "family"));
+    familyBtn.textContent = familyRecord?.readerLabel
+      ? `Family voice (${familyRecord.readerLabel})`
+      : "Family voice";
+  }
+
+  clearAudioElementOnly();
+  previewAudioState.activeSource = resolved.active;
+  const filename = (story.title || "story").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
   const download = $("#download-audio-button");
-  download.href = state.audioUrl;
-  const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
-  download.download = `${filename}.wav`;
-  $("#audio-result").classList.remove("hidden");
-  setStatus($("#audio-status"), message);
+
+  if (resolved.active === "family" && familyRecord?.blob) {
+    state.audioUrl = URL.createObjectURL(familyRecord.blob);
+    $("#audio-player").src = state.audioUrl;
+    const ext = api ? api.fileExtensionForMimeType(familyRecord.mimeType || familyRecord.blob.type) : "webm";
+    download.href = state.audioUrl;
+    download.download = `${filename}-family-voice.${ext}`;
+    download.textContent = "Download family voice";
+    $("#audio-result").classList.remove("hidden");
+    const readerPart = familyRecord.readerLabel ? ` (${familyRecord.readerLabel})` : "";
+    setStatus(
+      $("#audio-status"),
+      `Playing your private family voice${readerPart}. Saved only on this device.`
+    );
+  } else if (resolved.active === "ai" && previewAudioState.aiBlob) {
+    state.audioUrl = URL.createObjectURL(previewAudioState.aiBlob);
+    $("#audio-player").src = state.audioUrl;
+    download.href = state.audioUrl;
+    download.download = `${filename}.wav`;
+    download.textContent = "Download WAV";
+    $("#audio-result").classList.remove("hidden");
+    setStatus(
+      $("#audio-status"),
+      previewAudioState.aiMessage || "Ready to listen. Play it here or download the WAV."
+    );
+  }
+}
+
+function showAudio(blob, story, message = "Ready to listen. Play it here or download the WAV.") {
+  previewAudioState.storyId = story.id;
+  previewAudioState.aiBlob = blob;
+  previewAudioState.aiMessage = message;
+  syncPreviewVoicePlayback(story, { aiMessage: message });
+}
+
+function clearFamilyVoiceDraft() {
+  const player = $("#family-voice-draft-player");
+  if (player) {
+    player.pause();
+    player.removeAttribute("src");
+    player.load();
+  }
+  if (familyRecorderUi.draftUrl) {
+    URL.revokeObjectURL(familyRecorderUi.draftUrl);
+    familyRecorderUi.draftUrl = null;
+  }
+  familyRecorderUi.draftBlob = null;
+  familyRecorderUi.draftDuration = 0;
+  familyRecorderUi.draftMimeType = "";
+  familyRecorderUi.draftStoryId = null;
+}
+
+function cancelFamilyVoiceRecording() {
+  if (familyRecorderUi.controller) {
+    familyRecorderUi.controller.cancel();
+  }
+}
+
+function renderFamilyVoicePanel(story = state.currentStory) {
+  const api = getFamilyVoiceApi();
+  const box = $("#family-voice-box");
+  if (!box) return;
+  const supported = Boolean(api && api.isRecordingSupported());
+  const unsupportedEl = $("#family-voice-unsupported");
+  const controlsEl = $("#family-voice-controls");
+  const recordBtn = $("#family-voice-record-btn");
+  const idleEl = $("#family-voice-idle-actions");
+  const liveEl = $("#family-voice-live");
+  const draftEl = $("#family-voice-draft");
+  const savedEl = $("#family-voice-saved");
+  const savedMetaEl = $("#family-voice-saved-meta");
+  const pauseBtn = $("#family-voice-pause-btn");
+  const dotEl = $("#family-voice-dot");
+  const liveStateEl = $("#family-voice-live-state");
+  const timerEl = $("#family-voice-timer");
+  const readerInput = $("#family-voice-reader");
+
+  if (unsupportedEl) unsupportedEl.classList.toggle("hidden", supported);
+  if (controlsEl) controlsEl.classList.toggle("hidden", !supported);
+  if (!supported) return;
+
+  const approved = Boolean(story?.approved);
+  const busy = Boolean(state.generating || state.approvingStory);
+  const recState = familyRecorderUi.controller ? familyRecorderUi.controller.getState() : { status: "idle", elapsedSeconds: 0, canPause: true };
+  const isLive = recState.status === "requesting" || recState.status === "recording" || recState.status === "paused";
+  const hasDraft = Boolean(familyRecorderUi.draftBlob && story && familyRecorderUi.draftStoryId === story.id);
+  const savedRecord = previewAudioState.familyRecord && story && previewAudioState.familyRecord.storyId === story.id
+    ? previewAudioState.familyRecord
+    : null;
+
+  if (recordBtn) {
+    recordBtn.disabled = !approved || busy || isLive;
+    recordBtn.textContent = savedRecord ? "Re-record family voice" : "Record family voice";
+  }
+  if (readerInput) {
+    readerInput.disabled = !approved || busy || isLive;
+  }
+
+  if (liveEl) liveEl.classList.toggle("hidden", !isLive);
+  if (draftEl) draftEl.classList.toggle("hidden", isLive || !hasDraft);
+  if (savedEl) savedEl.classList.toggle("hidden", isLive || hasDraft || !savedRecord);
+  if (idleEl) idleEl.classList.toggle("hidden", isLive || hasDraft || Boolean(savedRecord));
+
+  if (isLive) {
+    if (liveStateEl) {
+      liveStateEl.textContent =
+        recState.status === "requesting"
+          ? "Requesting microphone…"
+          : recState.status === "paused"
+            ? "Paused"
+            : "Recording";
+    }
+    if (dotEl) dotEl.classList.toggle("is-paused", recState.status !== "recording");
+    if (timerEl && api) timerEl.textContent = api.formatRecordingTimer(recState.elapsedSeconds);
+    if (pauseBtn) {
+      pauseBtn.classList.toggle("hidden", recState.status === "requesting" || !recState.canPause);
+      pauseBtn.textContent = recState.status === "paused" ? "Resume" : "Pause";
+    }
+    const stopBtn = $("#family-voice-stop-btn");
+    if (stopBtn) stopBtn.disabled = recState.status === "requesting";
+  }
+
+  if (savedRecord && savedMetaEl && api) {
+    const durationPart = savedRecord.durationSeconds > 0 ? ` · ${api.formatRecordingTimer(savedRecord.durationSeconds)}` : "";
+    const readerPart = savedRecord.readerLabel ? ` · ${savedRecord.readerLabel}` : "";
+    savedMetaEl.textContent = `Saved on this device${durationPart}${readerPart}`;
+  }
+}
+
+async function loadStoryFamilyVoiceForPreview(story) {
+  const api = getFamilyVoiceApi();
+  previewAudioState.familyRecord = null;
+  if (!api || !story?.id) {
+    renderFamilyVoicePanel(story);
+    return;
+  }
+  try {
+    const record = await api.getFamilyVoice(story.id);
+    if (state.currentStory?.id !== story.id) return;
+    previewAudioState.familyRecord = record || null;
+    const readerInput = $("#family-voice-reader");
+    if (readerInput && record?.readerLabel && !readerInput.value) {
+      readerInput.value = record.readerLabel;
+    }
+    syncPreviewVoicePlayback(story);
+    renderFamilyVoicePanel(story);
+  } catch {
+    if (state.currentStory?.id === story.id) {
+      renderFamilyVoicePanel(story);
+    }
+  }
 }
 
 function invalidateApproval(message) {
@@ -1650,8 +2110,70 @@ function invalidateApproval(message) {
   renderApproval(message);
 }
 
+function renderLearningGuide(story) {
+  const panel = $("#learning-guide-panel");
+  if (!panel) return;
+  const guide = story?.learning_guide && typeof story.learning_guide === "object" ? story.learning_guide : null;
+  const questions = Array.isArray(guide?.wonder_questions)
+    ? guide.wonder_questions.map((q) => String(q || "").trim()).filter(Boolean).slice(0, 3)
+    : [];
+  const words = Array.isArray(guide?.story_words)
+    ? guide.story_words
+        .map((item) => ({
+          word: String(item?.word || "").trim(),
+          meaning: String(item?.meaning || "").trim(),
+        }))
+        .filter((item) => item.word && item.meaning)
+        .slice(0, 3)
+    : [];
+  const activity = typeof guide?.hands_on_activity === "string" ? guide.hands_on_activity.trim() : "";
+  if (!questions.length && !words.length && !activity) {
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  const qBlock = $("#learning-guide-questions-block");
+  const qList = $("#learning-guide-questions");
+  if (qBlock && qList) {
+    qBlock.classList.toggle("hidden", !questions.length);
+    qList.innerHTML = questions.map((q) => `<li>${escapeHtml(q)}</li>`).join("");
+  }
+  const wBlock = $("#learning-guide-words-block");
+  const wList = $("#learning-guide-words");
+  if (wBlock && wList) {
+    wBlock.classList.toggle("hidden", !words.length);
+    wList.innerHTML = words
+      .map((item) => `<dt>${escapeHtml(item.word)}</dt><dd>${escapeHtml(item.meaning)}</dd>`)
+      .join("");
+  }
+  const aBlock = $("#learning-guide-activity-block");
+  const aText = $("#learning-guide-activity");
+  if (aBlock && aText) {
+    aBlock.classList.toggle("hidden", !activity);
+    aText.textContent = activity;
+  }
+  const removeBtn = $("#remove-learning-guide-button");
+  if (removeBtn) {
+    removeBtn.onclick = () => {
+      if (!state.currentStory) return;
+      delete state.currentStory.learning_guide;
+      renderLearningGuide(state.currentStory);
+      invalidateApproval(editedStoryMessage);
+      persistDraftEdits();
+    };
+  }
+}
+
 function renderStory(story) {
   const approved = story.approved === true && typeof story.approvalToken === "string" && !!story.approvalToken;
+  const switchedStory = state.currentStory?.id !== story.id;
+  if (switchedStory) {
+    cancelFamilyVoiceRecording();
+    clearFamilyVoiceDraft();
+    const readerInput = $("#family-voice-reader");
+    if (readerInput) readerInput.value = "";
+    setStatus($("#family-voice-status"), "");
+  }
   state.currentStory = { ...story, approved, approvalToken: approved ? story.approvalToken : null };
   clearAudio();
   clearPreviewIllustrations();
@@ -1666,6 +2188,7 @@ function renderStory(story) {
   $("#story-summary").textContent = story.summary;
   $("#visual-bible").value = story.visual_bible || "";
   $("#parent-note").textContent = story.parent_note || "Review the full story before creating audio.";
+  renderLearningGuide(story);
   $("#visual-bible").oninput = (event) => {
     state.currentStory.visual_bible = event.target.value;
     invalidateApproval(editedStoryMessage);
@@ -1723,6 +2246,8 @@ function renderStory(story) {
       }
     });
   }
+
+  loadStoryFamilyVoiceForPreview(state.currentStory);
 
   if (story.hasIllustrations) {
     renderPreviewIllustrations(story).then((count) => {
@@ -2087,6 +2612,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     interests: form.get("interests"),
     characters: castPromptSummary,
     lesson: form.get("lesson"),
+    learning_focus: form.get("learning_focus") || "whole-child",
     mood: form.get("mood"),
     minutes: Number(form.get("minutes")),
     parent_confirmed: $("#parent-confirm").checked,
@@ -2369,6 +2895,7 @@ $("#approve-button").addEventListener("click", async () => {
         title: story.title,
         chapters: story.chapters,
         visual_bible: story.visual_bible || "",
+        ...(story.learning_guide ? { learning_guide: story.learning_guide } : {}),
         parent_confirmed: true,
       }),
     });
@@ -2382,6 +2909,9 @@ $("#approve-button").addEventListener("click", async () => {
     if (!result.approval_token) throw new Error("We could not approve the story.");
     const savedStory = getStories().find((item) => item.id === story.id);
     const contentChanged = Boolean(savedStory) && !hasSameStoryContent(story, savedStory);
+    const spokenTextChanged =
+      Boolean(savedStory) &&
+      (story.title !== savedStory.title || JSON.stringify(story.chapters) !== JSON.stringify(savedStory.chapters));
     const approvedStory = {
       ...story,
       approved: true,
@@ -2433,6 +2963,16 @@ $("#approve-button").addEventListener("click", async () => {
       await deleteLocalStoryIllustrations(story.id).catch(() => {});
       await deleteLocalStoryMovieClips(story.id).catch(() => {});
     }
+    if (spokenTextChanged) {
+      const familyApi = getFamilyVoiceApi();
+      if (familyApi) {
+        await familyApi.deleteFamilyVoice(story.id).catch(() => {});
+        familyApi.setStoryVoicePreference(story.id, "");
+      }
+      if (previewAudioState.familyRecord?.storyId === story.id) {
+        previewAudioState.familyRecord = null;
+      }
+    }
   } catch (error) {
     if (state.currentStory === story) renderApproval(error.message);
   } finally {
@@ -2476,7 +3016,10 @@ $$("[data-story-feedback]").forEach((button) => {
         localStorage.setItem(feedbackStorageKey(story.id), feedback);
       } catch {}
       storyFeedbackResponses.set(story.id, feedback);
-      if (state.currentStory?.id === story.id) renderStoryFeedback(story);
+      if (state.currentStory?.id === story.id) {
+        renderStoryFeedback(story);
+        $("#story-feedback-note")?.focus();
+      }
     } catch (error) {
       if (state.currentStory?.id === story.id) {
         setStatus(
@@ -2490,6 +3033,62 @@ $$("[data-story-feedback]").forEach((button) => {
       });
     }
   });
+});
+
+$("#story-feedback-note-form")?.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const story = state.currentStory;
+  const feedback = story ? getStoryFeedback(story.id) : "";
+  const noteInput = $("#story-feedback-note");
+  const submitBtn = $("#story-feedback-note-submit");
+  if (!story?.approved || !feedback || hasSentStoryFeedbackNote(story.id) || submitBtn?.disabled) {
+    return;
+  }
+  const note = String(noteInput?.value || "")
+    .replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180)
+    .trim();
+  if (!note) {
+    setStatus(
+      $("#story-feedback-status"),
+      "Add a short note first, or skip—your tap was already saved."
+    );
+    noteInput?.focus();
+    return;
+  }
+  if (submitBtn) submitBtn.disabled = true;
+  setStatus($("#story-feedback-status"), "Sending anonymous note…", true);
+  try {
+    const response = await fetch("/api/pilot-metrics", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ event: "story_feedback_note", sentiment: feedback, note }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || data.counted === false) {
+      throw new Error(data.error || "Could not send note right now. Please try again.");
+    }
+    try {
+      localStorage.setItem(feedbackNoteStorageKey(story.id), "1");
+    } catch {}
+    storyFeedbackNotesSent.add(story.id);
+    if (noteInput) noteInput.value = "";
+    if (state.currentStory?.id === story.id) {
+      renderStoryFeedback(story);
+      $("#story-feedback-status")?.focus();
+    }
+  } catch (error) {
+    if (state.currentStory?.id === story.id) {
+      setStatus(
+        $("#story-feedback-status"),
+        error?.message || "Could not send note right now. Please try again."
+      );
+    }
+  } finally {
+    if (submitBtn) submitBtn.disabled = false;
+  }
 });
 
 $("#narrate-button").addEventListener("click", async () => {
@@ -2525,6 +3124,7 @@ $("#narrate-button").addEventListener("click", async () => {
           title: story.title,
           chapters: story.chapters,
           visual_bible: story.visual_bible || "",
+          ...(story.learning_guide ? { learning_guide: story.learning_guide } : {}),
           approval_token: story.approvalToken,
           voice,
           story_id: story.id,
@@ -2631,90 +3231,133 @@ $("#illustrate-button").addEventListener("click", async () => {
       !record?.blob ||
       (characterReferences.length > 0 && record.referenceSignature !== currentRefSignature) ||
       (state.config.moviePilotEnabled && state.moviePilot?.eligible && !record.illustrationToken);
-    let painted = existingRecords.filter((record) => !needsRefresh(record)).length;
+    const reanchorBook = needsRefresh(existingRecords[0]);
+    const shouldPaintSpread = (record, index) => (reanchorBook && index > 0) || needsRefresh(record);
+    let painted = existingRecords.filter((record, index) => !shouldPaintSpread(record, index)).length;
     const pending = existingRecords
-      .map((record, index) => (needsRefresh(record) ? index : null))
+      .map((record, index) => (shouldPaintSpread(record, index) ? index : null))
       .filter((index) => index !== null);
     let cursor = 0;
     let lockDowngradedCount = 0;
+    let styleAnchorDowngradedCount = 0;
     const lockLabel = characterReferences.length
       ? ` · Visual Character Lock (${characterReferences.map((r) => r.name).join(", ")})`
       : "";
 
+    let anchorBlob = !needsRefresh(existingRecords[0]) ? existingRecords[0]?.blob || null : null;
+    let styleAnchor = null;
+
+    const paintSpread = async (index, activeStyleAnchor = null) => {
+      if (!isSameApprovedStory(state.currentStory, story)) return null;
+      const anchorTag = activeStyleAnchor ? " · Style Lock" : "";
+      setStatus(
+        status,
+        index === 0 && pending.length > 1
+          ? `Painting Scene 1 of ${spreads.length} to anchor your book's watercolor style${lockLabel}…`
+          : `Two watercolor brushes are working · ${painted} of ${spreads.length} scenes ready${lockLabel}${anchorTag}…`,
+        true
+      );
+      const response = await fetch("/api/illustrate-chapter", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          title: story.title,
+          chapters: story.chapters,
+          visual_bible: story.visual_bible || "",
+          ...(story.learning_guide ? { learning_guide: story.learning_guide } : {}),
+          spread_index: index,
+          approval_token: story.approvalToken,
+          ...(characterReferences.length ? { character_references: characterReferences } : {}),
+          ...(activeStyleAnchor ? { style_anchor: activeStyleAnchor } : {}),
+        }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        if (!isSameApprovedStory(state.currentStory, story)) return null;
+        if (response.status === 403) {
+          invalidateApproval(result.error || "Please approve the story again.");
+          return null;
+        }
+        throw new Error(result.error || "We could not paint that chapter illustration.");
+      }
+      const rawBlob = await response.blob();
+      const appliedLockCount = Number(response.headers.get("X-Storybox-Character-Lock-Count") || "0");
+      const appliedStyleAnchor = response.headers.get("X-Storybox-Style-Anchor-Applied") === "1";
+      if (characterReferences.length > 0 && appliedLockCount === 0) {
+        lockDowngradedCount += 1;
+      }
+      if (activeStyleAnchor && !appliedStyleAnchor) {
+        styleAnchorDowngradedCount += 1;
+      }
+      const provenance = {
+        model: response.headers.get("X-Storybox-Image-Model") || "",
+        aspectRatio: response.headers.get("X-Storybox-Image-Aspect-Ratio") || "16:9",
+        endpoint: response.headers.get("X-Storybox-Image-Endpoint") || "images",
+        characterLockCount: appliedLockCount,
+        styleAnchorApplied: appliedStyleAnchor,
+        referenceHashes: (response.headers.get("X-Storybox-Reference-Hashes") || "").split(",").filter(Boolean),
+        referenceSignature: appliedLockCount > 0 ? currentRefSignature : "",
+        storyDigest: response.headers.get("X-Storybox-Story-Digest") || "",
+        illustrationToken: response.headers.get("X-Storybox-Illustration-Token") || "",
+        movieKeyframeBlob: rawBlob,
+        prompt: decodeBase64UrlHeader(response.headers.get("X-Storybox-Image-Prompt")),
+        inputReview: decodeBase64UrlHeader(response.headers.get("X-Storybox-Input-Review"), true),
+        artifactReview: decodeBase64UrlHeader(response.headers.get("X-Storybox-Artifact-Review"), true),
+        createdAt: new Date().toISOString(),
+      };
+      const storedBlob = await compressIllustrationBlob(rawBlob);
+      if (!isSameApprovedStory(state.currentStory, story)) return null;
+      await saveLocalIllustration(story.id, index, storedBlob, provenance, "spreads");
+      state.currentStory = saveStory({
+        ...state.currentStory,
+        hasIllustrations: true,
+        illustrationLayout: "spreads",
+        illustrationsApproved: false,
+      });
+      painted += 1;
+      await renderPreviewIllustrations(state.currentStory);
+      return { storedBlob, rawBlob };
+    };
+
+    if (pending.includes(0)) {
+      const firstPainted = await paintSpread(0, null);
+      if (!isSameApprovedStory(state.currentStory, story)) return;
+      anchorBlob = firstPainted?.storedBlob || firstPainted?.rawBlob || null;
+    }
+
+    const remainingPending = pending.filter((index) => index !== 0);
+    if (remainingPending.length > 0 && anchorBlob) {
+      styleAnchor = await buildStyleAnchorFromBlob(anchorBlob, 0);
+    }
+
     const paintNext = async () => {
-      while (cursor < pending.length) {
-        const index = pending[cursor];
+      while (cursor < remainingPending.length) {
+        const index = remainingPending[cursor];
         cursor += 1;
         if (!isSameApprovedStory(state.currentStory, story)) return;
-        setStatus(
-          status,
-          `Two watercolor brushes are working · ${painted} of ${spreads.length} scenes ready${lockLabel}…`,
-          true
-        );
-        const response = await fetch("/api/illustrate-chapter", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            title: story.title,
-            chapters: story.chapters,
-            visual_bible: story.visual_bible || "",
-            spread_index: index,
-            approval_token: story.approvalToken,
-            ...(characterReferences.length ? { character_references: characterReferences } : {}),
-          }),
-        });
-        if (!response.ok) {
-          const result = await response.json().catch(() => ({}));
-          if (!isSameApprovedStory(state.currentStory, story)) return;
-          if (response.status === 403) {
-            invalidateApproval(result.error || "Please approve the story again.");
-            return;
-          }
-          throw new Error(result.error || "We could not paint that chapter illustration.");
-        }
-        const rawBlob = await response.blob();
-        const appliedLockCount = Number(response.headers.get("X-Storybox-Character-Lock-Count") || "0");
-        if (characterReferences.length > 0 && appliedLockCount === 0) {
-          lockDowngradedCount += 1;
-        }
-        const provenance = {
-          model: response.headers.get("X-Storybox-Image-Model") || "",
-          aspectRatio: response.headers.get("X-Storybox-Image-Aspect-Ratio") || "16:9",
-          endpoint: response.headers.get("X-Storybox-Image-Endpoint") || "images",
-          characterLockCount: appliedLockCount,
-          referenceHashes: (response.headers.get("X-Storybox-Reference-Hashes") || "").split(",").filter(Boolean),
-          referenceSignature: appliedLockCount > 0 ? currentRefSignature : "",
-          storyDigest: response.headers.get("X-Storybox-Story-Digest") || "",
-          illustrationToken: response.headers.get("X-Storybox-Illustration-Token") || "",
-          movieKeyframeBlob: rawBlob,
-          prompt: decodeBase64UrlHeader(response.headers.get("X-Storybox-Image-Prompt")),
-          inputReview: decodeBase64UrlHeader(response.headers.get("X-Storybox-Input-Review"), true),
-          artifactReview: decodeBase64UrlHeader(response.headers.get("X-Storybox-Artifact-Review"), true),
-          createdAt: new Date().toISOString(),
-        };
-        const storedBlob = await compressIllustrationBlob(rawBlob);
-        if (!isSameApprovedStory(state.currentStory, story)) return;
-        await saveLocalIllustration(story.id, index, storedBlob, provenance, "spreads");
-        state.currentStory = saveStory({
-          ...state.currentStory,
-          hasIllustrations: true,
-          illustrationLayout: "spreads",
-          illustrationsApproved: false,
-        });
-        painted += 1;
-        await renderPreviewIllustrations(state.currentStory);
+        await paintSpread(index, styleAnchor);
       }
     };
 
-    const brushCount = Math.min(2, Math.max(1, pending.length));
-    await Promise.all(Array.from({ length: brushCount }, () => paintNext()));
+    const brushCount = Math.min(2, Math.max(1, remainingPending.length));
+    if (remainingPending.length > 0) {
+      await Promise.all(Array.from({ length: brushCount }, () => paintNext()));
+    }
     if (!isSameApprovedStory(state.currentStory, story)) return;
     await renderPreviewIllustrations(state.currentStory);
-    const downgradeNote =
-      lockDowngradedCount > 0
-        ? ` Note: ${lockDowngradedCount} scene(s) fell back to text-only painting because multimodal portrait lock was temporarily unavailable.`
-        : "";
+    const downgradeNotes = [];
+    if (lockDowngradedCount > 0) {
+      downgradeNotes.push(
+        `${lockDowngradedCount} scene(s) fell back to text-only painting because multimodal portrait lock was temporarily unavailable.`
+      );
+    }
+    if (styleAnchorDowngradedCount > 0) {
+      downgradeNotes.push(
+        `${styleAnchorDowngradedCount} scene(s) fell back to text-only painting because Spread 1 style lock was temporarily unavailable.`
+      );
+    }
+    const downgradeNote = downgradeNotes.length ? ` Note: ${downgradeNotes.join(" ")}` : "";
     setStatus(
       status,
       `All ${painted} watercolor scenes are ready. Review each scene, then approve the artwork.${downgradeNote}`
@@ -2888,6 +3531,7 @@ async function animateSingleMovieClip(story, spreadIndex, layout, directorNotes 
       title: story.title,
       chapters: story.chapters,
       visual_bible: story.visual_bible || "",
+      ...(story.learning_guide ? { learning_guide: story.learning_guide } : {}),
       spread_index: spreadIndex,
       approval_token: story.approvalToken,
       illustration_token: record.illustrationToken,
@@ -3502,6 +4146,24 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
           drawSceneVisual(sceneIdx, sceneElapsed, sceneLen, 1);
         }
         if (cinema) {
+          cinema.drawWatercolorFilmGrade?.(ctx, canvas.width, canvas.height, mood, elapsed);
+          const currentSpread = spreads[sceneIdx];
+          if (currentSpread && currentSpread.sceneInChapter === 0 && sceneElapsed < 3.2) {
+            const bannerAlpha =
+              sceneElapsed < 0.5
+                ? sceneElapsed / 0.5
+                : sceneElapsed > 2.6
+                  ? Math.max(0, (3.2 - sceneElapsed) / 0.6)
+                  : 1;
+            cinema.drawChapterBanner?.(
+              ctx,
+              canvas.width,
+              canvas.height,
+              (currentSpread.chapterIndex || 0) + 1,
+              currentSpread.chapterTitle,
+              bannerAlpha
+            );
+          }
           cinema.drawAtmosphericParticles(ctx, canvas.width, canvas.height, particles, elapsed, mood);
         }
         window.requestAnimationFrame(renderFrame);
@@ -3777,6 +4439,258 @@ function stopReadAlongNoAudioTimer() {
   }
 }
 
+const PDF_DEDICATION_STORAGE_PREFIX = "storybox-pdf-dedication-v1:";
+let pdfReadyState = null;
+let pdfDedicationDebounceTimer = null;
+let pdfRenderSeq = 0;
+
+function loadLocalPdfDedication(storyId) {
+  if (!storyId) return "";
+  try {
+    return localStorage.getItem(`${PDF_DEDICATION_STORAGE_PREFIX}${storyId}`) || "";
+  } catch {
+    return "";
+  }
+}
+
+function saveLocalPdfDedication(storyId, value) {
+  if (!storyId) return;
+  try {
+    const key = `${PDF_DEDICATION_STORAGE_PREFIX}${storyId}`;
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors (private browsing / quota).
+  }
+}
+
+function updatePdfFormatUi(format, dedication) {
+  const reader = globalThis.StoryboxBookReader;
+  const spec = reader?.getPdfFormatSpec ? reader.getPdfFormatSpec(format) : { id: "letter" };
+  const cleanDedication = reader?.sanitizePdfDedication ? reader.sanitizePdfDedication(dedication) : String(dedication || "").trim();
+  const letterBtn = $("#pdf-format-letter");
+  const squareBtn = $("#pdf-format-square");
+  const noteEl = $("#pdf-format-note");
+  if (letterBtn) letterBtn.setAttribute("aria-pressed", String(spec.id === "letter"));
+  if (squareBtn) squareBtn.setAttribute("aria-pressed", String(spec.id === "keepsake-square"));
+  if (noteEl) {
+    if (spec.id === "keepsake-square") {
+      noteEl.textContent =
+        '8.25×8.25" print-ready PDF (8×8" trim + 0.125" bleed, 2475×2475 px page canvas) with a Dedication page right after the cover.';
+    } else if (cleanDedication) {
+      noteEl.textContent = '8.5×11" Letter PDF with your Dedication page right after the cover.';
+    } else {
+      noteEl.textContent = '8.5×11" Letter PDF for home printing or AirPrint.';
+    }
+  }
+}
+
+function setPdfReadyActionsBusy(busy) {
+  const downloadLink = $("#pdf-ready-download");
+  const shareBtn = $("#pdf-ready-share");
+  const printBtn = $("#pdf-ready-print");
+  if (downloadLink) {
+    downloadLink.classList.toggle("is-busy", busy);
+    downloadLink.setAttribute("aria-disabled", String(Boolean(busy)));
+  }
+  if (shareBtn) shareBtn.disabled = Boolean(busy);
+  if (printBtn) printBtn.disabled = Boolean(busy);
+}
+
+function applyReadyPdfBlob(pdfBlob, { filename, format }) {
+  if (!pdfReadyState) return false;
+  const oldUrl = pdfReadyState.url;
+  const pdfUrl = URL.createObjectURL(pdfBlob);
+  const pdfFile = typeof File === "function" ? new File([pdfBlob], filename, { type: "application/pdf" }) : null;
+  pdfReadyState.url = pdfUrl;
+  pdfReadyState.file = pdfFile;
+  pdfReadyState.filename = filename;
+  pdfReadyState.format = format;
+  if (oldUrl) URL.revokeObjectURL(oldUrl);
+
+  const downloadLink = $("#pdf-ready-download");
+  const shareBtn = $("#pdf-ready-share");
+  if (downloadLink) {
+    downloadLink.href = pdfUrl;
+    downloadLink.download = filename;
+  }
+  const canShareFile =
+    Boolean(pdfFile) &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    (typeof navigator.canShare !== "function" || navigator.canShare({ files: [pdfFile] }));
+  if (shareBtn) shareBtn.classList.toggle("hidden", !canShareFile);
+  return canShareFile;
+}
+
+async function regenerateReadyPdf({ format, dedication } = {}) {
+  const reader = globalThis.StoryboxBookReader;
+  if (!pdfReadyState || !reader) return;
+  const stateRef = pdfReadyState;
+  const prevFormat = stateRef.format;
+  const prevDedication = stateRef.dedication;
+  const spec = reader.getPdfFormatSpec(format ?? stateRef.pendingFormat ?? stateRef.format);
+  const cleanDedication = reader.sanitizePdfDedication(dedication ?? stateRef.dedication);
+  stateRef.pendingFormat = spec.id;
+  saveLocalPdfDedication(stateRef.story?.id, cleanDedication);
+  updatePdfFormatUi(spec.id, cleanDedication);
+
+  const token = ++pdfRenderSeq;
+  stateRef.renderToken = token;
+  const statusEl = $("#pdf-ready-status");
+  setPdfReadyActionsBusy(true);
+  setStatus(statusEl, `Updating ${spec.shortLabel} PDF…`, true);
+  try {
+    const pdfBlob = await reader.renderStorybookPdfBlob(
+      stateRef.story,
+      stateRef.spreads,
+      stateRef.dataUrls,
+      { format: spec.id, dedication: cleanDedication }
+    );
+    if (pdfReadyState !== stateRef || stateRef.renderToken !== token) return;
+    stateRef.format = spec.id;
+    stateRef.pendingFormat = spec.id;
+    stateRef.dedication = cleanDedication;
+    const filename = `${stateRef.slug}-${spec.filenameSuffix}.pdf`;
+    applyReadyPdfBlob(pdfBlob, { filename, format: spec.id });
+    setPdfReadyActionsBusy(false);
+    setStatus(statusEl, `Ready: ${spec.label} PDF updated.`);
+  } catch (err) {
+    if (pdfReadyState !== stateRef || stateRef.renderToken !== token) return;
+    stateRef.pendingFormat = prevFormat;
+    const prevSpec = reader.getPdfFormatSpec(prevFormat);
+    const dedicationInput = $("#pdf-dedication-input");
+    if (dedicationInput) dedicationInput.value = prevDedication;
+    saveLocalPdfDedication(stateRef.story?.id, prevDedication);
+    updatePdfFormatUi(prevFormat, prevDedication);
+    setPdfReadyActionsBusy(false);
+    setStatus(
+      statusEl,
+      `${err?.message || "Could not update PDF."} Kept your ready ${prevSpec.shortLabel} PDF.`
+    );
+  }
+}
+
+function closePdfReadyModal() {
+  if (pdfDedicationDebounceTimer) {
+    window.clearTimeout(pdfDedicationDebounceTimer);
+    pdfDedicationDebounceTimer = null;
+  }
+  const modal = $("#pdf-ready-modal");
+  if (modal) modal.classList.add("hidden");
+  if (pdfReadyState?.url) {
+    URL.revokeObjectURL(pdfReadyState.url);
+  }
+  const trigger = pdfReadyState?.trigger || null;
+  pdfReadyState = null;
+  setPdfReadyActionsBusy(false);
+  trigger?.focus?.();
+}
+
+$("#close-pdf-ready")?.addEventListener("click", closePdfReadyModal);
+$("#pdf-ready-modal")?.addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) closePdfReadyModal();
+});
+document.addEventListener("keydown", (event) => {
+  if (!pdfReadyState) return;
+  if (event.key === "Escape") {
+    event.stopImmediatePropagation();
+    closePdfReadyModal();
+    return;
+  }
+  if (event.key === "Tab") {
+    const focusable = [
+      ...$$("#pdf-ready-modal button, #pdf-ready-modal a[href], #pdf-ready-modal input"),
+    ].filter((el) => !el.disabled && !el.classList.contains("hidden") && el.offsetParent !== null);
+    if (!focusable.length) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (event.shiftKey && document.activeElement === first) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      last.focus();
+    } else if (!event.shiftKey && document.activeElement === last) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      first.focus();
+    }
+  }
+});
+$$("#pdf-ready-modal [data-pdf-format]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (!pdfReadyState) return;
+    if (pdfDedicationDebounceTimer) {
+      window.clearTimeout(pdfDedicationDebounceTimer);
+      pdfDedicationDebounceTimer = null;
+    }
+    const nextFormat = btn.dataset.pdfFormat || "letter";
+    const dedicationVal = $("#pdf-dedication-input")?.value ?? pdfReadyState.dedication;
+    const activeFormat = pdfReadyState.pendingFormat ?? pdfReadyState.format;
+    if (nextFormat === activeFormat && dedicationVal === pdfReadyState.dedication) return;
+    regenerateReadyPdf({ format: nextFormat, dedication: dedicationVal });
+  });
+});
+$("#pdf-dedication-input")?.addEventListener("input", (event) => {
+  if (!pdfReadyState) return;
+  const raw = event.currentTarget.value;
+  const reader = globalThis.StoryboxBookReader;
+  const clean = reader?.sanitizePdfDedication ? reader.sanitizePdfDedication(raw) : String(raw || "").trim();
+  saveLocalPdfDedication(pdfReadyState.story?.id, clean);
+  updatePdfFormatUi(pdfReadyState.pendingFormat ?? pdfReadyState.format, clean);
+  pdfReadyState.renderToken = ++pdfRenderSeq;
+  setPdfReadyActionsBusy(true);
+  setStatus($("#pdf-ready-status"), "Updating PDF with your dedication…", true);
+  if (pdfDedicationDebounceTimer) window.clearTimeout(pdfDedicationDebounceTimer);
+  pdfDedicationDebounceTimer = window.setTimeout(() => {
+    pdfDedicationDebounceTimer = null;
+    regenerateReadyPdf({ dedication: raw });
+  }, 320);
+});
+$("#pdf-dedication-input")?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || !pdfReadyState) return;
+  event.preventDefault();
+  if (pdfDedicationDebounceTimer) {
+    window.clearTimeout(pdfDedicationDebounceTimer);
+    pdfDedicationDebounceTimer = null;
+  }
+  regenerateReadyPdf({ dedication: event.currentTarget.value });
+});
+$("#pdf-ready-download")?.addEventListener("click", (event) => {
+  if (event.currentTarget.getAttribute("aria-disabled") === "true") {
+    event.preventDefault();
+  }
+});
+$("#pdf-ready-print")?.addEventListener("click", () => {
+  if (!pdfReadyState?.url) return;
+  const link = document.createElement("a");
+  link.href = pdfReadyState.url;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.click();
+  setStatus(
+    $("#pdf-ready-status"),
+    "Your browser opened or downloaded the picture-book PDF. Print from the PDF viewer, or open the downloaded file to print."
+  );
+});
+$("#pdf-ready-share")?.addEventListener("click", async () => {
+  if (!pdfReadyState?.file) return;
+  const status = $("#pdf-ready-status");
+  try {
+    await navigator.share({
+      files: [pdfReadyState.file],
+      title: pdfReadyState.title,
+      text: "Private family picture book from Storybox Studio",
+    });
+    setStatus(status, "Shared your PDF picture book.");
+  } catch (err) {
+    if (err?.name === "AbortError") {
+      setStatus(status, "Share canceled. You can still tap Download PDF or Open / download PDF to print.");
+    } else {
+      setStatus(status, "Could not open Share Sheet here — tap Download PDF instead.");
+    }
+  }
+});
+
 async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {}) {
   const reader = globalThis.StoryboxBookReader;
   if (!story || !reader) return;
@@ -3810,14 +4724,11 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
         }
       })
     );
-    const html = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
-      stylesheetHref: "/print-book.css",
-    });
     const missingArtNote =
       includeArt && missingArtCount > 0
         ? ` Note: ${missingArtCount} of ${spreads.length} approved watercolor illustrations are saved on another device and were omitted.`
         : !includeArt
-          ? " Text-only edition (watercolor illustrations are saved per device — approve artwork on this device to include it in the PDF)."
+          ? " Text-only edition (approve artwork on this device to include watercolor illustrations in the PDF)."
           : "";
     if (
       includeArt &&
@@ -3829,87 +4740,64 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
       if (statusEl) setStatus(statusEl, "Printing canceled. Open this story on the device where its artwork was created.");
       return;
     }
-    const iframe = document.createElement("iframe");
-    iframe.setAttribute("aria-hidden", "true");
-    iframe.style.position = "fixed";
-    iframe.style.right = "0";
-    iframe.style.bottom = "0";
-    iframe.style.width = "1px";
-    iframe.style.height = "1px";
-    iframe.style.opacity = "0";
-    iframe.style.pointerEvents = "none";
-    iframe.style.border = "0";
-    document.body.append(iframe);
 
-    const cleanup = () => {
-      if (iframe.parentNode) iframe.remove();
-    };
-    const triggerPrint = async () => {
-      try {
-        const win = iframe.contentWindow;
-        if (!win) throw new Error("Print frame unavailable");
-        win.addEventListener("afterprint", cleanup, { once: true });
-        win.focus();
-        win.print();
-        window.setTimeout(cleanup, 60000);
-        if (statusEl) {
-          setStatus(
-            statusEl,
-            `Print / Save as PDF dialog opened. Choose 'Save as PDF' to keep a digital picture book.${missingArtNote}`
-          );
-        }
-      } catch {
-        cleanup();
-        let fallbackHtml = html;
-        try {
-          const cssRes = await fetch("/print-book.css");
-          if (cssRes.ok) {
-            const cssText = await cssRes.text();
-            fallbackHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, { inlineCss: cssText });
-          } else {
-            fallbackHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
-              stylesheetHref: new URL("/print-book.css", window.location.origin).href,
-            });
-          }
-        } catch {
-          fallbackHtml = reader.buildPrintableBookHtml(story, spreads, dataUrls, {
-            stylesheetHref: new URL("/print-book.css", window.location.origin).href,
-          });
-        }
-        const bookBlob = new Blob([fallbackHtml], { type: "text/html;charset=utf-8" });
-        const url = URL.createObjectURL(bookBlob);
-        const tab = window.open(url, "_blank", "noopener");
-        if (!tab) {
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = `${(story.title || "storybox-book").toLowerCase().replace(/[^a-z0-9]+/g, "-")}.html`;
-          link.click();
-        }
-        window.setTimeout(() => URL.revokeObjectURL(url), 60000);
-        if (statusEl) {
-          setStatus(
-            statusEl,
-            `Opened your printable picture book — use your browser's Print → Save as PDF.${missingArtNote}`
-          );
-        }
-      }
-    };
+    const slug = (story.title || "storybox-book").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "storybox-book";
+    const initialFormat = "letter";
+    const initialSpec = reader.getPdfFormatSpec(initialFormat);
+    const initialDedication = reader.sanitizePdfDedication(loadLocalPdfDedication(story.id));
+    const filename = `${slug}-${initialSpec.filenameSuffix}.pdf`;
+    const pdfBlob = await reader.renderStorybookPdfBlob(story, spreads, dataUrls, {
+      format: initialFormat,
+      dedication: initialDedication,
+    });
 
-    iframe.onload = () => {
-      const imgs = [...(iframe.contentDocument?.images || [])];
-      Promise.all(
-        imgs.map((img) =>
-          img.complete
-            ? Promise.resolve()
-            : new Promise((res) => {
-                img.addEventListener("load", res, { once: true });
-                img.addEventListener("error", res, { once: true });
-                window.setTimeout(res, 1500);
-              })
-        )
-      ).then(() => window.setTimeout(triggerPrint, 80));
+    if (pdfDedicationDebounceTimer) {
+      window.clearTimeout(pdfDedicationDebounceTimer);
+      pdfDedicationDebounceTimer = null;
+    }
+    if (pdfReadyState?.url) URL.revokeObjectURL(pdfReadyState.url);
+    pdfReadyState = {
+      url: "",
+      file: null,
+      filename,
+      slug,
+      format: initialFormat,
+      pendingFormat: initialFormat,
+      dedication: initialDedication,
+      story,
+      spreads,
+      dataUrls,
+      renderToken: ++pdfRenderSeq,
+      title: `${story.title || "Storybox Story"} — Picture Book`,
+      trigger: buttonEl || document.activeElement,
     };
-    iframe.srcdoc = html;
+    const canShareFile = applyReadyPdfBlob(pdfBlob, { filename, format: initialFormat });
+
+    const modal = $("#pdf-ready-modal");
+    const downloadLink = $("#pdf-ready-download");
+    const shareBtn = $("#pdf-ready-share");
+    const detailEl = $("#pdf-ready-detail");
+    const modalTitle = $("#pdf-ready-title");
+    const dedicationInput = $("#pdf-dedication-input");
+    if (modalTitle) modalTitle.textContent = `${story.title || "Your picture book"} (PDF)`;
+    if (detailEl) {
+      detailEl.textContent = `Your keepsake picture book PDF is ready.${missingArtNote}`;
+    }
+    if (dedicationInput) dedicationInput.value = initialDedication;
+    updatePdfFormatUi(initialFormat, initialDedication);
+    setPdfReadyActionsBusy(false);
+    setStatus($("#pdf-ready-status"), "");
+    if (modal) {
+      modal.classList.remove("hidden");
+      (canShareFile ? shareBtn : downloadLink)?.focus?.();
+    }
+
+    if (statusEl) {
+      setStatus(
+        statusEl,
+        `Keepsake PDF ready — download it, share/AirPrint it, or open the PDF to print.${missingArtNote}`
+      );
+    }
   } catch (err) {
     if (statusEl) setStatus(statusEl, err?.message || "Could not prepare printable book.");
   } finally {
@@ -3920,14 +4808,28 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
   }
 }
 
+function getModalChapterAudioStarts() {
+  if (!modalState || modalState.voiceSource !== "ai") return null;
+  return modalState.story?.chapterAudioStarts || null;
+}
+
+function getModalAudioDuration(audio) {
+  if (audio && Number.isFinite(audio.duration) && audio.duration > 0) return audio.duration;
+  if (modalState?.voiceSource === "family" && Number.isFinite(modalState.familyDurationSeconds) && modalState.familyDurationSeconds > 0) {
+    return modalState.familyDurationSeconds;
+  }
+  return 0;
+}
+
 function getModalSpreadWindow(index) {
   if (!modalState) return { start: 0, end: 10 };
   if (modalState.hasAudio) {
     const audio = $("#storybook-audio");
-    if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = spreadStartTimes(modalState.spreads, audio.duration, modalState.story?.chapterAudioStarts);
+    const duration = getModalAudioDuration(audio);
+    if (duration > 0) {
+      const starts = spreadStartTimes(modalState.spreads, duration, getModalChapterAudioStarts());
       const start = starts[index] || 0;
-      const end = starts[index + 1] ?? audio.duration;
+      const end = starts[index + 1] ?? duration;
       return { start, end: Math.max(start + 0.5, end) };
     }
   }
@@ -4169,6 +5071,96 @@ function activateModalBridgeVideo(clamped) {
   }
 }
 
+function renderStorybookWonderDrawer(spread, index) {
+  const drawer = $("#storybook-wonder-drawer");
+  const sc = globalThis.StoryboxStoryCircle;
+  if (!drawer || !sc?.buildPauseAndWonderGuide || !modalState) return;
+  const guide = sc.buildPauseAndWonderGuide({
+    story: modalState.story,
+    spread,
+    spreadIndex: index,
+    totalSpreads: modalState.spreads.length,
+  });
+  const focusEl = $("#storybook-wonder-focus");
+  if (focusEl) {
+    focusEl.textContent = guide.focusLabel || "Dialogic Reading Prompts";
+  }
+  const stwEl = $("#storybook-wonder-stw");
+  if (stwEl) {
+    stwEl.innerHTML = [
+      { label: "See", text: guide.seeThinkWonder.see },
+      { label: "Think", text: guide.seeThinkWonder.think },
+      { label: "Wonder", text: guide.seeThinkWonder.wonder },
+    ]
+      .map(
+        (item) =>
+          `<div class="wonder-stw-row"><dt>${escapeHtml(item.label)}</dt><dd>${escapeHtml(item.text)}</dd></div>`
+      )
+      .join("");
+  }
+  const wordsEl = $("#storybook-wonder-words");
+  if (wordsEl) {
+    wordsEl.innerHTML = (guide.richWords || [])
+      .map(
+        (entry) =>
+          `<li><strong>${escapeHtml(entry.word)}</strong><span>${escapeHtml(entry.meaning)}</span></li>`
+      )
+      .join("");
+  }
+  const activityEl = $("#storybook-wonder-activity");
+  if (activityEl && guide.activity) {
+    const hhhParts = [
+      guide.activity.head ? `<span><strong>Head:</strong> ${escapeHtml(guide.activity.head)}</span>` : "",
+      guide.activity.heart ? `<span><strong>Heart:</strong> ${escapeHtml(guide.activity.heart)}</span>` : "",
+      guide.activity.hand ? `<span><strong>Hand:</strong> ${escapeHtml(guide.activity.hand)}</span>` : "",
+    ]
+      .filter(Boolean)
+      .join("");
+    activityEl.innerHTML = `
+      <div class="wonder-activity-head">
+        <span class="wonder-activity-badge">2-min screen-free · Head, Heart &amp; Hand</span>
+        <h4>${escapeHtml(guide.activity.title)}</h4>
+      </div>
+      <p>${escapeHtml(guide.activity.description)}</p>
+      ${hhhParts ? `<div class="wonder-hhh-grid">${hhhParts}</div>` : ""}
+    `;
+  }
+}
+
+function setStorybookWonderOpen(isOpen, { pauseIfPlaying = false } = {}) {
+  const drawer = $("#storybook-wonder-drawer");
+  const toggleBtn = $("#storybook-toggle-wonder");
+  const noteEl = $("#storybook-wonder-note");
+  if (!drawer || !toggleBtn) return;
+  const nextOpen = Boolean(isOpen);
+  drawer.classList.toggle("hidden", !nextOpen);
+  toggleBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+  toggleBtn.classList.toggle("is-active", nextOpen);
+  if (!nextOpen) {
+    if (noteEl) {
+      noteEl.classList.add("hidden");
+    }
+    return;
+  }
+  if (modalState) {
+    const spread = modalState.spreads[modalState.index];
+    renderStorybookWonderDrawer(spread, modalState.index);
+    if (pauseIfPlaying && modalState.playing) {
+      stopStorybookAutoAdvance();
+      stopReadAlongNoAudioTimer();
+      if (modalState.hasAudio) $("#storybook-audio")?.pause();
+      setStorybookPlaying(false);
+      if (noteEl) {
+        const noteText = $("#storybook-wonder-note-text");
+        if (noteText) noteText.textContent = "Paused for a quick chat — tap Resume story when you're ready.";
+        noteEl.classList.remove("hidden");
+      }
+    } else if (noteEl) {
+      noteEl.classList.add("hidden");
+    }
+  }
+}
+
 function renderStorybookChapter(index, { seekAudio = false } = {}) {
   if (!modalState) return;
   const { spreads, urls, movieUrls, preferMovie } = modalState;
@@ -4191,6 +5183,7 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
   $("#storybook-chapter-label").textContent = `Scene ${clamped + 1} of ${spreads.length} · Chapter ${spread.chapterIndex + 1}${bridgeBadge}`;
   $("#storybook-caption-title").textContent = spread.chapterTitle || `Chapter ${spread.chapterIndex + 1}`;
   renderStorybookCaptionText(spread, clamped);
+  renderStorybookWonderDrawer(spread, clamped);
   $("#storybook-prev").disabled = clamped === 0;
   $("#storybook-next").disabled = clamped === spreads.length - 1;
 
@@ -4238,9 +5231,10 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
 
   if (seekAudio && modalState.hasAudio) {
     const audio = $("#storybook-audio");
-    if (Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = spreadStartTimes(spreads, audio.duration, modalState?.story?.chapterAudioStarts);
-      const target = clamped === 0 ? 0 : Math.min(Math.max(0, audio.duration - 0.05), (starts[clamped] || 0) + 0.05);
+    const duration = getModalAudioDuration(audio);
+    if (duration > 0) {
+      const starts = spreadStartTimes(spreads, duration, getModalChapterAudioStarts());
+      const target = clamped === 0 ? 0 : Math.min(Math.max(0, duration - 0.05), (starts[clamped] || 0) + 0.05);
       audio.currentTime = target;
     }
   } else if (!modalState.hasAudio && modalState.playing && modalState.preferMovie) {
@@ -4275,14 +5269,43 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
     return url;
   });
 
+  const familyApi = getFamilyVoiceApi();
   let audioBlob = null;
   if (story.hasAudio) {
     audioBlob = await getStoryAudio(story.id).catch(() => null);
   }
-  const audio = $("#storybook-audio");
+  let familyRecord = null;
+  if (familyApi) {
+    familyRecord = await familyApi.getFamilyVoice(story.id).catch(() => null);
+  }
   if (audioBlob) {
     modalAudioUrl = URL.createObjectURL(audioBlob);
-    audio.src = modalAudioUrl;
+  }
+  if (familyRecord?.blob) {
+    modalFamilyAudioUrl = URL.createObjectURL(familyRecord.blob);
+  }
+  const preferredVoice = familyApi ? familyApi.getStoryVoicePreference(story.id) : "";
+  const voiceResolution = familyApi
+    ? familyApi.resolveVoiceSource({
+        preferred: preferredVoice,
+        hasAiAudio: Boolean(modalAudioUrl),
+        hasFamilyAudio: Boolean(modalFamilyAudioUrl),
+      })
+    : {
+        active: modalAudioUrl ? "ai" : null,
+        showToggle: false,
+        canUseAi: Boolean(modalAudioUrl),
+        canUseFamily: false,
+      };
+  const activeModalUrl =
+    voiceResolution.active === "family"
+      ? modalFamilyAudioUrl
+      : voiceResolution.active === "ai"
+        ? modalAudioUrl
+        : null;
+  const audio = $("#storybook-audio");
+  if (activeModalUrl) {
+    audio.src = activeModalUrl;
     audio.load();
   } else {
     audio.removeAttribute("src");
@@ -4301,9 +5324,15 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
     particles: cinema ? cinema.createParticleField(mood, 24) : [],
     index: startIndex,
     playing: false,
-    hasAudio: Boolean(audioBlob),
+    hasAudio: Boolean(activeModalUrl),
+    voiceSource: voiceResolution.active,
+    hasAiAudio: Boolean(modalAudioUrl),
+    hasFamilyAudio: Boolean(modalFamilyAudioUrl),
+    familyReaderLabel: familyRecord?.readerLabel || "",
+    familyDurationSeconds: Number(familyRecord?.durationSeconds) || 0,
     completedTracked: false,
   };
+  syncStorybookVoiceToggleUi();
   modalCinemaScore?.stop();
   modalCinemaScore = modalState.preferMovie && cinema ? cinema.createLiveCinemaScore(mood) : null;
   if (modalCinemaScore) modalCinemaScore.setEnabled(cinemaScorePreferred);
@@ -4327,6 +5356,7 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
 
   $("#storybook-caption").classList.remove("hidden");
   $("#toggle-captions").textContent = "Hide text";
+  setStorybookWonderOpen(false);
   const readAlongBtn = $("#storybook-toggle-read-along");
   if (readAlongBtn) {
     readAlongBtn.textContent = readAlongPreferred ? "Read-Along: On" : "Read-Along: Off";
@@ -4345,15 +5375,18 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
   setStatus(
     $("#storybook-status"),
     modalState.hasAudio
-      ? "Synced with your saved narration. Press Play to watch and listen together."
+      ? modalState.voiceSource === "family"
+        ? `Playing your private family voice${modalState.familyReaderLabel ? ` (${modalState.familyReaderLabel})` : ""}. Pages turn gently at an estimated pace—tap Next or Previous anytime.`
+        : "Synced with your saved narration. Press Play to watch and listen together."
       : "Read-aloud picture book mode. Press Play for gentle page turns, or add narration in Create."
   );
 
   if (modalState.hasAudio && startIndex > 0) {
     const seekToStart = () => {
-      if (!modalState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-      const starts = spreadStartTimes(spreads, audio.duration, modalState?.story?.chapterAudioStarts);
-      const target = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
+      const duration = getModalAudioDuration(audio);
+      if (!modalState || duration <= 0) return;
+      const starts = spreadStartTimes(spreads, duration, getModalChapterAudioStarts());
+      const target = Math.min(Math.max(0, duration - 0.05), (starts[modalState.index] || 0) + 0.05);
       audio.currentTime = target;
     };
     if (audio.readyState >= 1) seekToStart();
@@ -4368,7 +5401,7 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
 }
 
 function setBackgroundInert(isInert) {
-  ["header", "main", "footer"].forEach((selector) => {
+  [".skip-link", "header", "main", "footer"].forEach((selector) => {
     const element = $(selector);
     if (element) element.inert = isInert;
   });
@@ -4397,11 +5430,17 @@ function closeStorybookModal() {
     URL.revokeObjectURL(modalAudioUrl);
     modalAudioUrl = null;
   }
+  if (modalFamilyAudioUrl) {
+    URL.revokeObjectURL(modalFamilyAudioUrl);
+    modalFamilyAudioUrl = null;
+  }
+  $("#storybook-voice-toggle")?.classList.add("hidden");
   modalIllustrationUrls.forEach((url) => URL.revokeObjectURL(url));
   modalIllustrationUrls.clear();
   modalMovieUrls.forEach((url) => URL.revokeObjectURL(url));
   modalMovieUrls.clear();
   modalState = null;
+  setStorybookWonderOpen(false);
   $("#storybook-modal").classList.add("hidden");
   setBackgroundInert(false);
   document.body.style.overflow = "";
@@ -4416,7 +5455,7 @@ $("#storybook-modal").addEventListener("click", (event) => {
   if (event.target === event.currentTarget) closeStorybookModal();
 });
 document.addEventListener("keydown", (event) => {
-  if (!modalState) return;
+  if (!modalState || pdfReadyState) return;
   if (event.key === "Escape") {
     closeStorybookModal();
     return;
@@ -4453,6 +5492,24 @@ $("#toggle-captions").addEventListener("click", () => {
   const hidden = $("#storybook-caption").classList.toggle("hidden");
   $("#toggle-captions").textContent = hidden ? "Show text" : "Hide text";
 });
+$("#storybook-toggle-wonder")?.addEventListener("click", () => {
+  const drawer = $("#storybook-wonder-drawer");
+  if (!drawer) return;
+  const shouldOpen = drawer.classList.contains("hidden");
+  setStorybookWonderOpen(shouldOpen, { pauseIfPlaying: true });
+  if (shouldOpen) drawer.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+});
+$("#storybook-wonder-close")?.addEventListener("click", () => {
+  setStorybookWonderOpen(false);
+  $("#storybook-toggle-wonder")?.focus();
+});
+$("#storybook-wonder-resume")?.addEventListener("click", () => {
+  setStorybookWonderOpen(false);
+  if (modalState && !modalState.playing) {
+    $("#storybook-play")?.click();
+  }
+  $("#storybook-play")?.focus();
+});
 $("#storybook-toggle-score")?.addEventListener("click", () => {
   if (!modalCinemaScore) return;
   const next = !modalCinemaScore.isEnabled();
@@ -4487,6 +5544,78 @@ $("#storybook-print-book")?.addEventListener("click", (event) => {
   });
 });
 
+function syncStorybookVoiceToggleUi() {
+  const toggle = $("#storybook-voice-toggle");
+  const aiBtn = $("#storybook-voice-ai");
+  const familyBtn = $("#storybook-voice-family");
+  if (!toggle || !aiBtn || !familyBtn || !modalState) return;
+  toggle.classList.toggle("hidden", !modalState.hasFamilyAudio);
+  aiBtn.disabled = !modalState.hasAiAudio;
+  familyBtn.disabled = !modalState.hasFamilyAudio;
+  aiBtn.setAttribute("aria-pressed", String(modalState.voiceSource === "ai"));
+  familyBtn.setAttribute("aria-pressed", String(modalState.voiceSource === "family"));
+  familyBtn.textContent = modalState.familyReaderLabel
+    ? `Family voice (${modalState.familyReaderLabel})`
+    : "Family voice";
+}
+
+async function switchStorybookVoiceSource(nextSource) {
+  if (!modalState) return;
+  if (nextSource === "ai" && !modalState.hasAiAudio) return;
+  if (nextSource === "family" && !modalState.hasFamilyAudio) return;
+  if (modalState.voiceSource === nextSource) return;
+
+  const wasPlaying = modalState.playing;
+  const audio = $("#storybook-audio");
+  audio.pause();
+  stopStorybookAutoAdvance();
+  stopReadAlongNoAudioTimer();
+
+  modalState.voiceSource = nextSource;
+  const nextUrl = nextSource === "family" ? modalFamilyAudioUrl : modalAudioUrl;
+  modalState.hasAudio = Boolean(nextUrl);
+  const api = getFamilyVoiceApi();
+  if (api && modalState.story?.id) {
+    api.setStoryVoicePreference(modalState.story.id, nextSource);
+  }
+  syncStorybookVoiceToggleUi();
+
+  if (nextUrl) {
+    audio.src = nextUrl;
+    audio.load();
+    const seekAfterLoad = () => {
+      const duration = getModalAudioDuration(audio);
+      if (!modalState || duration <= 0) return;
+      const starts = spreadStartTimes(modalState.spreads, duration, getModalChapterAudioStarts());
+      const target = modalState.index === 0 ? 0 : Math.min(Math.max(0, duration - 0.05), (starts[modalState.index] || 0) + 0.05);
+      audio.currentTime = target;
+    };
+    if (audio.readyState >= 1) seekAfterLoad();
+    else audio.addEventListener("loadedmetadata", seekAfterLoad, { once: true });
+  }
+
+  setStatus(
+    $("#storybook-status"),
+    nextSource === "family"
+      ? `Playing your private family voice${modalState.familyReaderLabel ? ` (${modalState.familyReaderLabel})` : ""}. Pages turn gently at an estimated pace—tap Next or Previous anytime.`
+      : "Synced with your saved narration. Press Play to watch and listen together."
+  );
+
+  if (wasPlaying && nextUrl) {
+    try {
+      await audio.play();
+      setStorybookPlaying(true);
+    } catch {
+      setStorybookPlaying(false);
+    }
+  } else {
+    setStorybookPlaying(false);
+  }
+}
+
+$("#storybook-voice-ai")?.addEventListener("click", () => switchStorybookVoiceSource("ai"));
+$("#storybook-voice-family")?.addEventListener("click", () => switchStorybookVoiceSource("family"));
+
 $("#storybook-play").addEventListener("click", async () => {
   if (!modalState) return;
   if (modalState.playing) {
@@ -4498,9 +5627,10 @@ $("#storybook-play").addEventListener("click", async () => {
   }
   if (modalState.hasAudio) {
     const audio = $("#storybook-audio");
-    if (audio.currentTime === 0 && modalState.index > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = spreadStartTimes(modalState.spreads, audio.duration, modalState.story?.chapterAudioStarts);
-      audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
+    const duration = getModalAudioDuration(audio);
+    if (audio.currentTime === 0 && modalState.index > 0 && duration > 0) {
+      const starts = spreadStartTimes(modalState.spreads, duration, getModalChapterAudioStarts());
+      audio.currentTime = Math.min(Math.max(0, duration - 0.05), (starts[modalState.index] || 0) + 0.05);
     }
     try {
       await audio.play();
@@ -4534,8 +5664,9 @@ $("#storybook-play").addEventListener("click", async () => {
 $("#storybook-audio").addEventListener("timeupdate", () => {
   if (!modalState || !modalState.hasAudio) return;
   const audio = $("#storybook-audio");
-  if (audio.paused || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-  const starts = spreadStartTimes(modalState.spreads, audio.duration, modalState.story?.chapterAudioStarts);
+  const duration = getModalAudioDuration(audio);
+  if (audio.paused || duration <= 0) return;
+  const starts = spreadStartTimes(modalState.spreads, duration, getModalChapterAudioStarts());
   let active = 0;
   for (let i = 0; i < starts.length; i += 1) {
     if (audio.currentTime + 0.04 >= starts[i]) active = i;
@@ -4594,30 +5725,60 @@ function clearLibraryAudioUrls() {
   libraryAudioUrls.clear();
 }
 
+function clearLibraryCoverUrls() {
+  libraryCoverUrls.forEach((url) => URL.revokeObjectURL(url));
+  libraryCoverUrls.clear();
+}
+
+function getLibraryCoverTone(story) {
+  const seed = String(story?.id || story?.title || "storybox");
+  let hash = 0;
+  for (const character of seed) hash = (hash * 31 + character.codePointAt(0)) >>> 0;
+  return (hash % 4) + 1;
+}
+
+function storyHasPlayableAudio(story) {
+  return Boolean(story && (story.hasAudio || libraryFamilyVoiceIds.has(story.id)));
+}
+
 async function renderLibrary() {
   clearLibraryAudioUrls();
+  clearLibraryCoverUrls();
   const renderId = ++libraryRenderId;
   const stories = getVisibleStories();
+  const familyApi = getFamilyVoiceApi();
+  libraryFamilyVoiceIds = familyApi
+    ? await familyApi.listFamilyVoiceStoryIds().catch(() => new Set())
+    : new Set();
+  if (renderId !== libraryRenderId) return;
   $("#empty-library").classList.toggle("hidden", stories.length > 0);
   $("#library-grid").innerHTML = stories.map((story, index) => {
     const nextPart = (Number(story.partNumber) || 1) + 1;
+    const hasPlayableAudio = storyHasPlayableAudio(story);
     const inPlaylist = playlistState.queueIds.includes(story.id);
+    const coverTone = getLibraryCoverTone(story);
     return `
     <article class="library-card">
-      <small>${story.estimated_minutes || 5} minute story${story.partNumber ? `<span class="series-pill">Part ${story.partNumber}</span>` : ""}</small>
-      <h2>${escapeHtml(story.title)}</h2>
-      <p>${escapeHtml(story.summary)}</p>
-      ${story.hasAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
-      <div class="library-actions">
-        ${story.movieApproved === true ? `<button class="primary-button compact" data-watch-movie="${story.id}">Watch ${story.movieTargetMinutes ? `${story.movieTargetMinutes}-min ` : ""}movie</button>` : ""}
-        ${story.movieApproved === true ? `<button class="secondary-button compact" data-download-movie="${story.id}">Download</button>` : ""}
-        ${story.movieApproved === true ? `<button class="secondary-button compact" data-share-movie="${story.id}">Share</button>` : ""}
-        ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
-        ${story.approved === true ? `<button class="secondary-button compact" data-write-sequel="${story.id}">Write Part ${nextPart}</button>` : ""}
-        ${story.approved === true ? `<button class="secondary-button compact" data-print-book="${story.id}">Print / PDF</button>` : ""}
-        ${story.hasAudio ? `<button class="text-button" data-toggle-playlist="${story.id}">${inPlaylist ? "In playlist" : "+ Bedtime playlist"}</button>` : ""}
-        <button class="text-button" data-open-story="${story.id}">Open story</button>
-        <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
+      <button class="library-cover library-cover-tone-${coverTone}${String(story.title || "").length > 52 ? " is-long" : ""}" id="library-cover-${index}" data-open-story="${story.id}" type="button" aria-label="Open ${escapeHtml(story.title)}">
+        <span class="library-cover-swash" aria-hidden="true"></span>
+        <span class="library-cover-kicker">A Storybox story</span>
+        <strong>${escapeHtml(story.title)}</strong>
+      </button>
+      <div class="library-card-body">
+        <small>${story.estimated_minutes || 5} minute story${story.partNumber ? `<span class="series-pill">Part ${story.partNumber}</span>` : ""}</small>
+        <h2>${escapeHtml(story.title)}</h2>
+        <p>${escapeHtml(story.summary)}</p>
+        ${hasPlayableAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
+        <div class="library-actions">
+          ${story.movieApproved === true ? `<button class="primary-button compact" data-watch-movie="${story.id}">Watch ${story.movieTargetMinutes ? `${story.movieTargetMinutes}-min ` : ""}movie</button>` : ""}
+          ${story.movieApproved === true ? `<button class="secondary-button compact" data-download-movie="${story.id}">Download</button>` : ""}
+          ${story.movieApproved === true ? `<button class="secondary-button compact" data-share-movie="${story.id}">Share</button>` : ""}
+          ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
+          ${story.approved === true ? `<button class="secondary-button compact" data-write-sequel="${story.id}">Write Part ${nextPart}</button>` : ""}
+          ${story.approved === true ? `<button class="secondary-button compact" data-print-book="${story.id}">Print / PDF</button>` : ""}
+          ${hasPlayableAudio ? `<button class="text-button" data-toggle-playlist="${story.id}">${inPlaylist ? "In playlist" : "+ Bedtime playlist"}</button>` : ""}
+          <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
+        </div>
       </div>
     </article>
   `;
@@ -4713,18 +5874,57 @@ async function renderLibrary() {
     deleteLocalStoryAudio(button.dataset.deleteStory).catch(() => {});
     deleteLocalStoryIllustrations(button.dataset.deleteStory).catch(() => {});
     deleteLocalStoryMovieClips(button.dataset.deleteStory).catch(() => {});
+    saveLocalPdfDedication(button.dataset.deleteStory, "");
+    const familyApi = getFamilyVoiceApi();
+    if (familyApi) {
+      familyApi.deleteFamilyVoice(button.dataset.deleteStory).catch(() => {});
+      familyApi.setStoryVoicePreference(button.dataset.deleteStory, "");
+    }
     state.cloudStoryIds.delete(button.dataset.deleteStory);
     state.cloudStories.delete(button.dataset.deleteStory);
     renderLibrary();
   }));
 
-  await Promise.all(stories.map(async (story, index) => {
-    if (!story.hasAudio) return;
+  const coverLoads = Promise.all(stories.map(async (story, index) => {
+    if (story.illustrationsApproved !== true) return;
+    const cover = $(`#library-cover-${index}`);
+    try {
+      const { layout } = getStoryDisplaySpreads(story);
+      const blob = await getLocalIllustration(story.id, 0, layout);
+      if (renderId !== libraryRenderId || !cover || !blob) return;
+      const url = URL.createObjectURL(blob);
+      libraryCoverUrls.add(url);
+      const artwork = new Image();
+      artwork.src = url;
+      await artwork.decode();
+      if (renderId !== libraryRenderId || !cover) return;
+      cover.classList.add("has-art");
+      cover.innerHTML = `
+        <img src="${url}" alt="" loading="lazy">
+        <span class="library-cover-art-shade" aria-hidden="true"></span>
+        <span class="library-cover-art-title">${escapeHtml(story.title)}</span>
+      `;
+    } catch {
+      if (renderId === libraryRenderId && cover) {
+        cover.insertAdjacentHTML(
+          "beforeend",
+          '<span class="library-cover-note">Artwork couldn’t be opened</span>'
+        );
+      }
+    }
+  }));
+
+  const audioLoads = Promise.all(stories.map(async (story, index) => {
+    const hasFamilyFlag = libraryFamilyVoiceIds.has(story.id);
+    if (!story.hasAudio && !hasFamilyFlag) return;
     const container = $(`#library-audio-${index}`);
     try {
-      const blob = await getStoryAudio(story.id);
+      const [aiBlob, familyRecord] = await Promise.all([
+        story.hasAudio ? getStoryAudio(story.id).catch(() => null) : Promise.resolve(null),
+        hasFamilyFlag && familyApi ? familyApi.getFamilyVoice(story.id).catch(() => null) : Promise.resolve(null),
+      ]);
       if (renderId !== libraryRenderId || !container) return;
-      if (!blob) {
+      if (story.hasAudio && !aiBlob && !familyRecord?.blob) {
         container.textContent = "This audio is no longer saved on this device. Open the story to create it again.";
         const updatedStories = getStories().map((item) =>
           item.id === story.id ? { ...item, hasAudio: false } : item
@@ -4732,17 +5932,90 @@ async function renderLibrary() {
         localStorage.setItem("storybox-stories", JSON.stringify(updatedStories));
         return;
       }
-      const url = URL.createObjectURL(blob);
-      libraryAudioUrls.add(url);
+      if (!aiBlob && !familyRecord?.blob) {
+        container.remove();
+        return;
+      }
+      const aiUrl = aiBlob ? URL.createObjectURL(aiBlob) : null;
+      const familyUrl = familyRecord?.blob ? URL.createObjectURL(familyRecord.blob) : null;
+      if (aiUrl) libraryAudioUrls.add(aiUrl);
+      if (familyUrl) libraryAudioUrls.add(familyUrl);
       const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
+      const familyExt = familyApi && familyRecord
+        ? familyApi.fileExtensionForMimeType(familyRecord.mimeType || familyRecord.blob.type)
+        : "webm";
+      const preferred = familyApi ? familyApi.getStoryVoicePreference(story.id) : "";
+      const resolved = familyApi
+        ? familyApi.resolveVoiceSource({
+            preferred,
+            hasAiAudio: Boolean(aiUrl),
+            hasFamilyAudio: Boolean(familyUrl),
+          })
+        : { active: aiUrl ? "ai" : null, showToggle: false, canUseAi: Boolean(aiUrl), canUseFamily: false };
+
+      const familyBtnLabel = familyRecord?.readerLabel
+        ? `Family voice (${escapeHtml(familyRecord.readerLabel)})`
+        : "Family voice";
+      const renderCardVoice = (source) => {
+        const isFamily = source === "family" && Boolean(familyUrl);
+        const activeUrl = isFamily ? familyUrl : aiUrl;
+        const downloadHref = activeUrl;
+        const downloadName = isFamily ? `${filename}-family-voice.${familyExt}` : `${filename}.wav`;
+        const downloadLabel = isFamily ? "Download family voice" : "Download WAV";
+        const audioEl = container.querySelector("audio");
+        const downloadEl = container.querySelector("a.button-link");
+        const metaEl = container.querySelector(".library-audio-meta");
+        if (audioEl && audioEl.src !== activeUrl) {
+          audioEl.pause();
+          audioEl.src = activeUrl;
+          audioEl.load();
+        }
+        if (downloadEl) {
+          downloadEl.href = downloadHref;
+          downloadEl.download = downloadName;
+          downloadEl.textContent = downloadLabel;
+        }
+        if (metaEl) {
+          metaEl.textContent = isFamily
+            ? "Private family voice · saved only on this device"
+            : "AI narrator · WAV ready for offline players";
+        }
+        container.querySelectorAll("[data-library-voice]").forEach((btn) => {
+          btn.setAttribute("aria-pressed", String(btn.dataset.libraryVoice === (isFamily ? "family" : "ai")));
+        });
+      };
+
+      const initialIsFamily = resolved.active === "family" && Boolean(familyUrl);
+      const initialUrl = initialIsFamily ? familyUrl : aiUrl;
+      const initialDownloadName = initialIsFamily ? `${filename}-family-voice.${familyExt}` : `${filename}.wav`;
+      const initialDownloadLabel = initialIsFamily ? "Download family voice" : "Download WAV";
+
       container.innerHTML = `
-        <audio controls preload="metadata" src="${url}" aria-label="Play ${escapeHtml(story.title)}"></audio>
-        <a class="secondary-button compact button-link" href="${url}" download="${escapeHtml(filename)}.wav">Download WAV</a>
+        ${resolved.showToggle ? `
+          <div class="voice-toggle voice-toggle-compact" role="group" aria-label="Choose voice for ${escapeHtml(story.title)}">
+            <button type="button" class="voice-toggle-btn" data-library-voice="ai" aria-pressed="${!initialIsFamily}" ${aiUrl ? "" : "disabled"}>AI narrator</button>
+            <button type="button" class="voice-toggle-btn" data-library-voice="family" aria-pressed="${initialIsFamily}" ${familyUrl ? "" : "disabled"}>${familyBtnLabel}</button>
+          </div>
+          <span class="library-audio-meta">${initialIsFamily ? "Private family voice · saved only on this device" : "AI narrator · WAV ready for offline players"}</span>
+        ` : ""}
+        <audio controls preload="metadata" src="${initialUrl}" aria-label="Play ${escapeHtml(story.title)}"></audio>
+        <a class="secondary-button compact button-link" href="${initialUrl}" download="${escapeHtml(initialDownloadName)}">${initialDownloadLabel}</a>
       `;
+
+      container.querySelectorAll("[data-library-voice]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const next = btn.dataset.libraryVoice;
+          if (next === "ai" && !aiUrl) return;
+          if (next === "family" && !familyUrl) return;
+          if (familyApi) familyApi.setStoryVoicePreference(story.id, next);
+          renderCardVoice(next);
+        });
+      });
     } catch {
       if (container) container.textContent = "Saved audio could not be opened on this device.";
     }
   }));
+  await Promise.all([coverLoads, audioLoads]);
 }
 
 function updateYouTubeFactoryNav() {
@@ -4758,6 +6031,7 @@ async function loadYouTubeFactoryCatalog() {
   const statusEl = $("#factory-status");
   const gridEl = $("#factory-episodes-grid");
   if (!state.youtubeFactoryAdmin || !statusEl || !gridEl) return;
+  loadEditorialInbox();
   loadAdminFunnelDashboard();
   if (state.youtubeFactoryCatalog) {
     renderYouTubeFactory(state.youtubeFactoryCatalog);
@@ -4777,6 +6051,1557 @@ async function loadYouTubeFactoryCatalog() {
     statusEl.textContent = err.message || "Unable to load YouTube Factory.";
   }
 }
+
+const EDITORIAL_STATUS_LABELS = {
+  inbox: "Inbox",
+  approved: "Approved",
+  revisions: "Revisions requested",
+  published: "Published",
+  archived: "Archived",
+};
+
+const EDITORIAL_CONTENT_LABELS = {
+  "story-film": "Story film",
+  "science-film": "Science film",
+  "language-play": "Language play",
+  "math-adventure": "Math adventure",
+  "nature-film": "Nature film",
+  song: "Song",
+  "parent-guide": "Parent guide",
+  lesson: "Lesson",
+  other: "Educational media",
+};
+
+const EDITORIAL_AGE_LABELS = {
+  "0-12m": "Birth–12 months",
+  "1-2": "1–2 years",
+  "2-3": "2–3 years",
+  "4-5": "4–5 years",
+  "6-7": "6–7 years",
+  "8-10": "8–10 years",
+  "11-13": "11–13 years",
+  "14-18": "14–18 years",
+  adult: "Adults",
+  "all-ages": "All ages",
+};
+
+function formatEditorialDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function isContentAddressedHttpsUrl(value, hash) {
+  if (!value || !hash) return false;
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === "https:" &&
+      !parsed.username &&
+      !parsed.password &&
+      value.toLowerCase().includes(hash.slice(0, 16))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function renderEditorialProvenanceSource(value) {
+  const label = escapeHtml(value || "No source record");
+  try {
+    const parsed = new URL(value);
+    if (
+      parsed.protocol === "https:" &&
+      !parsed.username &&
+      !parsed.password
+    ) {
+      return `<a class="editorial-provenance-source" href="${label}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    }
+  } catch {}
+  return `<span class="editorial-provenance-source">${label}</span>`;
+}
+
+function editorialDraftKey(card) {
+  return `${card?.dataset.editorialId || ""}:${card?.dataset.editorialRevision || ""}`;
+}
+
+function syncEditorialApprovalButtons(card) {
+  if (!card) return;
+  const allClear = [...card.querySelectorAll("[data-editorial-clearance]")].every(
+    (checkbox) => checkbox.checked
+  );
+  const assetsReady = card.dataset.editorialAssetsReady === "true";
+  card
+    .querySelectorAll(
+      '[data-editorial-action="approved"], [data-editorial-action="published"]'
+    )
+    .forEach((button) => {
+      button.disabled = !allClear || !assetsReady;
+    });
+}
+
+function captureEditorialDraft(card) {
+  if (!card || card.dataset.editorialDraftPersisted === "true") return;
+  state.editorialDrafts.set(editorialDraftKey(card), {
+    editorNote: card.querySelector(".editorial-note-field textarea")?.value || "",
+    trustClearances: Object.fromEntries(
+      [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+        input.dataset.editorialClearance,
+        input.checked,
+      ])
+    ),
+  });
+}
+
+function restoreEditorialDrafts(list) {
+  list.querySelectorAll("[data-editorial-id]").forEach((card) => {
+    const draft = state.editorialDrafts.get(editorialDraftKey(card));
+    if (!draft) return;
+    const note = card.querySelector(".editorial-note-field textarea");
+    if (note) note.value = draft.editorNote;
+    card.querySelectorAll("[data-editorial-clearance]").forEach((input) => {
+      input.checked = draft.trustClearances?.[input.dataset.editorialClearance] === true;
+    });
+    syncEditorialApprovalButtons(card);
+  });
+}
+
+function renderEditorialInbox(data) {
+  const list = $("#editorial-inbox-list");
+  if (!list) return;
+  const counts = data?.counts || {};
+  ["inbox", "approved", "revisions", "published", "all"].forEach((status) => {
+    const count = $(`#editorial-count-${status}`);
+    if (count) count.textContent = String(Number(counts[status] || 0));
+  });
+  document.querySelectorAll("[data-editorial-filter]").forEach((tab) => {
+    const active = tab.dataset.editorialFilter === state.editorialInboxFilter;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  const items = Array.isArray(data?.items) ? data.items : [];
+  if (!items.length) {
+    list.innerHTML = `<div class="editorial-inbox-empty">
+      <h3>${state.editorialInboxFilter === "inbox" ? "Inbox zero" : `No ${escapeHtml(EDITORIAL_STATUS_LABELS[state.editorialInboxFilter] || state.editorialInboxFilter).toLowerCase()} work`}</h3>
+      <p>The Storybox Director’s next finished educational piece will arrive here with its video, learning goal, thumbnail, captions, and launch copy.</p>
+    </div>`;
+    return;
+  }
+
+  list.innerHTML = items
+    .map((item) => {
+      const qualityScore =
+        Number.isInteger(item.qualityScore) && item.qualityScore >= 0
+          ? `<span class="editorial-quality-score">${escapeHtml(String(item.qualityScore))}/100 Director preflight</span>`
+          : "";
+      const thumbnail = item.thumbnailUrl
+        ? `<img class="editorial-card-thumbnail" src="${escapeHtml(item.thumbnailUrl)}" alt="" loading="lazy">`
+        : `<div class="editorial-card-thumbnail editorial-card-fallback" aria-hidden="true"><span>${escapeHtml(
+            (item.title || "S").slice(0, 1).toUpperCase()
+          )}</span></div>`;
+      const reviewUrl = item.videoUrl || item.deliverableUrl || "";
+      const videoTypes = new Set(["story-film", "science-film", "nature-film"]);
+      const videoHash = item.mediaIntegrity?.videoSha256 || "";
+      const captionsHash = item.mediaIntegrity?.captionsSha256 || "";
+      const deliverableHash = item.mediaIntegrity?.deliverableSha256 || "";
+      const videoBound =
+        Boolean(item.videoUrl && videoHash) &&
+        item.videoUrl.toLowerCase().includes(videoHash.slice(0, 16));
+      const captionsBound =
+        Boolean(item.captionsUrl && captionsHash) &&
+        item.captionsUrl.toLowerCase().includes(captionsHash.slice(0, 16));
+      const deliverableBound =
+        Boolean(item.deliverableUrl && deliverableHash) &&
+        item.deliverableUrl.toLowerCase().includes(deliverableHash.slice(0, 16));
+      const sceneHash = item.sceneProvenance?.contentHash || "";
+      const sceneSourceBound = isContentAddressedHttpsUrl(
+        item.sceneProvenance?.sourceRecord,
+        sceneHash
+      );
+      const deliverableArtBound =
+        Boolean(item.deliverableArtProvenance && deliverableHash) &&
+        item.deliverableArtProvenance.contentHash === deliverableHash;
+      const hasLearningCriteria = Boolean(
+        String(item.learningGoal || "").trim() &&
+          String(item.qualityRubric || "").trim()
+      );
+      const requiresVideoChecks =
+        videoTypes.has(item.contentType) || Boolean(item.videoUrl);
+      const missingVideoAssets =
+        requiresVideoChecks &&
+        (!videoBound || !captionsBound || !sceneSourceBound);
+      const missingDeliverableAssets =
+        (!requiresVideoChecks && !item.deliverableUrl) ||
+        Boolean(
+          item.deliverableUrl && (!deliverableBound || !deliverableArtBound)
+        );
+      const missingReviewAsset =
+        !hasLearningCriteria || missingVideoAssets || missingDeliverableAssets;
+      const clearances = item.trustClearances || {};
+      const missingTrustClearance =
+        clearances.moderation !== true ||
+        clearances.rights !== true ||
+        clearances.provider !== true;
+      const contentLabel = EDITORIAL_CONTENT_LABELS[item.contentType] || "Educational media";
+      const ageLabel = EDITORIAL_AGE_LABELS[item.ageBand] || item.ageBand || "Age not set";
+      const rating = Number.isInteger(item.rating) ? item.rating : 0;
+      return `<article class="editorial-inbox-card" data-editorial-assets-ready="${missingReviewAsset ? "false" : "true"}" data-editorial-id="${escapeHtml(item.id)}" data-editorial-revision="${escapeHtml(
+        item.revisionId || ""
+      )}">
+        ${thumbnail}
+        <div class="editorial-card-body">
+          <div class="editorial-card-meta">
+            <span class="editorial-status-pill ${escapeHtml(item.status || "inbox")}">${escapeHtml(
+              EDITORIAL_STATUS_LABELS[item.status] || "Inbox"
+            )}</span>
+            <span>${escapeHtml(contentLabel)} · ${escapeHtml(ageLabel)}</span>
+            ${qualityScore}
+          </div>
+          <p class="eyebrow">${escapeHtml(item.seriesTitle || "Storybox Originals")}${
+            item.episodeCode ? ` · ${escapeHtml(item.episodeCode)}` : ""
+          }</p>
+          <h3>${escapeHtml(item.title || "Untitled")}</h3>
+          ${item.hook ? `<p class="editorial-card-hook">${escapeHtml(item.hook)}</p>` : ""}
+          ${
+            item.learningGoal
+              ? `<div class="editorial-learning-goal"><strong>Learning goal</strong><span>${escapeHtml(item.learningGoal)}</span></div>`
+              : ""
+          }
+          <div class="editorial-card-facts">
+            ${item.runtimeLabel ? `<span>${escapeHtml(item.runtimeLabel)}</span>` : ""}
+            ${item.estimatedCostUsd ? `<span>${escapeHtml(item.estimatedCostUsd)}</span>` : ""}
+            ${item.updatedAt ? `<time>${escapeHtml(formatEditorialDate(item.updatedAt))}</time>` : ""}
+          </div>
+          ${
+            item.synopsis ||
+            item.directorNote ||
+            item.youtubeDescription ||
+            item.chaptersText ||
+            item.qualityRubric ||
+            item.artProvenance ||
+            item.sceneProvenance ||
+            item.deliverableArtProvenance ||
+            item.mediaIntegrity
+              ? `<details class="editorial-details">
+                  <summary>Director’s brief</summary>
+                  ${item.synopsis ? `<p>${escapeHtml(item.synopsis)}</p>` : ""}
+                  ${item.directorNote ? `<p><strong>Director note:</strong> ${escapeHtml(item.directorNote)}</p>` : ""}
+                  ${item.youtubeTitle ? `<p><strong>Launch title:</strong> ${escapeHtml(item.youtubeTitle)}</p>` : ""}
+                  ${item.qualityRubric ? `<p><strong>Director preflight rubric:</strong> ${escapeHtml(item.qualityRubric)}</p>` : ""}
+                  ${
+                    item.artProvenance
+                      ? `<p><strong>Art provenance:</strong> ${escapeHtml(
+                          item.artProvenance.model || "Unknown model"
+                        )}</p><p><strong>Art source:</strong> ${renderEditorialProvenanceSource(
+                          item.artProvenance.sourceRecord
+                        )}</p><p><strong>Rights:</strong> ${escapeHtml(
+                          item.artProvenance.license || "Unspecified"
+                        )} · ${escapeHtml(item.artProvenance.rightsRecord || "No rights record")}</p><p class="editorial-preserve-lines">${escapeHtml(
+                          item.artProvenance.prompt || ""
+                        )}</p>`
+                      : ""
+                  }
+                  ${
+                    item.sceneProvenance
+                      ? `<p><strong>Scene provenance:</strong> ${escapeHtml(
+                          item.sceneProvenance.model || "Unknown model"
+                        )}</p><p><strong>Scene manifest:</strong> ${renderEditorialProvenanceSource(
+                          item.sceneProvenance.sourceRecord
+                        )}</p><p><strong>Scene rights:</strong> ${escapeHtml(
+                          item.sceneProvenance.license || "Unspecified"
+                        )} · ${escapeHtml(
+                          item.sceneProvenance.rightsRecord || "No rights record"
+                        )}</p><p class="editorial-preserve-lines"><strong>Scene manifest hash:</strong> ${escapeHtml(
+                          item.sceneProvenance.contentHash || "No hash"
+                        )}</p><p class="editorial-preserve-lines"><strong>Scene prompt policy:</strong> ${escapeHtml(
+                          item.sceneProvenance.prompt || ""
+                        )}</p><p class="editorial-preserve-lines"><strong>Scene generation settings:</strong> ${escapeHtml(
+                          item.sceneProvenance.generationSettings || ""
+                        )}</p>`
+                      : ""
+                  }
+                  ${
+                    item.deliverableArtProvenance
+                      ? `<p><strong>Deliverable visual provenance:</strong> ${escapeHtml(
+                          item.deliverableArtProvenance.model || "Unknown model"
+                        )}</p><p><strong>Deliverable visual source:</strong> ${renderEditorialProvenanceSource(
+                          item.deliverableArtProvenance.sourceRecord
+                        )}</p><p><strong>Deliverable visual rights:</strong> ${escapeHtml(
+                          item.deliverableArtProvenance.license || "Unspecified"
+                        )} · ${escapeHtml(
+                          item.deliverableArtProvenance.rightsRecord || "No rights record"
+                        )}</p><p class="editorial-preserve-lines">${escapeHtml(
+                          item.deliverableArtProvenance.prompt || ""
+                        )}</p>`
+                      : ""
+                  }
+                  ${
+                    item.mediaIntegrity
+                      ? `<p><strong>Media integrity:</strong> ${escapeHtml(
+                          item.mediaIntegrity.videoSha256 ||
+                            item.mediaIntegrity.deliverableSha256 ||
+                            ""
+                        ).slice(0, 16)}…</p>`
+                      : ""
+                  }
+                  ${item.youtubeDescription ? `<p class="editorial-preserve-lines">${escapeHtml(item.youtubeDescription)}</p>` : ""}
+                  ${item.chaptersText ? `<pre>${escapeHtml(item.chaptersText)}</pre>` : ""}
+                </details>`
+              : ""
+          }
+          <div class="editorial-review-row">
+            <span>Editorial rating</span>
+            <div class="editorial-rating" role="group" aria-label="Rate ${escapeHtml(item.title || "this piece")}">
+              ${[1, 2, 3, 4, 5]
+                .map(
+                  (score) =>
+                    `<button type="button" data-editorial-rating="${score}" class="${score <= rating ? "selected" : ""}" aria-label="${score} out of 5" aria-pressed="${score === rating ? "true" : "false"}">${score}</button>`
+                )
+                .join("")}
+            </div>
+          </div>
+          <label class="editorial-note-field">
+            <span>Revision notes</span>
+            <textarea rows="2" maxlength="1200" placeholder="What would make this exceptional?">${escapeHtml(
+              item.editorNote || ""
+            )}</textarea>
+          </label>
+          <fieldset class="editorial-clearances">
+            <legend>Trust clearance</legend>
+            <label><input type="checkbox" data-editorial-clearance="moderation" ${
+              clearances.moderation ? "checked" : ""
+            }> Child-safety moderation passed</label>
+            <label><input type="checkbox" data-editorial-clearance="rights" ${
+              clearances.rights ? "checked" : ""
+            }> Rights and originality verified</label>
+            <label><input type="checkbox" data-editorial-clearance="provider" ${
+              clearances.provider ? "checked" : ""
+            }> Models and providers approved</label>
+          </fieldset>
+          <div class="editorial-card-actions">
+            ${
+              reviewUrl
+                ? `<a class="primary-button compact editorial-review-link" href="${escapeHtml(reviewUrl)}" target="_blank" rel="noopener">Review ${item.videoUrl ? "video" : "deliverable"}</a>`
+                : ""
+            }
+            ${
+              item.captionsUrl
+                ? `<a class="secondary-button compact editorial-review-link" href="${escapeHtml(item.captionsUrl)}" target="_blank" rel="noopener">Review captions</a>`
+                : ""
+            }
+            ${
+              item.sessionUrl
+                ? `<a class="quiet-button compact editorial-review-link" href="${escapeHtml(item.sessionUrl)}" target="_blank" rel="noopener">Open director run</a>`
+                : ""
+            }
+            <button type="button" class="primary-button compact" data-editorial-action="approved" ${
+              missingReviewAsset || missingTrustClearance ? "disabled" : ""
+            }>Approve</button>
+            <button type="button" class="secondary-button compact" data-editorial-action="revisions">Request revisions</button>
+            <button type="button" class="secondary-button compact" data-editorial-action="published" ${
+              missingReviewAsset || missingTrustClearance ? "disabled" : ""
+            }>Mark published</button>
+            <button type="button" class="quiet-button compact" data-editorial-action="archived">Archive</button>
+            ${
+              item.status === "archived"
+                ? '<button type="button" class="quiet-button compact editorial-delete-button" data-editorial-delete>Remove from inbox</button>'
+                : ""
+            }
+          </div>
+          ${renderEditorialLearnStudio(item)}
+          <div class="editorial-item-status" role="status" aria-live="polite"></div>
+          ${
+            missingReviewAsset
+              ? `<p class="editorial-deliverable-warning">${
+                  !hasLearningCriteria
+                    ? "A learning goal and quality rubric are required before approval."
+                    : missingVideoAssets
+                      ? "Video, captions, and scene provenance must be reviewable before approval."
+                      : "A reviewable deliverable with visual provenance must be attached before approval."
+                }</p>`
+              : ""
+          }
+          ${
+            !missingReviewAsset && missingTrustClearance
+              ? '<p class="editorial-deliverable-warning">Complete all three trust clearances before approval.</p>'
+              : ""
+          }
+        </div>
+      </article>`;
+    })
+    .join("");
+
+  restoreEditorialDrafts(list);
+
+  list.querySelectorAll("[data-editorial-rating]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
+      const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
+      const trustClearances = Object.fromEntries(
+        [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+          input.dataset.editorialClearance,
+          input.checked,
+        ])
+      );
+      updateEditorialItem(
+        card,
+        {
+          rating: Number(button.dataset.editorialRating),
+          editorNote: note,
+          trustClearances,
+        },
+        `[data-editorial-rating="${button.dataset.editorialRating}"]`
+      );
+    });
+  });
+  list.querySelectorAll("[data-editorial-action]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
+      const action = button.dataset.editorialAction;
+      const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
+      const trustClearances = Object.fromEntries(
+        [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+          input.dataset.editorialClearance,
+          input.checked,
+        ])
+      );
+      const includeLearn = action === "approved" || action === "published";
+      const learnPayload = includeLearn
+        ? collectEditorialLearnReviewPayload(card)
+        : {};
+      if (learnPayload.error) {
+        const status = card?.querySelector(".editorial-item-status");
+        if (status) status.textContent = learnPayload.error;
+        return;
+      }
+      updateEditorialItem(card, {
+        status: action,
+        editorNote: note,
+        trustClearances,
+        ...learnPayload,
+      });
+    });
+  });
+  list.querySelectorAll("[data-editorial-save-learn]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
+      const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
+      const trustClearances = Object.fromEntries(
+        [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+          input.dataset.editorialClearance,
+          input.checked,
+        ])
+      );
+      const learnPayload = collectEditorialLearnReviewPayload(card, { force: true });
+      if (learnPayload.error) {
+        const status = card?.querySelector(".editorial-item-status");
+        if (status) status.textContent = learnPayload.error;
+        return;
+      }
+      updateEditorialItem(card, {
+        editorNote: note,
+        trustClearances,
+        ...learnPayload,
+      });
+    });
+  });
+  list.querySelectorAll("[data-editorial-reset-learn]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
+      const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
+      const trustClearances = Object.fromEntries(
+        [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+          input.dataset.editorialClearance,
+          input.checked,
+        ])
+      );
+      updateEditorialItem(card, {
+        editorNote: note,
+        trustClearances,
+        editorialOverrides: null,
+      });
+    });
+  });
+  list.querySelectorAll(".editorial-learn-studio").forEach((studio) => {
+    const markDirtyAndSync = () => {
+      studio.dataset.learnDirty = "true";
+      updateEditorialLearnPreview(studio);
+    };
+    studio.querySelectorAll("input, select, textarea").forEach((field) => {
+      field.addEventListener("input", markDirtyAndSync);
+      field.addEventListener("change", markDirtyAndSync);
+    });
+    updateEditorialLearnPreview(studio);
+  });
+  list.querySelectorAll("[data-editorial-clearance]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const card = input.closest("[data-editorial-id]");
+      captureEditorialDraft(card);
+      syncEditorialApprovalButtons(card);
+    });
+  });
+  list.querySelectorAll(".editorial-note-field textarea").forEach((input) => {
+    input.addEventListener("input", () => {
+      captureEditorialDraft(input.closest("[data-editorial-id]"));
+    });
+  });
+  list.querySelectorAll("[data-editorial-delete]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
+      if (!window.confirm("Remove this archived delivery from the Editorial Inbox?")) {
+        return;
+      }
+      deleteEditorialItem(card);
+    });
+  });
+}
+
+async function loadEditorialInbox({ force = false } = {}) {
+  const status = $("#editorial-inbox-status");
+  const list = $("#editorial-inbox-list");
+  if (!state.youtubeFactoryAdmin || !status || !list) return;
+  if (state.editorialInbox && !force) {
+    renderEditorialInbox(state.editorialInbox);
+    return;
+  }
+  const requestId = ++state.editorialInboxRequestId;
+  status.textContent = "Loading editorial inbox…";
+  list.setAttribute("aria-busy", "true");
+  try {
+    const response = await fetch(`/api/editorial-inbox?status=${encodeURIComponent(state.editorialInboxFilter)}`);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Unable to load Editorial Inbox.");
+    if (requestId !== state.editorialInboxRequestId) return;
+    state.editorialInbox = data;
+    status.textContent = data.total
+      ? `${data.total} educational piece${data.total === 1 ? "" : "s"} in the studio.`
+      : "The Director is working. Finished educational pieces will arrive here.";
+    renderEditorialInbox(data);
+  } catch (err) {
+    if (requestId !== state.editorialInboxRequestId) return;
+    status.textContent = err.message || "Unable to load Editorial Inbox.";
+    list.innerHTML = "";
+  } finally {
+    if (requestId === state.editorialInboxRequestId) {
+      list.removeAttribute("aria-busy");
+    }
+  }
+}
+
+async function updateEditorialItem(card, patch, focusSelector = "") {
+  if (!card?.dataset.editorialId) return;
+  const itemId = card.dataset.editorialId;
+  const status = card.querySelector(".editorial-item-status");
+  const disabledStates = new Map(
+    [...card.querySelectorAll("button")].map((button) => [button, button.disabled])
+  );
+  if (status) status.textContent = "Saving…";
+  card.querySelectorAll("button").forEach((button) => {
+    button.disabled = true;
+  });
+  try {
+    const response = await fetch("/api/editorial-inbox", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: card.dataset.editorialId,
+        revisionId: card.dataset.editorialRevision,
+        ...patch,
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Could not save editorial review.");
+    state.editorialDrafts.delete(editorialDraftKey(card));
+    card.dataset.editorialDraftPersisted = "true";
+    state.editorialInbox = null;
+    await loadEditorialInbox({ force: true });
+    const refreshedCard = document.querySelector(
+      `[data-editorial-id="${CSS.escape(itemId)}"]`
+    );
+    const focusTarget = focusSelector
+      ? refreshedCard?.querySelector(focusSelector)
+      : document.querySelector('[data-editorial-filter][aria-selected="true"]');
+    focusTarget?.focus();
+  } catch (err) {
+    if (status) status.textContent = err.message || "Could not save editorial review.";
+    disabledStates.forEach((disabled, button) => {
+      button.disabled = disabled;
+    });
+  }
+}
+
+async function deleteEditorialItem(card) {
+  if (!card?.dataset.editorialId) return;
+  const status = card.querySelector(".editorial-item-status");
+  if (status) status.textContent = "Deleting…";
+  try {
+    const response = await fetch(
+      `/api/editorial-inbox?id=${encodeURIComponent(card.dataset.editorialId)}&revision=${encodeURIComponent(
+        card.dataset.editorialRevision || ""
+      )}`,
+      { method: "DELETE" }
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Could not delete editorial delivery.");
+    state.editorialDrafts.delete(editorialDraftKey(card));
+    card.dataset.editorialDraftPersisted = "true";
+    state.editorialInbox = null;
+    await loadEditorialInbox({ force: true });
+    document.querySelector('[data-editorial-filter][aria-selected="true"]')?.focus();
+  } catch (err) {
+    if (status) status.textContent = err.message || "Could not delete editorial delivery.";
+  }
+}
+
+$("#editorial-refresh-btn")?.addEventListener("click", () => {
+  state.editorialInbox = null;
+  loadEditorialInbox({ force: true });
+});
+
+const LEARN_QUALITY_CRITERIA_ENTRIES = [
+  ["accuracy", "Accuracy & source integrity"],
+  ["developmentalFit", "Developmental fit"],
+  ["learningDesign", "Learning design"],
+  ["craft", "Story & media craft"],
+  ["safety", "Safety & wellbeing"],
+  ["accessibility", "Accessibility"],
+  ["culturalCare", "Cultural & linguistic care"],
+];
+
+const LEARN_TOPIC_OPTIONS = [
+  ["math", "Mathematical thinking"],
+  ["science", "Science & discovery"],
+  ["language", "Language & literacy"],
+  ["nature", "Nature & place"],
+  ["social-emotional", "Social & emotional"],
+  ["music", "Music & rhythm"],
+  ["practical-life", "Practical life"],
+];
+
+function sanitizeLearnHttpsUrl(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
+function renderEditorialLearnStudio(item) {
+  const scores = item.qualityReview?.scores || {};
+  const parentGuide = item.parentGuide || {};
+  const offline = item.offlineCompanion || {};
+  const topicOptions = LEARN_TOPIC_OPTIONS.map(
+    ([id, label]) =>
+      `<option value="${escapeHtml(id)}"${item.topic === id ? " selected" : ""}>${escapeHtml(label)}</option>`
+  ).join("");
+  const criteriaInputs = LEARN_QUALITY_CRITERIA_ENTRIES.map(([key, label]) => {
+    const val = Number(scores[key]) || 0;
+    return `<label class="editorial-rubric-row">
+      <span>${escapeHtml(label)}</span>
+      <select data-learn-score="${escapeHtml(key)}">
+        <option value="0"${val === 0 ? " selected" : ""}>—</option>
+        ${[1, 2, 3, 4, 5]
+          .map((n) => `<option value="${n}"${val === n ? " selected" : ""}>${n}/5</option>`)
+          .join("")}
+      </select>
+    </label>`;
+  }).join("");
+
+  return `<details class="editorial-details editorial-learn-studio">
+    <summary>Split-pane Learn studio &amp; 7-part quality review</summary>
+    <div class="editorial-split-pane">
+      <div class="editorial-split-left">
+        <p class="editorial-split-note">Edits save as a versioned editorial override; the Director’s original cut is never silently overwritten.</p>
+        <label class="editorial-studio-field">
+          <span>Learn topic</span>
+          <select data-learn-field="topic">
+            <option value="">Choose a topic…</option>
+            ${topicOptions}
+          </select>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Learning goal</span>
+          <input type="text" maxlength="240" data-learn-field="learningGoal" value="${escapeHtml(item.learningGoal || "")}" placeholder="What will a child notice, practice, or understand?">
+        </label>
+        <label class="editorial-studio-field">
+          <span>Complete transcript</span>
+          <textarea rows="3" maxlength="50000" data-learn-field="transcript" placeholder="Full spoken narration and dialogue transcript.">${escapeHtml(item.transcript || "")}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Standards alignment (one per line: frameworkId | code | description)</span>
+          <textarea rows="2" maxlength="4000" data-learn-field="standardsAlignments" placeholder="head-start-elof | P-MATH | Recognizes and extends repeating patterns.">${escapeHtml(
+            Array.isArray(item.standardsAlignments)
+              ? item.standardsAlignments
+                  .map((s) => `${s.frameworkId || ""} | ${s.code || ""} | ${s.description || ""}`)
+                  .join("\n")
+              : ""
+          )}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Source notes (one per line: title | organization | https://url | note)</span>
+          <textarea rows="2" maxlength="4000" data-learn-field="sourceNotes" placeholder="Head Start ELOF | HHS Office of Head Start | https://headstart.gov/... | Math progression">${escapeHtml(
+            Array.isArray(item.sourceNotes)
+              ? item.sourceNotes
+                  .map(
+                    (n) =>
+                      `${n.title || ""} | ${n.organization || ""} | ${n.url || ""}${
+                        n.note ? ` | ${n.note}` : ""
+                      }`
+                  )
+                  .join("\n")
+              : ""
+          )}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Parent guide — Why it matters</span>
+          <textarea rows="2" maxlength="1200" data-learn-field="whyItMatters">${escapeHtml(parentGuide.whyItMatters || "")}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Parent guide — Talk about (one prompt per line)</span>
+          <textarea rows="2" maxlength="960" data-learn-field="talkAbout">${escapeHtml(
+            Array.isArray(parentGuide.talkAbout) ? parentGuide.talkAbout.join("\n") : ""
+          )}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Parent guide — Try together</span>
+          <textarea rows="2" maxlength="1200" data-learn-field="tryTogether">${escapeHtml(parentGuide.tryTogether || "")}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Take it offline — Companion title</span>
+          <input type="text" maxlength="160" data-learn-field="offlineTitle" value="${escapeHtml(offline.title || "")}" placeholder="e.g., Kitchen Pattern Walk">
+        </label>
+        <label class="editorial-studio-field">
+          <span>Take it offline — Screen-free activity</span>
+          <textarea rows="2" maxlength="1200" data-learn-field="offlineActivity">${escapeHtml(offline.activity || "")}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Take it offline — Simple materials (one per line)</span>
+          <textarea rows="2" maxlength="960" data-learn-field="offlineMaterials">${escapeHtml(
+            Array.isArray(offline.materials) ? offline.materials.join("\n") : ""
+          )}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Take it offline — Conversation prompts (one per line)</span>
+          <textarea rows="2" maxlength="960" data-learn-field="offlinePrompts">${escapeHtml(
+            Array.isArray(offline.prompts) ? offline.prompts.join("\n") : ""
+          )}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Take it offline — Observation or drawing prompt (optional)</span>
+          <input type="text" maxlength="400" data-learn-field="offlineDrawing" value="${escapeHtml(offline.drawingPrompt || "")}" placeholder="Draw two patterns you spotted today.">
+        </label>
+        <fieldset class="editorial-rubric-fieldset">
+          <legend>7-part Storybox Quality Review (32+/35 &amp; every score ≥ 4)</legend>
+          ${criteriaInputs}
+          <p class="editorial-rubric-summary" data-learn-rubric-summary></p>
+        </fieldset>
+        <div class="editorial-studio-actions">
+          <button type="button" class="secondary-button compact" data-editorial-save-learn>Save Learn edits &amp; review</button>
+          ${
+            item.editorialOverrides
+              ? '<button type="button" class="quiet-button compact" data-editorial-reset-learn>Revert to Director’s cut</button>'
+              : ""
+          }
+        </div>
+      </div>
+      <div class="editorial-split-right" aria-live="polite">
+        <p class="eyebrow">Parent-facing Learn preview</p>
+        <div class="editorial-learn-preview" data-learn-preview></div>
+      </div>
+    </div>
+  </details>`;
+}
+
+const LEARN_ALLOWED_FRAMEWORK_IDS = new Set([
+  "ma-infant-toddler",
+  "ma-math-2017",
+  "head-start-elof",
+  "nctm",
+  "lehrplan-21",
+  "naeyc-dap",
+]);
+
+function collectEditorialLearnReviewPayload(card, { force = false } = {}) {
+  const studio = card?.querySelector(".editorial-learn-studio");
+  if (!studio) return {};
+  if (!force && studio.dataset.learnDirty !== "true") return {};
+  const val = (name) => studio.querySelector(`[data-learn-field="${name}"]`)?.value?.trim() || "";
+  const lines = (name) =>
+    val(name)
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  const scores = Object.fromEntries(
+    LEARN_QUALITY_CRITERIA_ENTRIES.map(([key]) => [
+      key,
+      Number(studio.querySelector(`[data-learn-score="${key}"]`)?.value || 0),
+    ])
+  );
+  const hasAnyScore = Object.values(scores).some((n) => n > 0);
+  const talkAbout = lines("talkAbout");
+  const whyItMatters = val("whyItMatters");
+  const tryTogether = val("tryTogether");
+  const anyParentGuide = Boolean(whyItMatters || tryTogether || talkAbout.length);
+  if (anyParentGuide && (!whyItMatters || !tryTogether || !talkAbout.length)) {
+    return {
+      error:
+        "Complete all three Parent guide fields (Why it matters, Talk about, and Try together) before saving.",
+    };
+  }
+  const parentGuide = anyParentGuide ? { whyItMatters, talkAbout, tryTogether } : null;
+
+  const offlineTitle = val("offlineTitle");
+  const offlineActivity = val("offlineActivity");
+  const offlineMaterials = lines("offlineMaterials");
+  const offlinePrompts = lines("offlinePrompts");
+  const offlineDrawing = val("offlineDrawing");
+  const anyOffline = Boolean(
+    offlineTitle || offlineActivity || offlineMaterials.length || offlinePrompts.length || offlineDrawing
+  );
+  if (
+    anyOffline &&
+    (!offlineTitle || !offlineActivity || !offlineMaterials.length || !offlinePrompts.length)
+  ) {
+    return {
+      error:
+        "Complete Take it offline title, activity, materials, and conversation prompts before saving.",
+    };
+  }
+  const offlineCompanion = anyOffline
+    ? {
+        title: offlineTitle,
+        activity: offlineActivity,
+        materials: offlineMaterials,
+        prompts: offlinePrompts,
+        drawingPrompt: offlineDrawing,
+      }
+    : null;
+
+  const standardsLines = lines("standardsAlignments");
+  const standardsAlignments = [];
+  for (const line of standardsLines) {
+    const parts = line.split("|").map((p) => p.trim());
+    const frameworkId = (parts[0] || "").toLowerCase();
+    const code = parts.length >= 3 ? parts[1] : "";
+    const description =
+      parts.length >= 3 ? parts.slice(2).join(" | ").trim() : (parts[1] || "").trim();
+    if (!LEARN_ALLOWED_FRAMEWORK_IDS.has(frameworkId) || !description) {
+      return {
+        error:
+          "Each standards alignment must start with a valid frameworkId (ma-infant-toddler, ma-math-2017, head-start-elof, nctm, lehrplan-21, naeyc-dap) and include a description.",
+      };
+    }
+    standardsAlignments.push({ frameworkId, code, description });
+  }
+
+  const sourceLines = lines("sourceNotes");
+  const sourceNotes = [];
+  for (const line of sourceLines) {
+    const parts = line.split("|").map((p) => p.trim());
+    const urlIndex = parts.findIndex((part) => Boolean(sanitizeLearnHttpsUrl(part)));
+    if (urlIndex < 2) {
+      return {
+        error:
+          "Each source note line must use: title | organization | https://url | optional note.",
+      };
+    }
+    const organization = parts[urlIndex - 1];
+    const title = parts.slice(0, urlIndex - 1).join(" | ").trim();
+    const url = parts[urlIndex];
+    const note = parts.slice(urlIndex + 1).join(" | ").trim();
+    if (!title || !organization) {
+      return {
+        error:
+          "Each source note line must use: title | organization | https://url | optional note.",
+      };
+    }
+    sourceNotes.push({ title, organization, url, note });
+  }
+
+  const overrides = {
+    topic: val("topic"),
+    learningGoal: val("learningGoal"),
+    transcript: val("transcript"),
+    parentGuide,
+    offlineCompanion,
+    standardsAlignments,
+    sourceNotes,
+  };
+  return {
+    qualityReview: hasAnyScore ? { scores } : null,
+    editorialOverrides: overrides,
+  };
+}
+
+function updateEditorialLearnPreview(studio) {
+  const preview = studio.querySelector("[data-learn-preview]");
+  const summary = studio.querySelector("[data-learn-rubric-summary]");
+  if (!preview) return;
+  const val = (name) => studio.querySelector(`[data-learn-field="${name}"]`)?.value?.trim() || "";
+  const scores = LEARN_QUALITY_CRITERIA_ENTRIES.map(([key]) =>
+    Number(studio.querySelector(`[data-learn-score="${key}"]`)?.value || 0)
+  );
+  const total = scores.reduce((sum, n) => sum + n, 0);
+  const passed = total >= 32 && scores.every((n) => n >= 4);
+  if (summary) {
+    summary.textContent = passed
+      ? `Passing Storybox Quality Bar (${total}/35).`
+      : `Score: ${total}/35 — needs 32+/35 with every criterion at least 4/5 to publish to Learn.`;
+  }
+  const topicLabel =
+    LEARN_TOPIC_OPTIONS.find(([id]) => id === val("topic"))?.[1] || "Topic not set";
+  const goal = val("learningGoal") || "Add a clear learning goal.";
+  const offlineTitle = val("offlineTitle") || "Add a printable Take it offline companion.";
+  const offlineActivity = val("offlineActivity");
+  preview.innerHTML = `<div class="editorial-preview-card">
+    <span class="editorial-preview-pill">${escapeHtml(topicLabel)}</span>
+    <h4>${escapeHtml(goal)}</h4>
+    <div class="editorial-preview-offline">
+      <strong>Take it offline: ${escapeHtml(offlineTitle)}</strong>
+      ${offlineActivity ? `<p>${escapeHtml(offlineActivity)}</p>` : ""}
+    </div>
+    <p class="editorial-preview-gate">${
+      passed ? "Ready for Storybox Quality Bar ✓" : "Quality review pending"
+    }</p>
+  </div>`;
+}
+
+function wrapLearnPdfLines(ctx, text, maxWidth) {
+  const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+  const lines = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+async function printLearnOfflineCompanion(item) {
+  const companion = item?.offlineCompanion;
+  if (!companion) return;
+  const builder = window.StoryboxBookReader?.buildPdfFromJpegPages;
+  if (typeof builder !== "function") return;
+
+  const pageWidth = 1700;
+  const pageHeight = 2200;
+  const margin = 120;
+  const contentWidth = pageWidth - margin * 2;
+  const maxY = pageHeight - 140;
+  const canvases = [];
+  const pageTexts = [];
+  let canvas = null;
+  let ctx = null;
+  let currentLines = [];
+  let y = 130;
+
+  const drawFooter = (pageCtx, pageNum) => {
+    pageCtx.fillStyle = "#666666";
+    pageCtx.font = "400 22px system-ui, -apple-system, sans-serif";
+    pageCtx.fillText(
+      `Low-ink printable companion · Storybox Studio · Page ${pageNum}`,
+      margin,
+      pageHeight - 70
+    );
+  };
+
+  const startPage = (isFirst = false) => {
+    if (ctx) drawFooter(ctx, canvases.length);
+    canvas = document.createElement("canvas");
+    canvas.width = pageWidth;
+    canvas.height = pageHeight;
+    ctx = canvas.getContext("2d");
+    if (!ctx) return false;
+    canvases.push(canvas);
+    currentLines = [];
+    pageTexts.push(currentLines);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, pageWidth, pageHeight);
+    y = 130;
+    ctx.fillStyle = "#555555";
+    ctx.font = "600 24px system-ui, -apple-system, sans-serif";
+    const header = isFirst
+      ? "STORYBOX LEARN · TAKE IT OFFLINE"
+      : `STORYBOX LEARN · ${String(companion.title || "").toUpperCase()} (CONTINUED)`;
+    for (const line of wrapLearnPdfLines(ctx, header, contentWidth)) {
+      ctx.fillText(line, margin, y);
+      currentLines.push(line);
+      y += 34;
+    }
+    y += 24;
+    return true;
+  };
+
+  const ensureSpace = (neededHeight) => {
+    if (y + neededHeight > maxY) {
+      startPage(false);
+    }
+  };
+
+  if (!startPage(true)) return;
+
+  ctx.fillStyle = "#1a1a1a";
+  ctx.font = "700 52px Georgia, serif";
+  for (const line of wrapLearnPdfLines(ctx, companion.title, contentWidth)) {
+    ensureSpace(64);
+    ctx.fillStyle = "#1a1a1a";
+    ctx.font = "700 52px Georgia, serif";
+    ctx.fillText(line, margin, y);
+    currentLines.push(line);
+    y += 62;
+  }
+
+  ctx.fillStyle = "#444444";
+  ctx.font = "400 26px system-ui, -apple-system, sans-serif";
+  const meta = `From: ${item.title || ""} · ${item.ageLabel || item.ageBand || ""} · Goal: ${item.learningGoal || ""}`;
+  for (const line of wrapLearnPdfLines(ctx, meta, contentWidth)) {
+    ensureSpace(38);
+    ctx.fillStyle = "#444444";
+    ctx.font = "400 26px system-ui, -apple-system, sans-serif";
+    ctx.fillText(line, margin, y);
+    currentLines.push(line);
+    y += 36;
+  }
+  y += 10;
+  ctx.strokeStyle = "#cccccc";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(margin, y);
+  ctx.lineTo(pageWidth - margin, y);
+  ctx.stroke();
+  y += 52;
+
+  const drawHeading = (label) => {
+    ensureSpace(88);
+    ctx.fillStyle = "#1a1a1a";
+    ctx.font = "700 26px system-ui, -apple-system, sans-serif";
+    ctx.fillText(label.toUpperCase(), margin, y);
+    currentLines.push(label);
+    y += 40;
+  };
+
+  const drawWrapped = (text, font, lineHeight) => {
+    ctx.font = font;
+    for (const line of wrapLearnPdfLines(ctx, text, contentWidth)) {
+      ensureSpace(lineHeight + 8);
+      ctx.fillStyle = "#222222";
+      ctx.font = font;
+      ctx.fillText(line, margin, y);
+      currentLines.push(line);
+      y += lineHeight;
+    }
+  };
+
+  drawHeading("Hands-on activity");
+  drawWrapped(companion.activity, "400 30px Georgia, serif", 42);
+  y += 26;
+
+  drawHeading("Simple materials");
+  for (const material of companion.materials || []) {
+    drawWrapped(`☐  ${material}`, "400 28px Georgia, serif", 38);
+  }
+  y += 26;
+
+  drawHeading("Talk & wonder together");
+  for (const prompt of companion.prompts || []) {
+    drawWrapped(`•  ${prompt}`, "400 28px Georgia, serif", 38);
+  }
+  y += 32;
+
+  if (maxY - y < 380) {
+    startPage(false);
+  }
+  const boxHeight = Math.max(360, maxY - y - 20);
+  ctx.strokeStyle = "#666666";
+  ctx.lineWidth = 3;
+  ctx.setLineDash([12, 10]);
+  ctx.strokeRect(margin, y, contentWidth, boxHeight);
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#444444";
+  ctx.font = "600 26px system-ui, -apple-system, sans-serif";
+  const drawLabel =
+    companion.drawingPrompt || "Draw, tally, or record what you noticed together:";
+  let drawY = y + 46;
+  for (const line of wrapLearnPdfLines(ctx, drawLabel, contentWidth - 48)) {
+    if (drawY > y + boxHeight - 24) break;
+    ctx.fillText(line, margin + 24, drawY);
+    currentLines.push(line);
+    drawY += 36;
+  }
+  drawFooter(ctx, canvases.length);
+
+  const normalizePdfAccessibleText = (lines) =>
+    (lines || [])
+      .join("\n")
+      .replace(/×/g, "x")
+      .replace(/÷/g, "/")
+      .replace(/[−–—]/g, "-")
+      .replace(/≤/g, "<=")
+      .replace(/≥/g, ">=")
+      .replace(/≠/g, "!=");
+
+  const pages = [];
+  for (let i = 0; i < canvases.length; i += 1) {
+    const pageCanvas = canvases[i];
+    const blob = await new Promise((resolve) =>
+      pageCanvas.toBlob(resolve, "image/jpeg", 0.9)
+    );
+    if (!blob) continue;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    pages.push({
+      bytes,
+      width: pageWidth,
+      height: pageHeight,
+      accessibleText: normalizePdfAccessibleText(pageTexts[i]),
+    });
+  }
+  if (!pages.length) return;
+  const pdfBytes = builder(pages);
+  const pdfBlob = new Blob([pdfBytes], { type: "application/pdf" });
+  const pdfUrl = URL.createObjectURL(pdfBlob);
+  const link = document.createElement("a");
+  const safeSlug = String(item.id || "storybox-lesson")
+    .replace(/[^a-z0-9_-]+/gi, "-")
+    .toLowerCase();
+  link.href = pdfUrl;
+  link.download = `${safeSlug}-take-it-offline.pdf`;
+  link.rel = "noopener noreferrer";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(pdfUrl), 60000);
+}
+
+function handleLearnModalTabTrap(event) {
+  if (event.key !== "Tab") return;
+  const modal = $("#learn-detail-modal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  const focusables = [
+    ...modal.querySelectorAll(
+      'a[href], button:not([disabled]), summary, input:not([disabled]), select:not([disabled]), textarea:not([disabled]), video[controls], [tabindex]:not([tabindex="-1"])'
+    ),
+  ].filter((el) => el.offsetParent !== null);
+  if (!focusables.length) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey) {
+    if (document.activeElement === first || !modal.contains(document.activeElement)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (document.activeElement === last || !modal.contains(document.activeElement)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function closeLearnDetailModal() {
+  const modal = $("#learn-detail-modal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  modal.removeEventListener("keydown", handleLearnModalTabTrap);
+  modal.classList.add("hidden");
+  setBackgroundInert(false);
+  document.body.style.overflow = "";
+  state.learnActiveItem = null;
+  if (state.learnOpenerEl && typeof state.learnOpenerEl.focus === "function") {
+    state.learnOpenerEl.focus();
+  }
+  state.learnOpenerEl = null;
+}
+
+function openLearnDetailModal(item, openerEl = null) {
+  const modal = $("#learn-detail-modal");
+  const titleEl = $("#learn-detail-title");
+  const metaEl = $("#learn-detail-meta");
+  const bodyEl = $("#learn-detail-body");
+  if (!modal || !titleEl || !metaEl || !bodyEl || !item) return;
+  state.learnActiveItem = item;
+  state.learnOpenerEl = openerEl || document.activeElement;
+  titleEl.textContent = item.title || "Storybox Learn Lesson";
+  metaEl.textContent = `${item.topicLabel || item.topic || "Learn"} · ${item.ageLabel || item.ageBand || ""}${
+    item.runtimeLabel ? ` · ${item.runtimeLabel}` : ""
+  }`;
+
+  const videoUrl = sanitizeLearnHttpsUrl(item.videoUrl);
+  const captionsUrl = sanitizeLearnHttpsUrl(item.captionsUrl);
+  const deliverableUrl = sanitizeLearnHttpsUrl(item.deliverableUrl);
+  let canPlayInlineVideo = false;
+  if (videoUrl) {
+    try {
+      canPlayInlineVideo = new URL(videoUrl).origin === window.location.origin;
+    } catch {
+      canPlayInlineVideo = false;
+    }
+  }
+  let captionsIsVtt = false;
+  if (captionsUrl) {
+    try {
+      captionsIsVtt = new URL(captionsUrl).pathname.toLowerCase().endsWith(".vtt");
+    } catch {
+      captionsIsVtt = false;
+    }
+  }
+  const standardsHtml = (item.standardsAlignments || [])
+    .map((entry) => {
+      const safeUrl = sanitizeLearnHttpsUrl(entry.sourceUrl);
+      const nameHtml = safeUrl
+        ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+            entry.frameworkName
+          )}</a>`
+        : escapeHtml(entry.frameworkName);
+      return `<li><strong>${nameHtml}${entry.code ? ` (${escapeHtml(entry.code)})` : ""}:</strong> ${escapeHtml(
+        entry.description
+      )}</li>`;
+    })
+    .join("");
+  const sourcesHtml = (item.sourceNotes || [])
+    .map((note) => {
+      const safeUrl = sanitizeLearnHttpsUrl(note.url);
+      const linkHtml = safeUrl
+        ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+            note.title
+          )}</a>`
+        : escapeHtml(note.title);
+      return `<li>${linkHtml} — ${escapeHtml(note.organization)}${
+        note.note ? ` (${escapeHtml(note.note)})` : ""
+      }</li>`;
+    })
+    .join("");
+  const criteriaHtml = (item.qualityReview?.criteria || [])
+    .map((label) => `<li>✓ ${escapeHtml(label)}</li>`)
+    .join("");
+  const guide = item.parentGuide || {};
+  const offline = item.offlineCompanion || null;
+
+  bodyEl.innerHTML = `
+    <div class="learn-detail-media">
+      ${
+        canPlayInlineVideo
+          ? `<video controls playsinline preload="metadata"${
+              item.thumbnailUrl ? ` poster="${escapeHtml(item.thumbnailUrl)}"` : ""
+            }>
+              <source src="${escapeHtml(videoUrl)}" type="video/mp4">
+              ${
+                captionsIsVtt
+                  ? `<track kind="captions" src="${escapeHtml(captionsUrl)}" srclang="en" label="English captions" default>`
+                  : ""
+              }
+            </video>`
+          : item.thumbnailUrl
+            ? `<div class="learn-card-thumb"><img src="${escapeHtml(item.thumbnailUrl)}" alt="${escapeHtml(item.title || "Lesson artwork")}"></div>`
+            : ""
+      }
+      <div class="learn-detail-links">
+        ${
+          videoUrl
+            ? `<a class="${canPlayInlineVideo ? "secondary-button" : "primary-button"} compact button-link" href="${escapeHtml(
+                videoUrl
+              )}" target="_blank" rel="noopener noreferrer">${canPlayInlineVideo ? "Open video" : "Watch video"}</a>`
+            : ""
+        }
+        ${
+          captionsUrl
+            ? `<a class="quiet-button compact button-link" href="${escapeHtml(
+                captionsUrl
+              )}" target="_blank" rel="noopener noreferrer">Captions</a>`
+            : ""
+        }
+        ${
+          deliverableUrl
+            ? `<a class="secondary-button compact button-link" href="${escapeHtml(
+                deliverableUrl
+              )}" target="_blank" rel="noopener noreferrer">Open companion file</a>`
+            : ""
+        }
+      </div>
+    </div>
+
+    <div class="learn-detail-goal">
+      <strong>Learning goal</strong>
+      <p>${escapeHtml(item.learningGoal || "")}</p>
+    </div>
+
+    ${
+      offline
+        ? `<section class="learn-offline-card" aria-label="Take it offline paper companion">
+            <div class="learn-offline-header">
+              <div>
+                <p class="eyebrow">Screen-free paper companion</p>
+                <h3>Take it offline: ${escapeHtml(offline.title)}</h3>
+              </div>
+              <button type="button" class="primary-button compact" id="learn-print-offline-btn">Print “Take it offline” page</button>
+            </div>
+            <p>${escapeHtml(offline.activity)}</p>
+            <div class="learn-offline-cols">
+              <div>
+                <strong>Simple materials</strong>
+                <ul>${(offline.materials || []).map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>
+              </div>
+              <div>
+                <strong>Talk &amp; wonder together</strong>
+                <ul>${(offline.prompts || []).map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>
+              </div>
+            </div>
+            ${
+              offline.drawingPrompt
+                ? `<p class="learn-offline-draw"><strong>Observation / drawing prompt:</strong> ${escapeHtml(
+                    offline.drawingPrompt
+                  )}</p>`
+                : ""
+            }
+          </section>`
+        : ""
+    }
+
+    <section class="learn-detail-section">
+      <h3>Parent guide</h3>
+      <p><strong>Why it matters:</strong> ${escapeHtml(guide.whyItMatters || "")}</p>
+      ${
+        Array.isArray(guide.talkAbout) && guide.talkAbout.length
+          ? `<p><strong>Talk about:</strong></p><ul>${guide.talkAbout
+              .map((p) => `<li>${escapeHtml(p)}</li>`)
+              .join("")}</ul>`
+          : ""
+      }
+      <p><strong>Try together:</strong> ${escapeHtml(guide.tryTogether || "")}</p>
+    </section>
+
+    <details class="learn-detail-transcript">
+      <summary>Read complete transcript</summary>
+      <pre class="editorial-preserve-lines">${escapeHtml(item.transcript || "")}</pre>
+    </details>
+
+    <section class="learn-detail-section">
+      <h3>Standards alignment &amp; source notes</h3>
+      <ul class="learn-standards-list">${standardsHtml}</ul>
+      ${sourcesHtml ? `<p><strong>Sources</strong></p><ul class="learn-sources-list">${sourcesHtml}</ul>` : ""}
+      <p class="learn-disclaimer">${escapeHtml(state.learnCatalog?.standardsDisclaimer || "")}</p>
+    </section>
+
+    <section class="learn-detail-section">
+      <h3>Storybox Quality Review passed${
+        item.qualityReview?.total ? ` (${escapeHtml(String(item.qualityReview.total))}/35)` : ""
+      }</h3>
+      <ul class="learn-criteria-list">${criteriaHtml}</ul>
+    </section>
+  `;
+
+  $("#learn-print-offline-btn")?.addEventListener("click", () => printLearnOfflineCompanion(item));
+  setBackgroundInert(true);
+  modal.classList.remove("hidden");
+  modal.removeEventListener("keydown", handleLearnModalTabTrap);
+  modal.addEventListener("keydown", handleLearnModalTabTrap);
+  document.body.style.overflow = "hidden";
+  $("#close-learn-detail")?.focus();
+}
+
+function renderLearnCatalog() {
+  const catalog = state.learnCatalog;
+  const topicWrap = $("#learn-topic-filters");
+  const ageWrap = $("#learn-age-filters");
+  const grid = $("#learn-catalog-grid");
+  const statusEl = $("#learn-status");
+  const pathsEl = $("#learn-math-paths");
+  const criteriaEl = $("#learn-criteria-list");
+  const disclaimerEl = $("#learn-standards-disclaimer");
+  if (!catalog || !topicWrap || !ageWrap || !grid || !statusEl) return;
+
+  const topics = catalog.topics || {};
+  const ageBands = catalog.ageBands || {};
+  topicWrap.innerHTML = [
+    `<button type="button" class="learn-pill${state.learnTopicFilter === "all" ? " active" : ""}" data-learn-topic="all" aria-pressed="${state.learnTopicFilter === "all"}">All topics</button>`,
+    ...Object.entries(topics).map(
+      ([id, info]) =>
+        `<button type="button" class="learn-pill${state.learnTopicFilter === id ? " active" : ""}" data-learn-topic="${escapeHtml(
+          id
+        )}" aria-pressed="${state.learnTopicFilter === id}">${escapeHtml(info.label)}</button>`
+    ),
+  ].join("");
+
+  ageWrap.innerHTML = [
+    `<button type="button" class="learn-pill${state.learnAgeFilter === "all" ? " active" : ""}" data-learn-age="all" aria-pressed="${state.learnAgeFilter === "all"}">All ages</button>`,
+    ...Object.entries(ageBands).map(
+      ([id, label]) =>
+        `<button type="button" class="learn-pill${state.learnAgeFilter === id ? " active" : ""}" data-learn-age="${escapeHtml(
+          id
+        )}" aria-pressed="${state.learnAgeFilter === id}">${escapeHtml(label)}</button>`
+    ),
+  ].join("");
+
+  topicWrap.querySelectorAll("[data-learn-topic]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.learnTopicFilter = btn.dataset.learnTopic || "all";
+      renderLearnCatalog();
+    });
+  });
+  ageWrap.querySelectorAll("[data-learn-age]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.learnAgeFilter = btn.dataset.learnAge || "all";
+      renderLearnCatalog();
+    });
+  });
+
+  const allItems = Array.isArray(catalog.items) ? catalog.items : [];
+  const filtered = allItems.filter((item) => {
+    if (state.learnTopicFilter !== "all" && item.topic !== state.learnTopicFilter) return false;
+    if (state.learnAgeFilter !== "all" && item.ageBand !== state.learnAgeFilter) return false;
+    return true;
+  });
+
+  if (!filtered.length) {
+    statusEl.textContent = allItems.length
+      ? "No published Learn pieces match this filter yet."
+      : "First human-reviewed Learn episodes are in editorial review.";
+    grid.innerHTML = `<div class="learn-empty-card">
+      <h3>${allItems.length ? "Nothing in this filter yet" : "Human-reviewed library launching"}</h3>
+      <p>${
+        allItems.length
+          ? "Try choosing All topics or All ages to see every published lesson."
+          : "Every piece in Storybox Learn passes our 7-part quality bar, standards alignment, transcript check, and printable Take it offline companion review before it publishes here."
+      }</p>
+    </div>`;
+  } else {
+    statusEl.textContent = `${filtered.length} published ${filtered.length === 1 ? "piece" : "pieces"}`;
+    grid.innerHTML = filtered
+      .map((item) => {
+        const thumb = item.thumbnailUrl
+          ? `<img src="${escapeHtml(item.thumbnailUrl)}" alt="${escapeHtml(item.title)}" loading="lazy">`
+          : `<div class="learn-card-placeholder" aria-hidden="true">${escapeHtml(
+              (item.title || "S").slice(0, 1).toUpperCase()
+            )}</div>`;
+        return `<article class="learn-card">
+          <div class="learn-card-thumb">${thumb}</div>
+          <div class="learn-card-body">
+            <div class="learn-card-meta">
+              <span class="learn-badge">${escapeHtml(item.topicLabel || item.topic)}</span>
+              <span>${escapeHtml(item.ageLabel || item.ageBand)}</span>
+              ${item.runtimeLabel ? `<span>${escapeHtml(item.runtimeLabel)}</span>` : ""}
+            </div>
+            <h3>${escapeHtml(item.title)}</h3>
+            ${item.hook ? `<p class="learn-card-hook">${escapeHtml(item.hook)}</p>` : ""}
+            <p class="learn-card-goal"><strong>Learning goal:</strong> ${escapeHtml(item.learningGoal || "")}</p>
+            <div class="learn-card-footer">
+              <span class="learn-quality-pill">✓ Quality reviewed · Printable companion</span>
+              <button type="button" class="primary-button compact" data-learn-open="${escapeHtml(item.id)}">Open lesson</button>
+            </div>
+          </div>
+        </article>`;
+      })
+      .join("");
+    grid.querySelectorAll("[data-learn-open]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = filtered.find((entry) => entry.id === btn.dataset.learnOpen);
+        if (target) openLearnDetailModal(target, btn);
+      });
+    });
+  }
+
+  if (pathsEl) {
+    pathsEl.innerHTML = (catalog.mathPaths || [])
+      .map((path) => {
+        const count = allItems.filter(
+          (item) => item.topic === "math" && item.ageBand === path.ageBand
+        ).length;
+        return `<article class="learn-path-card">
+          <div class="learn-path-meta">
+            <span class="learn-badge">${escapeHtml(path.ageLabel)}</span>
+            <span>${count ? `${count} published` : "In studio"}</span>
+          </div>
+          <h3>${escapeHtml(path.focus)}</h3>
+          <p>${escapeHtml(path.summary)}</p>
+          <p class="learn-path-frameworks">${escapeHtml((path.frameworks || []).join(" · "))}</p>
+          <button type="button" class="quiet-button compact" data-learn-path-age="${escapeHtml(path.ageBand)}">Filter ${escapeHtml(path.ageLabel)} math</button>
+        </article>`;
+      })
+      .join("");
+    pathsEl.querySelectorAll("[data-learn-path-age]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.learnTopicFilter = "math";
+        state.learnAgeFilter = btn.dataset.learnPathAge || "all";
+        renderLearnCatalog();
+        $("#view-learn")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+  }
+
+  if (criteriaEl) {
+    criteriaEl.innerHTML = (catalog.qualityCriteria || [])
+      .map((label) => `<li>✓ ${escapeHtml(label)}</li>`)
+      .join("");
+  }
+  if (disclaimerEl) {
+    disclaimerEl.textContent = catalog.standardsDisclaimer || "";
+  }
+}
+
+async function loadLearnCatalog({ force = false } = {}) {
+  const statusEl = $("#learn-status");
+  if (!statusEl) return;
+  if (state.learnCatalog && !force) {
+    renderLearnCatalog();
+    return;
+  }
+  const requestId = ++state.learnRequestId;
+  setStatus(statusEl, "Loading Storybox Learn…", true);
+  try {
+    const response = await fetch("/api/learn");
+    const data = await response.json().catch(() => ({}));
+    if (requestId !== state.learnRequestId) return;
+    if (!response.ok) throw new Error(data.error || "Could not load Storybox Learn.");
+    state.learnCatalog = data;
+    setStatus(statusEl, "", false);
+    renderLearnCatalog();
+  } catch (err) {
+    if (requestId !== state.learnRequestId) return;
+    setStatus(statusEl, err.message || "Could not load Storybox Learn.", false);
+  }
+}
+
+$("#learn-refresh-btn")?.addEventListener("click", () => {
+  state.learnCatalog = null;
+  loadLearnCatalog({ force: true });
+});
+$("#close-learn-detail")?.addEventListener("click", closeLearnDetailModal);
+$("#learn-detail-modal")?.addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) closeLearnDetailModal();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.learnActiveItem) {
+    closeLearnDetailModal();
+  }
+});
+
+document.querySelectorAll("[data-editorial-filter]").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    state.editorialInboxFilter = tab.dataset.editorialFilter || "inbox";
+    state.editorialInbox = null;
+    loadEditorialInbox({ force: true });
+  });
+  tab.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    const tabs = [...document.querySelectorAll("[data-editorial-filter]")];
+    const currentIndex = tabs.indexOf(tab);
+    if (currentIndex < 0) return;
+    event.preventDefault();
+    const direction = event.key === "ArrowRight" ? 1 : -1;
+    const next = tabs[(currentIndex + direction + tabs.length) % tabs.length];
+    next?.focus();
+    next?.click();
+  });
+});
 
 async function loadAdminFunnelDashboard() {
   const grid = $("#admin-funnel-grid");
@@ -4821,6 +7646,37 @@ async function loadAdminFunnelDashboard() {
           )
           .join("")
       : '<tr><td colspan="6">No post-launch funnel data yet.</td></tr>';
+    const notesList = $("#admin-feedback-notes");
+    if (notesList) {
+      const notes = Array.isArray(data.feedbackNotes) ? data.feedbackNotes : [];
+      notesList.innerHTML = notes.length
+        ? notes
+            .slice(0, 20)
+            .map((item) => {
+              const badge =
+                item.sentiment === "positive"
+                  ? "👍 Loved it"
+                  : item.sentiment === "negative"
+                    ? "👎 Needs work"
+                    : "Note";
+              const pillClass =
+                item.sentiment === "positive"
+                  ? "positive"
+                  : item.sentiment === "negative"
+                    ? "negative"
+                    : "";
+              const when = item.createdAt ? new Date(item.createdAt).toLocaleDateString() : "";
+              return `<li class="admin-feedback-note-item">
+                <div class="admin-feedback-note-meta">
+                  <span class="admin-feedback-pill ${pillClass}">${escapeHtml(badge)}</span>
+                  ${when ? `<time>${escapeHtml(when)}</time>` : ""}
+                </div>
+                <p>${escapeHtml(item.note || "")}</p>
+              </li>`;
+            })
+            .join("")
+        : '<li class="admin-feedback-note-empty">No parent feedback notes yet.</li>';
+    }
     if (period) {
       period.textContent = data.trackingStartedAt
         ? `Unique conversion tracking since ${new Date(data.trackingStartedAt).toLocaleDateString()}. Anonymous IDs are hashed server-side; no names or child data are collected.`
@@ -6024,12 +8880,19 @@ async function renderStoryCircleStep() {
       art.className = `story-circle-place-art story-circle-place-${place.tone}`;
       art.setAttribute("aria-hidden", "true");
       art.textContent = place.symbol;
+      card.append(art);
+      if (place.inquiryTag) {
+        const tag = document.createElement("span");
+        tag.className = "story-circle-inquiry-tag";
+        tag.textContent = place.inquiryTag;
+        card.append(tag);
+      }
       const title = document.createElement("strong");
       title.textContent = place.title;
       const caption = document.createElement("span");
       caption.className = "story-circle-card-caption";
       caption.textContent = place.caption;
-      card.append(art, title, caption);
+      card.append(title, caption);
       if (selected) {
         const check = document.createElement("span");
         check.className = "story-circle-check";
@@ -6062,12 +8925,19 @@ async function renderStoryCircleStep() {
       badge.className = "story-circle-card-badge";
       badge.setAttribute("aria-hidden", "true");
       badge.textContent = quest.badge;
+      card.append(badge);
+      if (quest.inquiryTag) {
+        const tag = document.createElement("span");
+        tag.className = "story-circle-inquiry-tag";
+        tag.textContent = quest.inquiryTag;
+        card.append(tag);
+      }
       const title = document.createElement("strong");
       title.textContent = quest.title;
       const caption = document.createElement("span");
       caption.className = "story-circle-card-caption";
       caption.textContent = quest.caption;
-      card.append(badge, title, caption);
+      card.append(title, caption);
       if (selected) {
         const check = document.createElement("span");
         check.className = "story-circle-check";
@@ -6225,6 +9095,7 @@ async function initialize() {
     await renderLibrary();
   }
   const params = new URLSearchParams(window.location.search);
+  initParentInviteControl();
   if (params.has("signed_in")) {
     history.replaceState({}, "", window.location.pathname);
     showView("library");
@@ -6233,6 +9104,8 @@ async function initialize() {
     showView("library");
     $("#library-description").textContent =
       "Parent sign-in did not finish. Please try Parent sign in again.";
+  } else {
+    applyLandingPresetParams(window.location.search);
   }
 }
 
@@ -6256,6 +9129,82 @@ async function resizeBlobToPortraitDataUrl(blob, maxDim = 384) {
   } catch {
     return "";
   }
+}
+
+async function extractDominantWatercolorPalette(blob) {
+  if (!blob || typeof createImageBitmap !== "function" || typeof document === "undefined") return "";
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const width = 24;
+    const height = 14;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) {
+      bitmap.close?.();
+      return "";
+    }
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close?.();
+    const { data } = ctx.getImageData(0, 0, width, height);
+    const buckets = new Map();
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 128) continue;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const qr = Math.min(240, Math.round(r / 32) * 32);
+      const qg = Math.min(240, Math.round(g / 32) * 32);
+      const qb = Math.min(240, Math.round(b / 32) * 32);
+      const key = `${qr},${qg},${qb}`;
+      const existing = buckets.get(key) || { count: 0, r: 0, g: 0, b: 0 };
+      existing.count += 1;
+      existing.r += r;
+      existing.g += g;
+      existing.b += b;
+      buckets.set(key, existing);
+    }
+    const ranked = [...buckets.values()]
+      .map((entry) => ({
+        count: entry.count,
+        r: Math.round(entry.r / entry.count),
+        g: Math.round(entry.g / entry.count),
+        b: Math.round(entry.b / entry.count),
+      }))
+      .sort((a, b) => b.count - a.count);
+    const chosen = [];
+    for (const candidate of ranked) {
+      const tooClose = chosen.some(
+        (c) => Math.hypot(c.r - candidate.r, c.g - candidate.g, c.b - candidate.b) < 48
+      );
+      if (tooClose) continue;
+      chosen.push(candidate);
+      if (chosen.length >= 4) break;
+    }
+    return chosen
+      .map(
+        (c) =>
+          `#${[c.r, c.g, c.b].map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, "0")).join("")}`
+      )
+      .join(", ");
+  } catch {
+    return "";
+  }
+}
+
+async function buildStyleAnchorFromBlob(blob, spreadIndex = 0) {
+  if (!blob) return null;
+  const [imageDataUrl, paletteHint] = await Promise.all([
+    resizeBlobToPortraitDataUrl(blob, 512),
+    extractDominantWatercolorPalette(blob),
+  ]);
+  if (!imageDataUrl) return null;
+  return {
+    spread_index: spreadIndex,
+    image_data_url: imageDataUrl,
+    ...(paletteHint ? { palette_hint: paletteHint } : {}),
+  };
 }
 
 async function collectStoryCharacterReferences(story) {
@@ -6457,6 +9406,8 @@ function resetPlaylistAudioSource() {
     URL.revokeObjectURL(playlistState.currentUrl);
     playlistState.currentUrl = null;
   }
+  playlistState.currentStoryId = null;
+  playlistState.currentVoiceSource = null;
   playlistState.playing = false;
 }
 
@@ -6523,7 +9474,7 @@ function renderPlaylistQueueList() {
   const stories = getVisibleStories();
   const currentId = playlistState.queueIds[playlistState.currentIndex];
   const validQueue = playlistState.queueIds
-    .map((id) => stories.find((s) => s.id === id && s.hasAudio))
+    .map((id) => stories.find((s) => s.id === id && storyHasPlayableAudio(s)))
     .filter(Boolean);
   playlistState.queueIds = validQueue.map((s) => s.id);
   if (currentId) {
@@ -6599,7 +9550,7 @@ function toggleStoryInPlaylist(storyId, stories) {
 function syncBedtimePlaylistPanel(stories) {
   const panel = $("#bedtime-playlist-panel");
   if (!panel) return;
-  const audioStories = (stories || []).filter((s) => s.hasAudio);
+  const audioStories = (stories || []).filter((s) => storyHasPlayableAudio(s));
   if (!audioStories.length) {
     panel.classList.add("hidden");
     return;
@@ -6640,7 +9591,25 @@ async function playPlaylistIndex(index) {
   const clamped = ((index % playlistState.queueIds.length) + playlistState.queueIds.length) % playlistState.queueIds.length;
   playlistState.currentIndex = clamped;
   const storyId = playlistState.queueIds[clamped];
-  const blob = await getStoryAudio(storyId).catch(() => null);
+  const familyApi = getFamilyVoiceApi();
+  const preferredVoice = familyApi ? familyApi.getStoryVoicePreference(storyId) : "";
+  const [aiBlob, familyRecord] = await Promise.all([
+    getStoryAudio(storyId).catch(() => null),
+    familyApi ? familyApi.getFamilyVoice(storyId).catch(() => null) : Promise.resolve(null),
+  ]);
+  const voiceChoice = familyApi
+    ? familyApi.resolveVoiceSource({
+        preferred: preferredVoice,
+        hasAiAudio: Boolean(aiBlob),
+        hasFamilyAudio: Boolean(familyRecord?.blob),
+      })
+    : { active: aiBlob ? "ai" : null };
+  const blob =
+    voiceChoice.active === "family"
+      ? familyRecord?.blob || null
+      : voiceChoice.active === "ai"
+        ? aiBlob
+        : null;
   if (!blob) {
     const metaEl = $("#playlist-meta");
     if (playlistState.queueIds.length > 1) {
@@ -6660,6 +9629,8 @@ async function playPlaylistIndex(index) {
   }
   const url = URL.createObjectURL(blob);
   playlistState.currentUrl = url;
+  playlistState.currentStoryId = storyId;
+  playlistState.currentVoiceSource = voiceChoice.active;
   audio.src = url;
   audio.volume = 1;
   try {
@@ -6686,7 +9657,13 @@ $("#playlist-play-btn")?.addEventListener("click", async () => {
     updatePlaylistTransportUi();
     return;
   }
-  if (playlistState.currentUrl && audio.src) {
+  const currentId = playlistState.queueIds[playlistState.currentIndex];
+  const familyApi = getFamilyVoiceApi();
+  const preferredVoice = familyApi && currentId ? familyApi.getStoryVoicePreference(currentId) : "";
+  const voiceMatchesLoaded =
+    playlistState.currentStoryId === currentId &&
+    (!preferredVoice || preferredVoice === playlistState.currentVoiceSource);
+  if (playlistState.currentUrl && audio.src && voiceMatchesLoaded) {
     audio.volume = 1;
     try {
       await audio.play();
@@ -6711,4 +9688,155 @@ $("#playlist-sleep-timer")?.addEventListener("change", (event) => {
   startPlaylistSleepTimer(event.target.value);
 });
 
+if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
+  navigator.serviceWorker.getRegistrations().then((regs) => regs.forEach((r) => r.unregister())).catch(() => {});
+}
+if (typeof caches !== "undefined" && typeof caches.keys === "function") {
+  caches.keys().then((keys) => keys.filter((k) => k.startsWith("storybox-shell-")).forEach((k) => caches.delete(k))).catch(() => {});
+}
+
+function setupFamilyVoiceControls() {
+  const api = getFamilyVoiceApi();
+  if (!api) return;
+
+  $("#preview-voice-ai")?.addEventListener("click", () => {
+    if (!state.currentStory || !previewAudioState.aiBlob) return;
+    api.setStoryVoicePreference(state.currentStory.id, api.VOICE_SOURCES.AI);
+    syncPreviewVoicePlayback(state.currentStory);
+  });
+
+  $("#preview-voice-family")?.addEventListener("click", () => {
+    if (!state.currentStory || !previewAudioState.familyRecord?.blob) return;
+    api.setStoryVoicePreference(state.currentStory.id, api.VOICE_SOURCES.FAMILY);
+    syncPreviewVoicePlayback(state.currentStory);
+  });
+
+  const startRecordingFlow = async () => {
+    const story = state.currentStory;
+    if (!story?.approved) {
+      setStatus($("#family-voice-status"), "Approve this story first before recording your voice.");
+      return;
+    }
+    if (!api.isRecordingSupported()) {
+      renderFamilyVoicePanel(story);
+      return;
+    }
+    clearFamilyVoiceDraft();
+    setStatus($("#family-voice-status"), "");
+    if (!familyRecorderUi.controller) {
+      familyRecorderUi.controller = api.createRecorderController({
+        onStateChange: () => renderFamilyVoicePanel(state.currentStory),
+        onTick: (seconds) => {
+          const timerEl = $("#family-voice-timer");
+          if (timerEl) timerEl.textContent = api.formatRecordingTimer(seconds);
+        },
+        onComplete: ({ blob, durationSeconds, mimeType }) => {
+          const current = state.currentStory;
+          if (!current?.id) return;
+          clearFamilyVoiceDraft();
+          familyRecorderUi.draftBlob = blob;
+          familyRecorderUi.draftDuration = durationSeconds;
+          familyRecorderUi.draftMimeType = mimeType;
+          familyRecorderUi.draftStoryId = current.id;
+          familyRecorderUi.draftUrl = URL.createObjectURL(blob);
+          const draftPlayer = $("#family-voice-draft-player");
+          if (draftPlayer) {
+            draftPlayer.src = familyRecorderUi.draftUrl;
+            draftPlayer.load();
+          }
+          const noteEl = $("#family-voice-draft-note");
+          if (noteEl) {
+            noteEl.textContent = `Take ready (${api.formatRecordingTimer(durationSeconds)}). Listen back, then save privately on this device.`;
+          }
+          renderFamilyVoicePanel(current);
+        },
+        onError: (_error, message) => {
+          setStatus($("#family-voice-status"), message);
+          renderFamilyVoicePanel(state.currentStory);
+        },
+      });
+    }
+    await familyRecorderUi.controller.start();
+  };
+
+  $("#family-voice-record-btn")?.addEventListener("click", startRecordingFlow);
+  $("#family-voice-rerecord-btn")?.addEventListener("click", startRecordingFlow);
+  $("#family-voice-replace-btn")?.addEventListener("click", startRecordingFlow);
+
+  $("#family-voice-pause-btn")?.addEventListener("click", () => {
+    const controller = familyRecorderUi.controller;
+    if (!controller) return;
+    const recState = controller.getState();
+    if (recState.status === "recording") controller.pause();
+    else if (recState.status === "paused") controller.resume();
+  });
+
+  $("#family-voice-stop-btn")?.addEventListener("click", () => {
+    familyRecorderUi.controller?.stop();
+  });
+
+  $("#family-voice-cancel-btn")?.addEventListener("click", () => {
+    cancelFamilyVoiceRecording();
+    setStatus($("#family-voice-status"), "Recording cancelled.");
+    renderFamilyVoicePanel(state.currentStory);
+  });
+
+  $("#family-voice-discard-btn")?.addEventListener("click", () => {
+    clearFamilyVoiceDraft();
+    setStatus($("#family-voice-status"), "Take discarded.");
+    renderFamilyVoicePanel(state.currentStory);
+  });
+
+  $("#family-voice-save-btn")?.addEventListener("click", async () => {
+    const story = state.currentStory;
+    if (!story?.id || !familyRecorderUi.draftBlob || familyRecorderUi.draftStoryId !== story.id) return;
+    const saveBtn = $("#family-voice-save-btn");
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const readerLabel = api.sanitizeReaderLabel($("#family-voice-reader")?.value || "");
+      const saved = await api.saveFamilyVoice(story.id, {
+        blob: familyRecorderUi.draftBlob,
+        durationSeconds: familyRecorderUi.draftDuration,
+        mimeType: familyRecorderUi.draftMimeType,
+        readerLabel,
+      });
+      previewAudioState.familyRecord = saved;
+      api.setStoryVoicePreference(story.id, api.VOICE_SOURCES.FAMILY);
+      clearFamilyVoiceDraft();
+      syncPreviewVoicePlayback(story);
+      renderFamilyVoicePanel(story);
+      setStatus(
+        $("#family-voice-status"),
+        "Saved privately on this device. Switch between AI narrator and Family voice anytime."
+      );
+    } catch {
+      setStatus($("#family-voice-status"), "Could not save your recording on this device. Please try again.");
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  });
+
+  $("#family-voice-delete-btn")?.addEventListener("click", async () => {
+    const story = state.currentStory;
+    if (!story?.id) return;
+    const deleteBtn = $("#family-voice-delete-btn");
+    if (deleteBtn) deleteBtn.disabled = true;
+    try {
+      await api.deleteFamilyVoice(story.id);
+      api.setStoryVoicePreference(story.id, "");
+      previewAudioState.familyRecord = null;
+      syncPreviewVoicePlayback(story);
+      renderFamilyVoicePanel(story);
+      setStatus($("#family-voice-status"), "Family voice recording deleted from this device.");
+    } catch {
+      setStatus($("#family-voice-status"), "Could not delete the family voice recording. Please try again.");
+    } finally {
+      if (deleteBtn) deleteBtn.disabled = false;
+    }
+  });
+
+  renderFamilyVoicePanel(state.currentStory);
+}
+
+setupFamilyVoiceControls();
 initialize();

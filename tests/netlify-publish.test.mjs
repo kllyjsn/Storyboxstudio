@@ -15,13 +15,13 @@ test("Netlify publishes no staff proof or uncleared concept artwork", () => {
   execFileSync(process.execPath, ["scripts/build_netlify.mjs"], { cwd: fileURLToPath(root) });
   const published = readdirSync(new URL("netlify-dist/", root), { recursive: true }).sort();
   assert.deepEqual(published, [
-    "app.js", "book-reader.js", "cinema-engine.js", "index.html", "print-book.css",
+    "app.js", "book-reader.js", "cinema-engine.js", "family-voice.js", "index.html", "print-book.css",
     "privacy.html", "story-circle.js", "styles.css", "terms.html",
   ]);
   assert.match(read("netlify-dist/index.html"), /<script src="\/cinema-engine\.js" defer><\/script>/);
   assert.equal(read("netlify-dist/cinema-engine.js"), read("static/cinema-engine.js"));
   const index = read("netlify-dist/index.html");
-  for (const script of ["book-reader.js", "story-circle.js"]) {
+  for (const script of ["book-reader.js", "family-voice.js", "story-circle.js"]) {
     assert.ok(index.includes(`<script src="/${script}" defer></script>`));
     assert.equal(read(`netlify-dist/${script}`), read(`static/${script}`));
   }

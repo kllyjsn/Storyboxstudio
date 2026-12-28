@@ -5,6 +5,7 @@
 [functions]
   directory = "netlify/functions"
   node_bundler = "esbuild"
+  included_files = ["data/editorial-inbox/**"]
 
 [[redirects]]
   from = "/privacy"
@@ -22,5 +23,5 @@
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"
     Referrer-Policy = "strict-origin-when-cross-origin"
-    Permissions-Policy = "camera=(), geolocation=(), microphone=()"
+    Permissions-Policy = "camera=(), geolocation=(), microphone=(self)"
     Content-Security-Policy = "default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'"

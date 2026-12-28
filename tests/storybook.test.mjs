@@ -2,16 +2,39 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { createHash } from "node:crypto";
 import {
   ALLOWED_AGES,
+  ALLOWED_LEARNING_FOCUSES,
   buildIllustrationPrompt,
+  buildStoryChapterPrompt,
   buildStoryPrompt,
   buildStorySpreads,
+  demoStory,
   issueApprovalToken,
+  normalizeLearningFocus,
+  openrouterIllustration,
   parseModelJsonObject,
+  sanitizeLearningGuide,
+  sanitizeStyleAnchorReference,
   storyDigest,
 } from "../netlify/lib/storybox.mjs";
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
+import {
+  computeEditorialCounts,
+  deleteEditorialInboxItem,
+  getEditorialFeedback,
+  getEditorialInboxThumbnail,
+  listEditorialInboxItems,
+  sanitizeArtProvenance,
+  sanitizeEditorialPatch,
+  sanitizeEditorialSubmission,
+  sanitizeHttpsUrl,
+  updateEditorialInboxItem,
+  upsertEditorialInboxItem,
+  validateEditorialApproval,
+  verifyDirectorBearerToken,
+} from "../netlify/lib/editorial-inbox.mjs";
 import {
   MOVIE_CLIP_DURATION_SECONDS,
   MOVIE_MODEL,
@@ -33,10 +56,15 @@ import illustrateChapter from "../netlify/functions/illustrate-chapter.mjs";
 import narrateStory from "../netlify/functions/narrate.mjs";
 import pilotMetrics, {
   ALLOWED_PILOT_EVENTS,
+  MAX_FEEDBACK_NOTE_LENGTH,
+  containsFeedbackPii,
   conversionRate,
   hashVisitorId,
+  normalizeFeedbackSentiment,
   readDashboardData,
+  recordFeedbackNote,
   recordMetricEvent,
+  sanitizeFeedbackNote,
 } from "../netlify/functions/pilot-metrics.mjs";
 
 test("one-to-two-year-old stories use toddler-safe rhythm and simple language guidance", () => {
@@ -54,6 +82,677 @@ test("one-to-two-year-old stories use toddler-safe rhythm and simple language gu
   assert.match(prompt, /simple concrete words and sentences under 10 words/);
   assert.match(prompt, /Repeat one warm refrain/);
   assert.match(prompt, /Avoid suspense, separation, villains/);
+});
+
+test("editorial inbox accepts broad educational content from birth onward and sanitizes delivery metadata", () => {
+  const item = sanitizeEditorialSubmission({
+    id: "math-patterns-001",
+    title: "  The   Pattern Parade\u0000 ",
+    contentType: "math-adventure",
+    ageBand: "0-12m",
+    learningGoal: "Notice repeating sound and color patterns.",
+    qualityScore: 94,
+    qualityRubric: "Story craft 24/25; learning clarity 24/25; visual continuity 23/25; accessibility 23/25.",
+    hook: "A calm first pattern film for babies and parents.",
+    videoUrl: "https://cdn.example.com/pattern-parade.mp4",
+    sessionUrl: "https://app.devin.ai/sessions/director-run",
+    status: "published",
+  });
+  assert.equal(item.id, "math-patterns-001");
+  assert.equal(item.title, "The Pattern Parade");
+  assert.equal(item.contentType, "math-adventure");
+  assert.equal(item.ageBand, "0-12m");
+  assert.equal(item.qualityScore, 94);
+  assert.match(item.qualityRubric, /learning clarity/);
+  assert.equal(item.status, "inbox");
+  const unscored = sanitizeEditorialSubmission(
+    {
+      id: item.id,
+      title: item.title,
+      qualityRubric: item.qualityRubric,
+      qualityScore: null,
+    },
+    { ...item, qualityScore: null }
+  );
+  assert.equal(unscored.qualityScore, null);
+  assert.equal(sanitizeHttpsUrl("javascript:alert(1)"), "");
+  assert.throws(
+    () => sanitizeEditorialSubmission({ title: "Unaged lesson" }),
+    /valid age band/
+  );
+  assert.throws(
+    () => sanitizeEditorialSubmission({ title: "Unsafe", videoUrl: "http://example.com/video.mp4" }),
+    /https/
+  );
+
+  const revised = sanitizeEditorialPatch(
+    { status: "revisions", rating: 3, editorNote: "Slow down the middle section." },
+    item
+  );
+  assert.equal(revised.status, "revisions");
+  assert.equal(revised.rating, 3);
+  assert.equal(revised.editorNote, "Slow down the middle section.");
+  assert.throws(() => sanitizeEditorialPatch({ rating: 6 }, item), /between 1 and 5/);
+  assert.deepEqual(computeEditorialCounts([item, revised]), {
+    all: 2,
+    inbox: 1,
+    approved: 0,
+    revisions: 1,
+    published: 0,
+    archived: 0,
+  });
+});
+
+test("editorial thumbnails require provenance and stay out of list responses", async () => {
+  const records = new Map();
+  const store = {
+    async get(key) {
+      return structuredClone(records.get(key) ?? null);
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async delete(key) {
+      records.delete(key);
+    },
+  };
+  const tinyPng = `data:image/png;base64,${Buffer.from("thumbnail").toString("base64")}`;
+  const videoHash = "a".repeat(64);
+  const captionsHash = "b".repeat(64);
+  assert.equal(sanitizeArtProvenance({ model: "x", prompt: "", sourceRecord: "manifest.json" }), null);
+  await assert.rejects(
+    () =>
+      upsertEditorialInboxItem(
+        { id: "missing-provenance", title: "Missing provenance", ageBand: "6-7", thumbnailDataUrl: tinyPng },
+        { store }
+      ),
+    /requires provenance/
+  );
+  await upsertEditorialInboxItem(
+    {
+      id: "pattern-film",
+      title: "Pattern Film",
+      contentType: "story-film",
+      ageBand: "6-7",
+      learningGoal: "Notice repeating sound and visual patterns.",
+      qualityRubric: "Developmental fit 25/25; craft 25/25; safety 25/25; accessibility 25/25.",
+      thumbnailDataUrl: tinyPng,
+      artProvenance: {
+        model: "google/gemini-image",
+        prompt: "A calm watercolor pattern parade.",
+        sourceRecord: "factory/output/pattern-film/manifest.json",
+        contentHash: createHash("sha256").update(tinyPng).digest("hex"),
+        license: "original-storybox",
+        generationSettings: "Model defaults; 16:9 watercolor; no reference artist.",
+        rightsRecord: "factory/output/pattern-film/manifest.json",
+        containsChildPhoto: false,
+        livingArtistImitation: false,
+        thirdPartyFranchise: false,
+      },
+      sceneProvenance: {
+        model: "google/gemini-image",
+        prompt: "Series-wide original watercolor scene direction.",
+        sourceRecord: `https://cdn.example.com/scene-${"9".repeat(16)}.json`,
+        contentHash: "9".repeat(64),
+        license: "original-storybox",
+        generationSettings: "16:9 watercolor; no reference artist.",
+        rightsRecord: "factory/output/pattern-film/rights.json",
+        containsChildPhoto: false,
+        livingArtistImitation: false,
+        thirdPartyFranchise: false,
+      },
+      videoUrl: `https://cdn.example.com/pattern-${videoHash.slice(0, 16)}.mp4`,
+      captionsUrl: `https://cdn.example.com/pattern-${captionsHash.slice(0, 16)}.srt`,
+      mediaIntegrity: {
+        videoSha256: videoHash,
+        captionsSha256: captionsHash,
+      },
+    },
+    { store }
+  );
+  const listed = await listEditorialInboxItems({ store, gitItems: [] });
+  assert.equal(listed.items.length, 1);
+  assert.equal("thumbnailDataUrl" in listed.items[0], false);
+  assert.equal(listed.items[0].thumbnailUrl, "/api/editorial-inbox?thumbnail=pattern-film");
+  const thumbnail = await getEditorialInboxThumbnail("pattern-film", { store, gitItems: [] });
+  assert.equal(thumbnail.contentType, "image/png");
+  assert.equal(thumbnail.body.toString(), "thumbnail");
+
+  const reviewed = await updateEditorialInboxItem(
+    "pattern-film",
+    {
+      revisionId: listed.items[0].revisionId,
+      status: "approved",
+      rating: 5,
+      editorNote: "Ship it.",
+      trustClearances: { moderation: true, rights: true, provider: true },
+    },
+    { store, gitItems: [] }
+  );
+  assert.equal(reviewed.item.status, "approved");
+  assert.equal(reviewed.item.rating, 5);
+  await upsertEditorialInboxItem(
+    {
+      id: "pattern-film",
+      title: "Pattern Film, revised",
+      hook: "A clearer opening.",
+    },
+    { store, gitItems: [] }
+  );
+  const afterRevision = await listEditorialInboxItems({ store, gitItems: [] });
+  assert.equal(afterRevision.items[0].title, "Pattern Film, revised");
+  assert.equal(afterRevision.items[0].status, "inbox");
+  assert.equal(afterRevision.items[0].editorNote, "");
+  assert.match(afterRevision.items[0].videoUrl, new RegExp(videoHash.slice(0, 16)));
+  const captionsOnlyUpdate = sanitizeEditorialSubmission(
+    {
+      id: afterRevision.items[0].id,
+      title: afterRevision.items[0].title,
+      mediaIntegrity: { captionsSha256: "f".repeat(64) },
+    },
+    afterRevision.items[0]
+  );
+  assert.equal(captionsOnlyUpdate.mediaIntegrity.videoSha256, videoHash);
+  assert.equal(captionsOnlyUpdate.mediaIntegrity.captionsSha256, "f".repeat(64));
+  records.set(`deletion/pattern-film/${afterRevision.items[0].revisionId}`, {
+    revisionId: afterRevision.items[0].revisionId,
+    deletedAt: new Date().toISOString(),
+  });
+  assert.equal(await getEditorialInboxThumbnail("pattern-film", { store, gitItems: [] }), null);
+  assert.equal(await getEditorialFeedback("pattern-film", { store, gitItems: [] }), null);
+  assert.equal(
+    await updateEditorialInboxItem(
+      "pattern-film",
+      {
+        revisionId: afterRevision.items[0].revisionId,
+        status: "revisions",
+      },
+      { store, gitItems: [] }
+    ),
+    null
+  );
+
+  const capacityIds = Array.from({ length: 120 }, (_, index) => `existing-${index}`);
+  records.set("items-index", capacityIds);
+  capacityIds.forEach((id, index) => {
+    records.set(`item/${id}`, {
+      id,
+      title: `Existing ${index}`,
+      revisionId: `revision-${index}`,
+      createdAt: new Date(index).toISOString(),
+      updatedAt: new Date(index).toISOString(),
+    });
+  });
+  await assert.rejects(
+    () => upsertEditorialInboxItem({ id: "overflow", title: "Overflow", ageBand: "6-7" }, { store, gitItems: [] }),
+    /Inbox is full/
+  );
+  await assert.rejects(
+    () => upsertEditorialInboxItem({ id: "invalid", title: "" }, { store, gitItems: [] }),
+    /title is required/
+  );
+  await assert.rejects(
+    () => upsertEditorialInboxItem({ id: "replacement", title: "Replacement", ageBand: "6-7" }, { store, gitItems: [] }),
+    /Remove an archived/
+  );
+  records.set("review/existing-0/revision-0", {
+    revisionId: "revision-0",
+    status: "archived",
+  });
+  await assert.rejects(
+    () =>
+      deleteEditorialInboxItem("existing-0", {
+        revisionId: "stale-revision",
+        store,
+        gitItems: [],
+      }),
+    /newer Director revision/
+  );
+  await deleteEditorialInboxItem("existing-0", {
+    revisionId: "revision-0",
+    store,
+    gitItems: [],
+  });
+  assert.equal(records.has("item/existing-0"), true);
+  assert.equal(records.has("deletion/existing-0/revision-0"), true);
+  await assert.doesNotReject(() =>
+    upsertEditorialInboxItem({ id: "replacement", title: "Replacement", ageBand: "6-7" }, { store, gitItems: [] })
+  );
+  await assert.rejects(
+    () => upsertEditorialInboxItem({ id: "existing-0", title: "Reactivated", ageBand: "6-7" }, { store, gitItems: [] }),
+    /Inbox is full/
+  );
+});
+
+test("editorial approval requires inspectable deliverables and captions for films", () => {
+  const cleared = { moderation: true, rights: true, provider: true };
+  const videoHash = "c".repeat(64);
+  const captionsHash = "d".repeat(64);
+  const deliverableHash = "e".repeat(64);
+  const deliverableArtProvenance = {
+    model: "Storybox human editorial",
+    prompt: "Original diagrams and typography for this lesson.",
+    sourceRecord: "factory/lesson-visual-record.json",
+    contentHash: deliverableHash,
+    license: "original-storybox",
+    generationSettings: "Human-reviewed vector layout.",
+    rightsRecord: "factory/lesson-rights.json",
+    containsChildPhoto: false,
+    livingArtistImitation: false,
+    thirdPartyFranchise: false,
+  };
+  const sceneProvenance = {
+    model: "google/gemini-image",
+    prompt: "Original watercolor scenes.",
+    sourceRecord: `https://cdn.example.com/scene-${"8".repeat(16)}.json`,
+    contentHash: "8".repeat(64),
+    license: "original-storybox",
+    generationSettings: "16:9 watercolor; no artist imitation.",
+    rightsRecord: "factory/rights.json",
+    containsChildPhoto: false,
+    livingArtistImitation: false,
+    thirdPartyFranchise: false,
+  };
+  const learningCriteria = {
+    learningGoal: "Compare quantities and describe repeating patterns aloud.",
+    qualityRubric: "Accuracy 25/25; developmental fit 25/25; craft 25/25; accessibility 25/25.",
+  };
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "story-film",
+          videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+          captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+          mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+          sceneProvenance,
+        },
+        "approved",
+        cleared
+      ),
+    /learning goal and quality rubric/
+  );
+  assert.throws(
+    () => validateEditorialApproval({ contentType: "story-film", ...learningCriteria }, "approved", cleared),
+    /video is required/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        { contentType: "story-film", ...learningCriteria, videoUrl: "https://cdn.example.com/video.mp4" },
+        "published",
+        cleared
+      ),
+    /Captions are required/
+  );
+  assert.doesNotThrow(() =>
+    validateEditorialApproval(
+      {
+        contentType: "story-film",
+        ...learningCriteria,
+        videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+        captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+        mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+        sceneProvenance,
+      },
+      "approved",
+      cleared
+    )
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "story-film",
+          ...learningCriteria,
+          videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+          captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+          mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+          sceneProvenance: {
+            ...sceneProvenance,
+            sourceRecord: "factory/scene-manifest.json",
+          },
+        },
+        "approved",
+        cleared
+      ),
+    /content-addressed source manifest/
+  );
+  assert.throws(
+    () => validateEditorialApproval({ contentType: "lesson", ...learningCriteria }, "approved", cleared),
+    /reviewable deliverable/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        { contentType: "lesson", ...learningCriteria, deliverableUrl: "https://cdn.example.com/lesson.pdf" },
+        "approved",
+        cleared
+      ),
+    /content-addressed/
+  );
+  assert.doesNotThrow(() =>
+    validateEditorialApproval(
+      {
+        contentType: "lesson",
+        ...learningCriteria,
+        deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
+        mediaIntegrity: { deliverableSha256: deliverableHash },
+        deliverableArtProvenance,
+      },
+      "approved",
+      cleared
+    )
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "lesson",
+          ...learningCriteria,
+          deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
+          mediaIntegrity: { deliverableSha256: deliverableHash },
+        },
+        "approved",
+        cleared
+      ),
+    /Visual provenance/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "lesson",
+          ...learningCriteria,
+          videoUrl: `https://cdn.example.com/lesson-${videoHash.slice(0, 16)}.mp4`,
+          mediaIntegrity: { videoSha256: videoHash },
+        },
+        "approved",
+        cleared
+      ),
+    /Captions are required/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "lesson",
+          ...learningCriteria,
+          videoUrl: `https://cdn.example.com/lesson-${videoHash.slice(0, 16)}.mp4`,
+          captionsUrl: `https://cdn.example.com/lesson-${captionsHash.slice(0, 16)}.srt`,
+          deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
+          mediaIntegrity: {
+            videoSha256: videoHash,
+            captionsSha256: captionsHash,
+            deliverableSha256: deliverableHash,
+          },
+          sceneProvenance,
+        },
+        "approved",
+        cleared
+      ),
+    /Visual provenance/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "story-film",
+          ...learningCriteria,
+          videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+          captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+          mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+          sceneProvenance,
+        },
+        "approved",
+        { moderation: true, rights: false, provider: true }
+      ),
+    /clearances are required/
+  );
+  const originalFilm = sanitizeEditorialSubmission({
+    id: "replacement-film",
+    submissionId: "cut-one",
+    title: "Replacement Film",
+    ageBand: "6-7",
+    contentType: "story-film",
+    videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+    captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+    mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+    sceneProvenance,
+  });
+  const relocatedFilm = sanitizeEditorialSubmission(
+    {
+      id: "replacement-film",
+      submissionId: "cut-two",
+      title: "Replacement Film",
+      videoUrl: `https://backup.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+      mediaIntegrity: { videoSha256: videoHash },
+    },
+    originalFilm
+  );
+  assert.deepEqual(relocatedFilm.sceneProvenance, originalFilm.sceneProvenance);
+  const replacementFilm = sanitizeEditorialSubmission(
+    {
+      id: "replacement-film",
+      submissionId: "cut-two",
+      title: "Replacement Film",
+      videoUrl: `https://cdn.example.com/video-${"f".repeat(16)}.mp4`,
+      mediaIntegrity: { videoSha256: "f".repeat(64) },
+    },
+    originalFilm
+  );
+  assert.equal(replacementFilm.sceneProvenance, null);
+});
+
+test("editorial reviews are revision-bound and Director feedback exposes only the review receipt", async () => {
+  const records = new Map();
+  const store = {
+    async get(key) {
+      return structuredClone(records.get(key) ?? null);
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async delete(key) {
+      records.delete(key);
+    },
+  };
+  const created = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      title: "Revision One",
+      contentType: "lesson",
+      ageBand: "6-7",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  const idempotent = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      submissionId: "run-one",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  const idempotentRetry = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      submissionId: "run-one",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  assert.equal(idempotent.revisionId, undefined);
+  assert.equal(idempotent.item.revisionId, idempotentRetry.item.revisionId);
+  await assert.rejects(
+    () =>
+      deleteEditorialInboxItem("revision-bound", {
+        revisionId: idempotentRetry.item.revisionId,
+        store,
+      }),
+    /Only archived/
+  );
+  await assert.rejects(
+    () =>
+      updateEditorialInboxItem(
+        "revision-bound",
+        { revisionId: "stale", status: "revisions", editorNote: "Try again." },
+        { store }
+      ),
+    /newer Director revision/
+  );
+  await updateEditorialInboxItem(
+    "revision-bound",
+    {
+      revisionId: idempotentRetry.item.revisionId,
+      status: "revisions",
+      editorNote: "Make the example more concrete.",
+    },
+    { store }
+  );
+  const feedback = await getEditorialFeedback("revision-bound", { store });
+  assert.deepEqual(Object.keys(feedback).sort(), [
+    "editorNote",
+    "id",
+    "rating",
+    "reviewedAt",
+    "revisionId",
+    "status",
+  ]);
+  assert.equal(feedback.status, "revisions");
+  assert.equal(feedback.editorNote, "Make the example more concrete.");
+  assert.equal("videoUrl" in feedback, false);
+  const reviewedRetry = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      submissionId: "run-one",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  assert.equal(reviewedRetry.item.revisionId, idempotentRetry.item.revisionId);
+  assert.equal(reviewedRetry.item.status, "revisions");
+  assert.equal(reviewedRetry.item.editorNote, "Make the example more concrete.");
+  const changedSameSubmission = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      submissionId: "run-one",
+      title: "Changed content",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  assert.notEqual(changedSameSubmission.item.revisionId, idempotentRetry.item.revisionId);
+  assert.equal(changedSameSubmission.item.status, "inbox");
+
+  const second = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      title: "Revision Two",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson-v2.pdf",
+    },
+    { store }
+  );
+  records.set(`review/revision-bound/${created.item.revisionId}`, {
+    revisionId: created.item.revisionId,
+    status: "approved",
+    rating: 5,
+    editorNote: "Old approval",
+  });
+  const current = await listEditorialInboxItems({ store });
+  assert.equal(current.items[0].revisionId, second.item.revisionId);
+  assert.equal(current.items[0].status, "inbox");
+  assert.equal(current.items[0].editorNote, "");
+
+  const reverted = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  assert.notEqual(reverted.item.revisionId, created.item.revisionId);
+  const revertedList = await listEditorialInboxItems({ store });
+  assert.equal(revertedList.items[0].status, "inbox");
+});
+
+test("director Editorial Inbox submissions require an exact bearer secret", () => {
+  const request = (token) => ({
+    headers: new Headers(token ? { Authorization: `Bearer ${token}` } : {}),
+  });
+  assert.equal(verifyDirectorBearerToken(request("correct-director-token"), "correct-director-token"), true);
+  assert.equal(verifyDirectorBearerToken(request("wrong-director-token"), "correct-director-token"), false);
+  assert.equal(verifyDirectorBearerToken(request("correct-director-token"), "short"), false);
+});
+
+test("admin Educational Studio exposes a reviewable Editorial Inbox without public publishing", () => {
+  const htmlSource = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const appSource = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const endpointSource = fs.readFileSync(
+    new URL("../netlify/functions/editorial-inbox.mjs", import.meta.url),
+    "utf8"
+  );
+  const submitSource = fs.readFileSync(
+    new URL("../scripts/submit_editorial_inbox.py", import.meta.url),
+    "utf8"
+  );
+  const factorySource = fs.readFileSync(
+    new URL("../scripts/build_youtube_episode.py", import.meta.url),
+    "utf8"
+  );
+  assert.match(htmlSource, /id="editorial-inbox-list"/);
+  assert.match(htmlSource, /data-editorial-filter="inbox"/);
+  assert.match(htmlSource, /educational media from birth onward/);
+  assert.match(appSource, /Math adventure/);
+  assert.match(appSource, /What would make this exceptional\?/);
+  assert.match(appSource, /data-editorial-action="approved"/);
+  assert.match(appSource, /data-editorial-action="revisions"/);
+  assert.doesNotMatch(appSource, /data-editorial-action="publish-now"/);
+  assert.match(appSource, /Director preflight/);
+  assert.match(appSource, /Review captions/);
+  assert.match(appSource, /Trust clearance/);
+  assert.match(appSource, /item\.qualityRubric \|\|/);
+  assert.match(appSource, /event\.key !== "ArrowRight"/);
+  assert.match(appSource, /revisionId: card\.dataset\.editorialRevision/);
+  assert.match(appSource, /data-editorial-delete/);
+  assert.match(appSource, /aria-pressed=/);
+  assert.match(appSource, /isContentAddressedHttpsUrl/);
+  assert.match(appSource, /Scene generation settings:/);
+  assert.match(appSource, /renderEditorialProvenanceSource/);
+  assert.match(appSource, /deliverableArtBound/);
+  assert.match(appSource, /captureEditorialDraft/);
+  assert.match(appSource, /restoreEditorialDrafts/);
+  assert.match(endpointSource, /verifyDirectorBearerToken/);
+  assert.match(endpointSource, /isYouTubeFactoryAdmin/);
+  assert.match(endpointSource, /allowDirectorToken = method === "POST"/);
+  assert.match(endpointSource, /access\.mode !== "director"/);
+  assert.match(submitSource, /endpoint\.scheme != "https"/);
+  assert.match(submitSource, /--art-source-record/);
+  assert.match(submitSource, /--check-feedback/);
+  assert.match(submitSource, /--confirm-no-child-photo/);
+  assert.match(submitSource, /--scene-provenance-file/);
+  assert.match(submitSource, /--scene-manifest-url/);
+  assert.match(submitSource, /--deliverable-art-provenance-file/);
+  assert.match(submitSource, /scene_record\["scene_provenance"\]/);
+  assert.match(submitSource, /factory scene manifest does not match the submitted video/);
+  assert.match(submitSource, /deliverable art provenance does not match the submitted deliverable/);
+  assert.match(submitSource, /--submission-id requires --id/);
+  assert.match(submitSource, /default=None/);
+  assert.match(factorySource, /"scene_assets": scene_assets/);
+  assert.match(factorySource, /"scene_provenance": \{/);
+  assert.match(factorySource, /"video_sha256": file_sha256\(final_video\)/);
+  assert.match(factorySource, /"generation": json\.loads/);
 });
 
 test("approval starts missing media automatically and generation uses branded book art", () => {
@@ -1202,6 +1901,35 @@ test("Visual Character Lock, Story Series sequels, and cloud metadata sanitize s
   assert.equal(cloudStory.partNumber, 2);
 });
 
+test("My Stories renders playful visual covers with approved artwork and a title-card fallback", () => {
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
+
+  assert.match(app, /class="library-cover library-cover-tone-/);
+  assert.match(app, /length > 52 \? " is-long" : ""/);
+  assert.match(app, /A Storybox story/);
+  assert.match(app, /const coverTone = getLibraryCoverTone\(story\)/);
+  assert.match(app, /hash = \(hash \* 31 \+ character\.codePointAt\(0\)\) >>> 0/);
+  assert.match(app, /story\.illustrationsApproved !== true/);
+  assert.match(app, /getLocalIllustration\(story\.id, 0, layout\)/);
+  assert.match(app, /await artwork\.decode\(\)/);
+  assert.match(app, /Artwork couldn’t be opened/);
+  assert.match(app, /Promise\.all\(\[coverLoads, audioLoads\]\)/);
+  assert.match(app, /libraryCoverUrls\.add\(url\)/);
+  assert.match(app, /libraryCoverUrls\.forEach\(\(url\) => URL\.revokeObjectURL\(url\)\)/);
+  assert.match(css, /\.library-cover\.has-art img/);
+  assert.match(css, /\.library-cover-art-title/);
+  assert.match(css, /\.library-cover-art-title \{[^}]*background: rgb\(28 22 17 \/ 68%\)/);
+  assert.match(css, /overflow-wrap: anywhere/);
+  assert.match(css, /\.library-cover\.is-long strong/);
+  assert.match(css, /\.library-cover\.has-art\.is-long \.library-cover-art-title/);
+  assert.match(css, /min-height: 300px/);
+  assert.match(css, /-webkit-line-clamp: unset/);
+  assert.match(css, /-webkit-line-clamp: 6/);
+  assert.match(css, /\.library-card h2 \{[^}]*overflow-wrap: anywhere/);
+  assert.match(css, /\.library-cover\.has-art img \{ object-fit: contain/);
+});
+
 test("StoryboxBookReader splits read-along sentences cleanly, computes timings, and builds XSS-safe printable book HTML", async () => {
   await import("../static/book-reader.js");
   const reader = globalThis.StoryboxBookReader;
@@ -1251,6 +1979,7 @@ test("StoryboxBookReader splits read-along sentences cleanly, computes timings, 
   assert.ok(html.includes("Page 2 of 4"));
   assert.ok(html.includes("Page 3 of 4"));
   assert.ok(html.includes("The End"));
+  assert.ok(html.includes("2 story pages · 4 pages total"));
 
   const longChapter = Array.from({ length: 24 }, (_, i) => `Pippa walked further down the sunlit creek path past willow tree number ${i + 1}.`).join(" ");
   const longHtml = reader.buildPrintableBookHtml(
@@ -1266,8 +1995,8 @@ test("StoryboxStoryCircle defines 4 spoken-friendly steps, builds bounded parent
   await import("../static/story-circle.js");
   const sc = globalThis.StoryboxStoryCircle;
   assert.equal(sc.STORY_CIRCLE_STEPS.length, 4);
-  assert.equal(sc.STORY_CIRCLE_PLACES.length, 4);
-  assert.equal(sc.STORY_CIRCLE_QUESTS.length, 4);
+  assert.equal(sc.STORY_CIRCLE_PLACES.length, 6);
+  assert.equal(sc.STORY_CIRCLE_QUESTS.length, 6);
   assert.equal(sc.STORY_CIRCLE_MOODS.length, 3);
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_circle_opened"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_circle_completed"));
@@ -1305,4 +2034,1847 @@ test("StoryboxStoryCircle defines 4 spoken-friendly steps, builds bounded parent
   const applyFn = app.slice(applyStart, applyEnd);
   assert.doesNotMatch(applyFn, /parent-confirm.*checked\s*=\s*true/);
   assert.match(applyFn, /parent-confirm.*checked\s*=\s*false/);
+});
+test("buildPdfFromJpegPages generates a valid binary PDF 1.4 and printStorybookPdf uses real PDF + same-document print", async () => {
+  await import("../static/book-reader.js");
+  const reader = globalThis.StoryboxBookReader;
+  const fakeJpeg1 = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+  const fakeJpeg2 = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x11, 0xff, 0xd9]);
+  const longPdfLine = "A".repeat(120);
+  const pdfBytes = reader.buildPdfFromJpegPages([
+    {
+      bytes: fakeJpeg1,
+      width: 1275,
+      height: 1650,
+      accessibleText: "Storybook cover title",
+      textRuns: [
+        { text: "Storybook cover title", x: 100, y: 260, fontSize: 58 },
+        { text: longPdfLine, x: 100, y: 340, fontSize: 28 },
+      ],
+    },
+    { bytes: fakeJpeg2, width: 1275, height: 1650, accessibleText: "Chapter 1\nThe moon shone." },
+  ]);
+  assert.ok(pdfBytes instanceof Uint8Array);
+  const text = Buffer.from(pdfBytes).toString("latin1");
+  assert.ok(text.startsWith("%PDF-1.4\n"));
+  assert.ok(text.includes("/Count 2 /Kids [3 0 R 6 0 R]"));
+  assert.ok(text.includes("/Filter /DCTDecode /Length 8"));
+  assert.ok(text.includes("/MediaBox [0 0 612 792]"));
+  assert.ok(text.includes("/BaseFont /Helvetica"));
+  assert.ok(text.includes("3 Tr"));
+  assert.ok(text.includes("(Storybook cover title) Tj"));
+  assert.ok(text.includes("1 0 0 1 48.00 667.20 Tm"));
+  assert.equal((text.match(/1 0 0 1/g) || []).length, 2);
+  assert.ok(text.includes("(The moon shone.) Tj"));
+  assert.ok(text.endsWith("%%EOF\n"));
+
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  assert.match(html, /id="pdf-ready-modal"/);
+  assert.match(html, /id="pdf-ready-download"/);
+  assert.match(html, /id="pdf-ready-share"/);
+  assert.match(html, /id="pdf-ready-print"/);
+  assert.match(html, /Open \/ download PDF to print/);
+  assert.match(app, /reader\.renderStorybookPdfBlob/);
+  assert.match(app, /Your browser opened or downloaded the picture-book PDF/);
+  assert.match(app, /link\.target = "_blank"/);
+  assert.doesNotMatch(app, /window\.print\(\)/);
+});
+
+test("StoryboxFamilyVoice supports detection, timer formatting, mic error messaging, voice source resolution, and recorder lifecycle", async () => {
+  await import("../static/family-voice.js");
+  const fv = globalThis.StoryboxFamilyVoice;
+  assert.ok(fv);
+
+  assert.equal(fv.isRecordingSupported({}), false);
+  assert.equal(
+    fv.isRecordingSupported({
+      MediaRecorder: function MockRecorder() {},
+      navigator: { mediaDevices: { getUserMedia: async () => ({}) } },
+    }),
+    true
+  );
+
+  assert.equal(fv.formatRecordingTimer(-5), "0:00");
+  assert.equal(fv.formatRecordingTimer(0), "0:00");
+  assert.equal(fv.formatRecordingTimer(65.9), "1:05");
+  assert.equal(fv.formatRecordingTimer(600), "10:00");
+
+  assert.equal(fv.sanitizeReaderLabel("  Grandma\n  Rose  "), "Grandma Rose");
+  assert.equal(fv.sanitizeReaderLabel("A".repeat(80)).length, fv.MAX_READER_LABEL_LENGTH);
+
+  assert.equal(fv.fileExtensionForMimeType("audio/webm;codecs=opus"), "webm");
+  assert.equal(fv.fileExtensionForMimeType("audio/mp4"), "m4a");
+  assert.equal(fv.fileExtensionForMimeType("audio/ogg;codecs=opus"), "ogg");
+  assert.equal(
+    fv.selectSupportedMimeType({ isTypeSupported: (t) => t === "audio/mp4" }),
+    "audio/mp4"
+  );
+  assert.equal(fv.selectSupportedMimeType({ isTypeSupported: () => false }), "");
+
+  assert.match(fv.describeMicrophoneError({ name: "NotAllowedError" }), /blocked|permission/i);
+  assert.match(fv.describeMicrophoneError({ name: "NotFoundError" }), /no microphone/i);
+  assert.match(fv.describeMicrophoneError({ name: "NotReadableError" }), /busy/i);
+  assert.match(fv.describeMicrophoneError({ name: "SecurityError" }), /HTTPS/i);
+
+  assert.deepEqual(
+    fv.resolveVoiceSource({ preferred: "", hasAiAudio: true, hasFamilyAudio: false }),
+    { active: "ai", showToggle: false, canUseAi: true, canUseFamily: false }
+  );
+  assert.deepEqual(
+    fv.resolveVoiceSource({ preferred: "family", hasAiAudio: true, hasFamilyAudio: true }),
+    { active: "family", showToggle: true, canUseAi: true, canUseFamily: true }
+  );
+  assert.deepEqual(
+    fv.resolveVoiceSource({ preferred: "ai", hasAiAudio: true, hasFamilyAudio: true }),
+    { active: "ai", showToggle: true, canUseAi: true, canUseFamily: true }
+  );
+  assert.deepEqual(
+    fv.resolveVoiceSource({ preferred: "ai", hasAiAudio: false, hasFamilyAudio: true }),
+    { active: "family", showToggle: true, canUseAi: false, canUseFamily: true }
+  );
+
+  // Preference storage round-trip
+  const memStore = new Map();
+  const fakeStorage = {
+    getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
+    setItem: (k, v) => memStore.set(k, String(v)),
+  };
+  fv.setStoryVoicePreference("story-1", "family", fakeStorage);
+  assert.equal(fv.getStoryVoicePreference("story-1", fakeStorage), "family");
+  fv.setStoryVoicePreference("story-1", "ai", fakeStorage);
+  assert.equal(fv.getStoryVoicePreference("story-1", fakeStorage), "ai");
+  fv.setStoryVoicePreference("story-1", "", fakeStorage);
+  assert.equal(fv.getStoryVoicePreference("story-1", fakeStorage), "");
+
+  // Recorder controller state machine (start -> pause -> resume -> stop)
+  let currentNow = 1000;
+  let stoppedTracks = 0;
+  class FakeMediaRecorder {
+    static isTypeSupported(type) {
+      return type === "audio/webm;codecs=opus";
+    }
+    constructor(stream, opts) {
+      this.stream = stream;
+      this.mimeType = opts?.mimeType || "audio/webm";
+      this.state = "inactive";
+    }
+    start() {
+      this.state = "recording";
+    }
+    pause() {
+      this.state = "paused";
+    }
+    resume() {
+      this.state = "recording";
+    }
+    stop() {
+      this.state = "inactive";
+      if (this.ondataavailable) {
+        this.ondataavailable({ data: new Blob(["fake-audio"], { type: this.mimeType }) });
+      }
+      if (this.onstop) this.onstop();
+    }
+  }
+
+  let completed = null;
+  const states = [];
+  const controller = fv.createRecorderController({
+    mediaDevices: {
+      getUserMedia: async () => ({
+        getTracks: () => [{ stop: () => { stoppedTracks += 1; } }],
+      }),
+    },
+    MediaRecorderCtor: FakeMediaRecorder,
+    now: () => currentNow,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+    onStateChange: (s) => states.push(s.status),
+    onComplete: (res) => {
+      completed = res;
+    },
+  });
+
+  await controller.start();
+  assert.equal(controller.getState().status, "recording");
+  currentNow = 4000; // +3s
+  assert.equal(controller.pause(), true);
+  assert.equal(controller.getState().status, "paused");
+  currentNow = 9000; // paused for 5s (should not count)
+  assert.equal(controller.resume(), true);
+  currentNow = 11000; // +2s
+  assert.equal(controller.stop(), true);
+  assert.equal(controller.getState().status, "idle");
+  assert.equal(stoppedTracks, 1);
+  assert.ok(completed && completed.blob.size > 0);
+  assert.equal(completed.durationSeconds, 5);
+  assert.equal(completed.mimeType, "audio/webm;codecs=opus");
+  assert.ok(states.includes("recording") && states.includes("paused") && states.at(-1) === "idle");
+
+  // Cancel + retry before first getUserMedia resolves must release stale stream tracks
+  let resolveFirst;
+  let resolveSecond;
+  let staleStopped = 0;
+  let liveStopped = 0;
+  let callCount = 0;
+  const raceController = fv.createRecorderController({
+    mediaDevices: {
+      getUserMedia: () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise((r) => {
+            resolveFirst = () => r({ getTracks: () => [{ stop: () => { staleStopped += 1; } }] });
+          });
+        }
+        return new Promise((r) => {
+          resolveSecond = () => r({ getTracks: () => [{ stop: () => { liveStopped += 1; } }] });
+        });
+      },
+    },
+    MediaRecorderCtor: FakeMediaRecorder,
+    now: () => currentNow,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  const firstStart = raceController.start();
+  raceController.cancel();
+  const secondStart = raceController.start();
+  resolveFirst();
+  await firstStart;
+  assert.equal(staleStopped, 1);
+  resolveSecond();
+  await secondStart;
+  assert.equal(raceController.getState().status, "recording");
+  raceController.cancel();
+  assert.equal(liveStopped, 1);
+});
+
+test("Private on-device family voice UI hooks, Permissions-Policy, and privacy boundaries are wired cleanly", () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const toml = fs.readFileSync(new URL("../netlify.toml", import.meta.url), "utf8");
+  const serverPy = fs.readFileSync(new URL("../server.py", import.meta.url), "utf8");
+
+  assert.match(html, /<script src="\/family-voice\.js" defer><\/script>/);
+  assert.match(html, /id="preview-voice-toggle"/);
+  assert.match(html, /id="family-voice-box"/);
+  assert.match(html, /id="family-voice-record-btn"/);
+  assert.match(html, /id="family-voice-pause-btn"/);
+  assert.match(html, /id="family-voice-stop-btn"/);
+  assert.match(html, /id="family-voice-draft-player"/);
+  assert.match(html, /id="family-voice-save-btn"/);
+  assert.match(html, /id="family-voice-delete-btn"/);
+  assert.match(html, /id="storybook-voice-toggle"/);
+  assert.match(app, /setupFamilyVoiceControls\(\)/);
+  assert.match(app, /syncPreviewVoicePlayback/);
+  assert.match(app, /switchStorybookVoiceSource/);
+  assert.match(app, /data-library-voice="family"/);
+  assert.match(toml, /Permissions-Policy\s*=\s*"camera=\(\), geolocation=\(\), microphone=\(self\)"/);
+  assert.match(serverPy, /microphone=\(self\)/);
+});
+
+test("Swiss + Massachusetts inquiry themes power First-Story Sparks and Story Circle without auto-consent", async () => {
+  await import("../static/story-circle.js");
+  const sc = globalThis.StoryboxStoryCircle;
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+
+  for (const spark of ["waldkindergarten", "pattern-detective", "pestalozzi-courage", "world-words", "moon"]) {
+    assert.match(html, new RegExp(`data-story-spark="${spark}"`));
+  }
+
+  const placeIds = new Set(sc.STORY_CIRCLE_PLACES.map((p) => p.id));
+  assert.ok(placeIds.has("alpine-woods"));
+  assert.ok(placeIds.has("harbor-workshop"));
+
+  const questIds = new Set(sc.STORY_CIRCLE_QUESTS.map((q) => q.id));
+  for (const id of ["nature-explorer", "pattern-detective", "empathy-courage", "world-words"]) {
+    assert.ok(questIds.has(id));
+  }
+
+  const inquiryDraft = sc.buildStoryCircleDraft({
+    selectedCharacters: [{ id: "starter-pippa", name: "Pippa", isStarter: true }],
+    placeId: "alpine-woods",
+    questId: "world-words",
+    moodValue: "gentle adventure",
+  });
+  assert.equal(inquiryDraft.place.title, "Alpine Forest Trail");
+  assert.equal(inquiryDraft.quest.title, "Gentle world words");
+  assert.equal(inquiryDraft.inquiryTag, "Swiss Multilingual");
+  assert.ok(inquiryDraft.interests.length > 20 && inquiryDraft.interests.length <= 180);
+  assert.ok(inquiryDraft.lesson.length > 5 && inquiryDraft.lesson.length <= 180);
+
+  for (const place of sc.STORY_CIRCLE_PLACES) {
+    for (const quest of sc.STORY_CIRCLE_QUESTS) {
+      const combo = sc.buildStoryCircleDraft({ placeId: place.id, questId: quest.id });
+      assert.ok(
+        combo.interests.length <= 180,
+        `${place.id} + ${quest.id} left too little budget for parent interests (${combo.interests.length} chars)`
+      );
+    }
+  }
+
+  const sparkStart = app.indexOf("function applyFirstStorySpark(");
+  const sparkEnd = app.indexOf("function escapeHtml(", sparkStart);
+  assert.ok(sparkStart > 0 && sparkEnd > sparkStart);
+  const sparkFn = app.slice(sparkStart, sparkEnd);
+  assert.doesNotMatch(sparkFn, /parent-confirm.*checked\s*=\s*true/);
+  assert.match(sparkFn, /parent-confirm.*checked\s*=\s*false/);
+});
+
+test("Pause & Wonder drawer reads story.learning_guide and falls back cleanly for existing stories", async () => {
+  await import("../static/story-circle.js");
+  const sc = globalThis.StoryboxStoryCircle;
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
+
+  assert.match(html, /id="storybook-toggle-wonder"/);
+  assert.match(html, /class="storybook-wonder-drawer hidden" id="storybook-wonder-drawer"/);
+  assert.match(html, /id="storybook-wonder-stw"/);
+  assert.match(html, /id="storybook-wonder-words"/);
+  assert.match(html, /id="storybook-wonder-activity"/);
+  assert.match(app, /function renderStorybookWonderDrawer/);
+  assert.match(app, /function setStorybookWonderOpen/);
+  assert.match(css, /\.storybook-wonder-drawer/);
+
+  const guidedStory = {
+    title: "The Alpine Lantern",
+    chapters: [{ title: "Pine Trail", text: "Pippa said Bonjour to the curious squirrel." }],
+    learning_guide: {
+      pedagogy_focus: "Swiss Waldkindergarten",
+      see_think_wonder: {
+        see: "Which mossy shapes do you spot along the trail?",
+        think: "Why do you think Pippa paused to listen?",
+        wonder: "What might live underneath the damp log?",
+      },
+      rich_words: [
+        { word: "Bonjour", meaning: "A friendly French hello", language: "French" },
+        { word: "Mossy", meaning: "Covered in soft green forest moss" },
+      ],
+      head_heart_hand: {
+        title: "Pinecone Observation",
+        description: "Hold a leaf or household object and describe two textures together.",
+        head: "Notice small patterns",
+        heart: "Appreciate living things",
+        hand: "Trace the edges gently",
+      },
+    },
+  };
+  const fromGuide = sc.buildPauseAndWonderGuide({
+    story: guidedStory,
+    spread: { chapterIndex: 0, chapterTitle: "Pine Trail", text: "Pippa said Bonjour to the curious squirrel." },
+    spreadIndex: 0,
+    totalSpreads: 4,
+  });
+  assert.equal(fromGuide.source, "learning_guide");
+  assert.equal(fromGuide.focusLabel, "Swiss Waldkindergarten");
+  assert.equal(fromGuide.seeThinkWonder.see, "Which mossy shapes do you spot along the trail?");
+  assert.equal(fromGuide.richWords.length, 2);
+  assert.equal(fromGuide.richWords[0].word, "Bonjour");
+  assert.match(fromGuide.richWords[0].meaning, /\(French\)/);
+  assert.equal(fromGuide.activity.title, "Pinecone Observation");
+  assert.equal(fromGuide.activity.hand, "Trace the edges gently");
+
+  const legacyStory = {
+    title: "The Mossy Creek Boat",
+    summary: "Pippa and Bramble notice patterns by the lantern stream.",
+    chapters: [
+      {
+        title: "Morning Creek",
+        text: "Pippa held her warm lantern beside the mossy stream and spotted footprints in the mud.",
+      },
+    ],
+  };
+  const fallback = sc.buildPauseAndWonderGuide({
+    story: legacyStory,
+    spread: {
+      chapterIndex: 0,
+      chapterTitle: "Morning Creek",
+      text: "Pippa held her warm lantern beside the mossy stream and spotted footprints in the mud.",
+    },
+    spreadIndex: 0,
+    totalSpreads: 3,
+  });
+  assert.equal(fallback.source, "fallback");
+  assert.match(fallback.seeThinkWonder.see, /Morning Creek/);
+  assert.ok(fallback.seeThinkWonder.think.length > 15);
+  assert.ok(fallback.seeThinkWonder.wonder.length > 15);
+  assert.ok(fallback.richWords.length >= 2);
+  assert.ok(fallback.richWords.some((w) => w.word === "Lantern" || w.word === "Mossy"));
+  assert.ok(fallback.activity.title.length > 5);
+  assert.ok(fallback.activity.description.length > 20);
+
+  const ciaoFallback = sc.buildPauseAndWonderGuide({
+    story: { title: "Sunny Wave", chapters: [{ title: "Hello", text: '"Ciao!" waved Pippa.' }] },
+    spread: { chapterIndex: 0, chapterTitle: "Hello", text: '"Ciao!" waved Pippa.' },
+    spreadIndex: 0,
+    totalSpreads: 1,
+  });
+  assert.ok(ciaoFallback.richWords.some((w) => w.word === "Ciao" && /Italian/i.test(w.meaning)));
+
+  const marketFallback = sc.buildPauseAndWonderGuide({
+    story: { title: "Sunday Market", chapters: [{ title: "Apples", text: "Pippa carried warm apples through the village market." }] },
+    spread: { chapterIndex: 0, chapterTitle: "Apples", text: "Pippa carried warm apples through the village market." },
+    spreadIndex: 0,
+    totalSpreads: 1,
+  });
+  assert.doesNotMatch(marketFallback.activity.title, /World-Word Greeting/i);
+});
+
+test("Swiss and Massachusetts learning engine calibrates prompts, bounds learning_guide, and wires UI + PDF back page", () => {
+  assert.equal(ALLOWED_LEARNING_FOCUSES.size, 6);
+  assert.equal(normalizeLearningFocus("nature-wonder"), "nature-wonder");
+  assert.equal(normalizeLearningFocus("unknown-mode"), "whole-child");
+
+  const prompt = buildStoryPrompt({
+    nickname: "Avery",
+    age: "4-5",
+    interests: "forest streams and mossy rocks",
+    characters: "Pippa and Bramble",
+    lesson: "noticing small clues",
+    mood: "gentle adventure",
+    minutes: 5,
+    targetWords: 650,
+    learningFocus: "nature-wonder",
+  });
+  assert.match(prompt, /Swiss Waldkindergarten \/ Lehrplan 21/);
+  assert.match(prompt, /See-Think-Wonder/);
+  assert.match(prompt, /Head-Heart-Hand/);
+  assert.match(prompt, /never lecture, quiz, or sound like a worksheet/);
+
+  const chapterPrompt = buildStoryChapterPrompt({
+    outline: {
+      title: "The Mossy Bridge",
+      summary: "Pippa explores a quiet stream.",
+      visual_bible: "Warm watercolor forest.",
+      chapters: [
+        { title: "Morning Mist", beat: "Pippa notices deer tracks." },
+        { title: "The Stream", beat: "They count smooth stones." },
+      ],
+    },
+    chapterIndex: 0,
+    targetWords: 160,
+    profile: {
+      nickname: "Avery",
+      age: "6-7",
+      interests: "streams",
+      characters: "Pippa",
+      lesson: "curiosity",
+      mood: "gentle adventure",
+      learningFocus: "patterns-math",
+    },
+  });
+  assert.match(chapterPrompt, /Patterns, Shapes & Problem-Solving/);
+  assert.match(chapterPrompt, /See-Think-Wonder/);
+
+  const guide = sanitizeLearningGuide({
+    wonder_questions: ["Q1?", "Q2?", "Q3?", "Q4?"],
+    story_words: [
+      { word: "mossy", meaning: "Covered in soft green forest moss." },
+      { word: "", meaning: "ignored" },
+      { word: "ripple", meaning: "A small ring moving across water." },
+    ],
+    hands_on_activity: "Find three different leaf shapes outside.",
+  });
+  assert.equal(guide.wonder_questions.length, 3);
+  assert.equal(guide.story_words.length, 2);
+  assert.equal(guide.hands_on_activity, "Find three different leaf shapes outside.");
+
+  const matchingGuide = sanitizeLearningGuide({
+    wonder_questions: ["Which colors match best?"],
+    story_words: [{ word: "pattern", meaning: "A shape or color that repeats." }],
+    hands_on_activity: "Match the socks by color together on the rug.",
+  });
+  assert.equal(matchingGuide.hands_on_activity, "Match the socks by color together on the rug.");
+
+  const unsafeGuide = sanitizeLearningGuide({
+    wonder_questions: ["What did Pippa notice?", "Should you keep a secret from your parents?"],
+    story_words: [{ word: "mossy", meaning: "Covered in soft green moss." }],
+    hands_on_activity: "Use a sharp knife near the hot stove together.",
+  });
+  assert.equal(unsafeGuide.wonder_questions.length, 1);
+  assert.equal(unsafeGuide.hands_on_activity, "");
+
+  const digestWithoutGuide = storyDigest("The Mossy Bridge", [{ title: "One", text: "Hello." }], "");
+  const digestWithGuide = storyDigest("The Mossy Bridge", [{ title: "One", text: "Hello." }], "", guide);
+  assert.notEqual(digestWithoutGuide, digestWithGuide);
+
+  const demo = demoStory("Avery", "lanterns", "curiosity", 3, "language-inquiry");
+  assert.equal(demo.learning_focus, "language-inquiry");
+  assert.ok(demo.learning_guide.wonder_questions.length >= 2);
+
+  const cloud = sanitizeCloudStory({
+    id: "story-edu-1",
+    title: "The Mossy Bridge",
+    summary: "A quiet forest walk.",
+    learning_focus: "world-languages",
+    learning_guide: guide,
+    chapters: [{ title: "One", text: "Bonjour, little wren." }],
+  });
+  assert.equal(cloud.learning_focus, "world-languages");
+  assert.deepEqual(cloud.learning_guide, guide);
+
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const readerSrc = fs.readFileSync(new URL("../static/book-reader.js", import.meta.url), "utf8");
+  const serverPy = fs.readFileSync(new URL("../server.py", import.meta.url), "utf8");
+  assert.match(html, /id="learning-focus"/);
+  assert.match(html, /id="learning-guide-panel"/);
+  assert.match(html, /id="remove-learning-guide-button"/);
+  assert.match(app, /learning_focus: form\.get\("learning_focus"\)/);
+  assert.match(app, /renderLearningGuide\(story\)/);
+  assert.match(app, /MOVIE_VISUAL_MOTION_CUE_RE/);
+  assert.match(readerSrc, /AFTER THE STORY · TALK & WONDER TOGETHER/);
+  assert.match(readerSrc, /TALK & WONDER TOGETHER \(CONTINUED\)/);
+  assert.doesNotMatch(readerSrc, /wrapCanvasLines/);
+  assert.match(serverPy, /normalize_learning_focus/);
+});
+
+test("Cinema and video quality upgrades pick dynamic hero shots, enforce anti-artifact watercolor prompts, and expose film grade + chapter banners", async () => {
+  const spreads = [
+    { index: 0, chapterIndex: 0, chapterTitle: "Arrival", text: "Milo sat inside the quiet garden." },
+    { index: 1, chapterIndex: 0, chapterTitle: "Arrival", text: "Fireflies fluttered above the water ripples." },
+    { index: 2, chapterIndex: 1, chapterTitle: "Home", text: "A warm breeze carried starlight across the leaves." },
+    { index: 3, chapterIndex: 1, chapterTitle: "Home", text: "Then everyone went to sleep." },
+  ];
+  const selected = selectHybridMovieShots(spreads);
+  assert.deepEqual(selected, [1, 2]);
+
+  const clipPrompt = buildMovieClipPrompt({
+    title: "Lantern Walk",
+    chapters: [
+      { title: "One", text: "Milo walked by the glowing stream. The leaves danced in the breeze." },
+      { title: "Two", text: "An owl blinked gently from the oak tree. The moon rose over the garden." },
+    ],
+    spreadIndex: 0,
+    visualBible: "Warm watercolor world",
+  });
+  assert.match(clipPrompt, /Slow, welcoming establishing camera glide/);
+  assert.match(clipPrompt, /stable character faces, hands, clothing, and proportions/);
+  assert.match(clipPrompt, /low-stimulation pacing/);
+
+  const illustrationPrompt = buildIllustrationPrompt({
+    title: "Lantern Walk",
+    chapters: [{ title: "One", text: "Milo carried a brass lantern." }],
+    chapterIndex: 0,
+  });
+  assert.match(illustrationPrompt, /foreground, midground, and background depth/);
+
+  await import("../static/cinema-engine.js");
+  const cinema = globalThis.StoryboxCinema;
+  assert.equal(typeof cinema.drawWatercolorFilmGrade, "function");
+  assert.equal(typeof cinema.drawChapterBanner, "function");
+
+  const drawnTexts = [];
+  const fakeGrad = { addColorStop() {} };
+  const fakeCtx = {
+    save() {},
+    restore() {},
+    fillRect() {},
+    drawImage() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    closePath() {},
+    fill() {},
+    createRadialGradient: () => fakeGrad,
+    createLinearGradient: () => fakeGrad,
+    measureText: (t) => ({ width: String(t).length * 10 }),
+    fillText(text) {
+      drawnTexts.push(String(text));
+    },
+  };
+  cinema.drawWatercolorFilmGrade(fakeCtx, 1280, 720, "lullaby", 1.2);
+  cinema.drawChapterBanner(fakeCtx, 1280, 720, 2, "The Silver Stream", 0.9);
+  cinema.drawEndCreditsCard(fakeCtx, 1280, 720, {
+    title: "Lantern Walk",
+    learning_guide: { wonder_questions: ["What clue did Milo notice first?"] },
+  });
+  assert.ok(drawnTexts.includes("CHAPTER 2"));
+  assert.ok(drawnTexts.includes("The Silver Stream"));
+  assert.ok(drawnTexts.includes("TALK & WONDER TOGETHER"));
+  assert.ok(drawnTexts.some((t) => t.includes("What clue did Milo notice first?")));
+});
+
+test("Keepsake 8x8 square PDF format, dedication sanitization, page-count math, canvas rendering, and UI hooks", async () => {
+  await import("../static/book-reader.js");
+  const reader = globalThis.StoryboxBookReader;
+
+  // 1. Format specs: Letter default + 8x8 Keepsake Square with 0.125" print-shop bleed at 300 DPI
+  const letterSpec = reader.getPdfFormatSpec("letter");
+  assert.equal(letterSpec.ptWidth, 612);
+  assert.equal(letterSpec.ptHeight, 792);
+  assert.equal(letterSpec.bleedPt, 0);
+  assert.equal(letterSpec.trimBox, null);
+  assert.equal(letterSpec.pageW, 1275);
+  assert.equal(letterSpec.pageH, 1650);
+
+  const squareSpec = reader.getPdfFormatSpec("keepsake-square");
+  assert.equal(squareSpec.ptWidth, 594);
+  assert.equal(squareSpec.ptHeight, 594);
+  assert.equal(squareSpec.bleedPt, 9);
+  assert.deepEqual([...squareSpec.trimBox], [9, 9, 585, 585]);
+  assert.equal(squareSpec.pageW, 2475);
+  assert.equal(squareSpec.pageH, 2475);
+  assert.equal(squareSpec.dpi, 300);
+
+  // Unknown format falls back safely to Letter
+  assert.equal(reader.getPdfFormatSpec("unknown-size").id, "letter");
+
+  // 2. Dedication sanitization & inclusion rules
+  assert.equal(reader.sanitizePdfDedication("  <b>For Avery</b>\n\t— Love, Dad  "), "For Avery — Love, Dad");
+  assert.equal(reader.sanitizePdfDedication("A".repeat(200)).length, reader.MAX_PDF_DEDICATION_LENGTH);
+  assert.equal(reader.sanitizePdfDedication("<script>alert(1)</script>"), "alert(1)");
+  assert.equal(reader.shouldIncludeDedicationPage({ format: "letter", dedication: "" }), false);
+  assert.equal(reader.shouldIncludeDedicationPage({ format: "letter", dedication: "For Avery" }), true);
+  assert.equal(reader.shouldIncludeDedicationPage({ format: "keepsake-square", dedication: "" }), true);
+
+  // 3. Page-count math including Dedication + Talk & Wonder Guide continuation pages
+  assert.deepEqual(
+    reader.computePdfPageCounts({ storyPageCount: 4, guidePageCount: 1, hasDedicationPage: false }),
+    { coverPages: 1, dedicationPages: 0, interiorPages: 4, backPages: 1, totalPages: 6, firstStoryPageNumber: 2 }
+  );
+  assert.deepEqual(
+    reader.computePdfPageCounts({ storyPageCount: 4, guidePageCount: 2, hasDedicationPage: true }),
+    { coverPages: 1, dedicationPages: 1, interiorPages: 4, backPages: 2, totalPages: 8, firstStoryPageNumber: 3 }
+  );
+
+  // 4. End-to-end renderStorybookPdfBlob with mock canvas for Letter, Letter+Dedication, and 8x8 Keepsake Square
+  const fakeJpeg = new Uint8Array([0xff, 0xd8, 0xff, 0xe0, 0x00, 0x10, 0xff, 0xd9]);
+  const prevDocument = globalThis.document;
+  try {
+    globalThis.document = {
+      createElement(tag) {
+        assert.equal(tag, "canvas");
+        const canvasObj = {
+          width: 0,
+          height: 0,
+          getContext() {
+            return {
+              font: "",
+              fillStyle: "",
+              strokeStyle: "",
+              lineWidth: 1,
+              textAlign: "left",
+              save() {},
+              restore() {},
+              fillRect() {},
+              strokeRect() {},
+              beginPath() {},
+              moveTo() {},
+              lineTo() {},
+              quadraticCurveTo() {},
+              closePath() {},
+              clip() {},
+              stroke() {},
+              drawImage() {},
+              measureText(text) {
+                const match = String(this.font).match(/(\d+)px/);
+                const px = match ? Number(match[1]) : 24;
+                return { width: String(text || "").length * (px * 0.55) };
+              },
+              fillText() {},
+            };
+          },
+          toBlob(cb) {
+            cb({ arrayBuffer: async () => fakeJpeg.buffer });
+          },
+        };
+        return canvasObj;
+      },
+    };
+
+    const sampleStory = {
+      id: "story-keepsake-1",
+      title: "The Lantern Bridge",
+      summary: "Two siblings follow warm fireflies across a quiet stream.",
+      estimated_minutes: 5,
+      chapters: [{ heading: "Evening Glow", text: "Avery held the brass lantern high as soft ripples sparkled below." }],
+      learning_guide: {
+        wonder_questions: [
+          "What small detail by the stream did Avery notice first when the mist lifted?",
+          "Why do you think the fireflies gathered near the mossy stones along the bridge?",
+          "If you stepped onto that bridge at dusk, what sound would you listen for first?",
+        ],
+        story_words: [
+          { word: "lantern", meaning: "A glowing lamp with a handle you can carry through the twilight forest." },
+          { word: "ripple", meaning: "A gentle ring of moving water spreading softly across the surface." },
+          { word: "mossy", meaning: "Covered with soft green velvet moss growing on shady stones." },
+        ],
+        hands_on_activity:
+          "Gather three smooth pebbles and trace how ripples spread in a bowl of water together, noticing which pebble makes the widest ring and why.",
+      },
+    };
+    const sampleSpreads = [
+      { chapterIndex: 0, chapterTitle: "Evening Glow", text: sampleStory.chapters[0].text },
+    ];
+
+    // 4a. Letter without dedication -> preserved default (no dedication page, Story Page 1 is Page 2)
+    const letterBlob = await reader.renderStorybookPdfBlob(sampleStory, sampleSpreads, []);
+    const letterPdf = Buffer.from(await letterBlob.arrayBuffer()).toString("latin1");
+    assert.ok(letterPdf.includes("/MediaBox [0 0 612 792]"));
+    assert.ok(!letterPdf.includes("/TrimBox"));
+    assert.ok(!letterPdf.includes("(DEDICATION) Tj"));
+    assert.ok(letterPdf.includes("(Page 2 of "));
+
+    // 4b. Letter with dedication -> Dedication page inserted right after cover, Story Page 1 is Page 3
+    const letterDedBlob = await reader.renderStorybookPdfBlob(sampleStory, sampleSpreads, [], {
+      format: "letter",
+      dedication: "<i>For Avery</i> — Love, Dad",
+    });
+    const letterDedPdf = Buffer.from(await letterDedBlob.arrayBuffer()).toString("latin1");
+    assert.ok(letterDedPdf.includes("/MediaBox [0 0 612 792]"));
+    assert.ok(letterDedPdf.includes("(DEDICATION) Tj"));
+    assert.ok(letterDedPdf.includes("(For Avery - Love, Dad) Tj"));
+    assert.ok(letterDedPdf.includes("(Page 3 of "));
+    const dedCountMatch = letterDedPdf.match(/\/Count (\d+) \/Kids/);
+    assert.ok(dedCountMatch);
+    assert.ok(letterDedPdf.includes(`${dedCountMatch[1]} pages total`));
+
+    // 4c. 8x8 Keepsake Square -> 594x594 MediaBox + TrimBox + BleedBox + 2475x2475 image + Dedication page + accurate total count
+    const squareBlob = await reader.renderStorybookPdfBlob(sampleStory, sampleSpreads, [], {
+      format: "keepsake-square",
+      dedication: "For Avery — Love, Dad",
+    });
+    const squarePdf = Buffer.from(await squareBlob.arrayBuffer()).toString("latin1");
+    assert.ok(squarePdf.includes("/MediaBox [0 0 594 594] /BleedBox [0 0 594 594] /TrimBox [9 9 585 585]"));
+    assert.ok(squarePdf.includes("/Width 2475 /Height 2475"));
+    assert.ok(squarePdf.includes("(DEDICATION) Tj"));
+    assert.ok(squarePdf.includes("(For Avery - Love, Dad) Tj"));
+    assert.ok(squarePdf.includes("(Page 3 of "));
+    const squareCountMatch = squarePdf.match(/\/Count (\d+) \/Kids/);
+    assert.ok(squareCountMatch);
+    const squareTotalPages = Number(squareCountMatch[1]);
+    assert.ok(squareTotalPages >= 4);
+    assert.ok(squarePdf.includes(`${squareTotalPages} pages total`));
+    // 4d. Unbroken long dedication text wraps across multiple lines instead of clipping
+    const longTokenDed = "Supercalifragilisticexpialidocious".repeat(3);
+    const wrappedBlob = await reader.renderStorybookPdfBlob(sampleStory, sampleSpreads, [], {
+      format: "letter",
+      dedication: longTokenDed,
+    });
+    const wrappedPdf = Buffer.from(await wrappedBlob.arrayBuffer()).toString("latin1");
+    assert.ok(wrappedPdf.includes("(DEDICATION) Tj"));
+    assert.ok(!wrappedPdf.includes(`(${longTokenDed}) Tj`));
+  } finally {
+    globalThis.document = prevDocument;
+  }
+
+  // 5. UI hooks & privacy boundaries in index.html, app.js, styles.css
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
+  assert.match(html, /id="pdf-format-letter"[^>]*data-pdf-format="letter"/);
+  assert.match(html, /id="pdf-format-square"[^>]*data-pdf-format="keepsake-square"/);
+  assert.match(html, /id="pdf-dedication-input"[^>]*maxlength="120"/);
+  assert.match(html, /private on this device/i);
+  assert.match(app, /regenerateReadyPdf/);
+  assert.match(app, /PDF_DEDICATION_STORAGE_PREFIX/);
+  assert.match(app, /if \(!modalState \|\| pdfReadyState\) return;/);
+  assert.match(app, /pdfReadyState !== stateRef \|\| stateRef\.renderToken !== token/);
+  assert.match(app, /saveLocalPdfDedication\(evictedStory\.id, ""\)/);
+  assert.match(app, /saveLocalPdfDedication\(button\.dataset\.deleteStory, ""\)/);
+  assert.match(app, /#pdf-ready-modal button, #pdf-ready-modal a\[href\], #pdf-ready-modal input/);
+  assert.doesNotMatch(app, /window\.print\(\)/);
+  assert.match(css, /\.pdf-format-grid/);
+  assert.match(css, /\.pdf-dedication-input[\s\S]*min-height:\s*44px/);
+  assert.match(css, /@media\s*\(max-width:\s*440px\)/);
+});
+
+test("parent invite URL builder creates clean origin links without leaking family or story data", () => {
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const start = app.indexOf("const ALLOWED_INVITE_AGES =");
+  const end = app.indexOf("function applyLandingPresetParams(", start);
+  assert.ok(start > 0 && end > start);
+
+  const sandbox = {
+    URL,
+    URLSearchParams,
+    window: { location: { origin: "https://storybox-studio.netlify.app" } },
+    firstStorySparks: {
+      waldkindergarten: {},
+      "pattern-detective": {},
+      "pestalozzi-courage": {},
+      "world-words": {},
+      moon: {},
+      garden: {},
+      space: {},
+    },
+  };
+  vm.runInNewContext(
+    `${app.slice(start, end)}
+     globalThis.__inviteExports = {
+       parseLandingPresetParams,
+       buildParentInviteUrl,
+       buildParentInviteMessage,
+     };`,
+    sandbox
+  );
+  const { parseLandingPresetParams, buildParentInviteUrl, buildParentInviteMessage } =
+    sandbox.__inviteExports;
+
+  assert.equal(
+    buildParentInviteUrl({ origin: "https://storybox-studio.netlify.app", age: "1-2" }),
+    "https://storybox-studio.netlify.app/?age=1-2"
+  );
+  assert.equal(
+    buildParentInviteUrl({
+      origin: "https://storybox-studio.netlify.app/story/private-123?nickname=Milo&storyId=secret#hash",
+      age: "4-5",
+      spark: "waldkindergarten",
+    }),
+    "https://storybox-studio.netlify.app/?age=4-5&spark=waldkindergarten"
+  );
+  // Extra private fields or invalid age/spark must never leak into invite URL
+  const sanitizedUrl = buildParentInviteUrl({
+    origin: "https://storybox-studio.netlify.app",
+    age: "99-100",
+    spark: "unknown-spark",
+    storyId: "story-private-999",
+    nickname: "Milo",
+    childName: "Secret Child",
+  });
+  assert.equal(sanitizedUrl, "https://storybox-studio.netlify.app/");
+  assert.doesNotMatch(sanitizedUrl, /Milo|Secret|story-private|99-100|unknown-spark/i);
+
+  const msg = buildParentInviteMessage({ origin: "https://storybox-studio.netlify.app", age: "2-3" });
+  assert.equal(msg.url, "https://storybox-studio.netlify.app/?age=2-3");
+  assert.match(msg.text, /2–3 years/);
+  assert.match(msg.text, /https:\/\/storybox-studio\.netlify\.app\/\?age=2-3/);
+
+  assert.deepEqual({ ...parseLandingPresetParams("?age=1-2&spark=moon&storyId=abc") }, {
+    age: "1-2",
+    spark: "moon",
+  });
+  assert.deepEqual({ ...parseLandingPresetParams("?age=invalid&spark=evil") }, {
+    age: "",
+    spark: "",
+  });
+});
+
+test("landing ?age= and ?spark= presets switch to Create without auto-checking parent consent", () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
+
+  assert.match(html, /id="parent-invite-panel"/);
+  assert.match(html, /id="parent-invite-age"/);
+  for (const age of ["1-2", "2-3", "4-5", "6-7", "8-10"]) {
+    assert.match(html, new RegExp(`id="parent-invite-age"[\\s\\S]*?value="${age}"`));
+  }
+  assert.match(html, /id="copy-parent-invite-btn"/);
+  assert.match(html, /id="share-parent-invite-btn"/);
+  assert.match(css, /\.parent-invite-actions button\s*\{\s*min-height:\s*44px;/);
+  assert.match(css, /\.story-feedback-note-form button\s*\{\s*min-height:\s*44px;/);
+
+  const fnStart = app.indexOf("function applyLandingPresetParams(");
+  const fnEnd = app.indexOf("async function copyTextToClipboard(", fnStart);
+  assert.ok(fnStart > 0 && fnEnd > fnStart);
+  const fnSrc = app.slice(fnStart, fnEnd);
+  assert.doesNotMatch(fnSrc, /parent-confirm.*checked\s*=\s*true/);
+  assert.match(fnSrc, /parent-confirm.*checked\s*=\s*false/);
+
+  // Execute applyLandingPresetParams against a minimal mock DOM
+  const elements = {
+    '.view[data-view="create"]': { classList: { contains: () => false } },
+    "#age": { value: "" },
+    "#parent-confirm": { checked: true },
+    "#form-status": { textContent: "" },
+  };
+  let switchedTo = "";
+  let appliedSpark = "";
+  let statusMessage = "";
+  const helperStart = app.indexOf("const ALLOWED_INVITE_AGES =");
+  const sandbox = {
+    URL,
+    URLSearchParams,
+    window: { location: { origin: "https://storybox.example", search: "?age=1-2&spark=moon" } },
+    firstStorySparks: { moon: { label: "Bedtime Calm", age: "4-5" } },
+    $: (selector) => elements[selector] || null,
+    showView: (name) => {
+      switchedTo = name;
+    },
+    applyFirstStorySpark: (sparkName) => {
+      appliedSpark = sparkName;
+      elements["#age"].value = "4-5";
+      elements["#parent-confirm"].checked = false;
+    },
+    setStatus: (_el, msg) => {
+      statusMessage = msg;
+    },
+  };
+  vm.runInNewContext(
+    `${app.slice(helperStart, fnEnd)}
+     globalThis.__result = applyLandingPresetParams("?age=1-2&spark=moon");`,
+    sandbox
+  );
+  assert.equal(sandbox.__result, true);
+  assert.equal(switchedTo, "create");
+  assert.equal(appliedSpark, "moon");
+  assert.equal(elements["#age"].value, "1-2");
+  assert.equal(elements["#parent-confirm"].checked, false);
+  assert.match(statusMessage, /1–2 years/);
+
+  // Age-only invite preset must survive picking a spark afterwards
+  const sparkFnStart = app.indexOf("let invitedAgePreset =");
+  const sparkFnEnd = app.indexOf("function escapeHtml(", sparkFnStart);
+  assert.ok(sparkFnStart > 0 && sparkFnEnd > sparkFnStart);
+  const ageOnlyElements = {
+    '.view[data-view="create"]': { classList: { contains: () => true } },
+    "#age": { value: "" },
+    "#interests": { value: "" },
+    "#characters": { value: "" },
+    "#lesson": { value: "" },
+    "#parent-confirm": { checked: true },
+    "#form-status": { textContent: "" },
+    "#nickname": { focus() {} },
+  };
+  const ageOnlySandbox = {
+    URL,
+    URLSearchParams,
+    window: { location: { origin: "https://storybox.example", search: "?age=1-2" } },
+    firstStorySparks: {
+      waldkindergarten: {
+        label: "Swiss Waldkindergarten",
+        age: "4-5",
+        interests: "mossy trails",
+        characters: "squirrel",
+        lesson: "wonder",
+        mood: "gentle adventure",
+      },
+    },
+    $: (selector) => ageOnlyElements[selector] || null,
+    $$: () => [],
+    showView() {},
+    setStatus() {},
+    trackPilotEvent() {},
+  };
+  vm.runInNewContext(
+    `${app.slice(sparkFnStart, sparkFnEnd)}
+     ${app.slice(helperStart, fnEnd)}
+     applyLandingPresetParams("?age=1-2");
+     applyFirstStorySpark("waldkindergarten");`,
+    ageOnlySandbox
+  );
+  assert.equal(ageOnlyElements["#age"].value, "1-2");
+  assert.equal(ageOnlyElements["#parent-confirm"].checked, false);
+});
+
+test("pilot-metrics validates bounded anonymous feedback notes and surfaces them for admin", async () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+
+  assert.ok(ALLOWED_PILOT_EVENTS.has("story_feedback_note"));
+  assert.equal(MAX_FEEDBACK_NOTE_LENGTH, 180);
+  assert.match(html, /id="story-feedback-note"[^>]*maxlength="180"/);
+  assert.match(html, /id="story-feedback-note-submit"/);
+  assert.match(html, /id="admin-feedback-notes"/);
+  assert.match(app, /event:\s*"story_feedback_note"/);
+
+  // Sanitization strips control chars, collapses whitespace, and caps at 180 chars
+  assert.equal(sanitizeFeedbackNote("  Loved\u0000 the\r\nwatercolor\tfox!\u007F  "), "Loved the watercolor fox!");
+  assert.equal(sanitizeFeedbackNote("\u0000\u0007   \n\t"), "");
+  assert.equal(sanitizeFeedbackNote(null), "");
+  const longInput = `  ${"a".repeat(240)}  `;
+  const cleanedLong = sanitizeFeedbackNote(longInput);
+  assert.equal(cleanedLong.length, 180);
+
+  assert.equal(normalizeFeedbackSentiment("positive"), "positive");
+  assert.equal(normalizeFeedbackSentiment("negative"), "negative");
+  assert.equal(normalizeFeedbackSentiment("evil", "story_feedback_positive"), "positive");
+  assert.equal(normalizeFeedbackSentiment("evil"), "");
+
+  // Handler rejects empty or control-only story_feedback_note with 400
+  const emptyNoteRes = await pilotMetrics(
+    new Request("https://storybox.example/api/pilot-metrics", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://storybox.example",
+      },
+      body: JSON.stringify({ event: "story_feedback_note", sentiment: "positive", note: " \u0000\n " }),
+    }),
+    { ip: "127.0.0.1" }
+  );
+  assert.equal(emptyNoteRes.status, 400);
+
+  const piiNoteRes = await pilotMetrics(
+    new Request("https://storybox.example/api/pilot-metrics", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://storybox.example",
+      },
+      body: JSON.stringify({
+        event: "story_feedback_note",
+        sentiment: "positive",
+        note: "Email me at parent@example.com about this",
+      }),
+    }),
+    { ip: "127.0.0.1" }
+  );
+  assert.equal(piiNoteRes.status, 400);
+  assert.equal(containsFeedbackPii("Great for our 20 minute drive!"), false);
+  assert.equal(containsFeedbackPii("Loved this on a 15 min way home"), false);
+  assert.equal(containsFeedbackPii("Call 555-123-4567"), true);
+
+  // Storage records bounded anonymous notes (no visitor_id) and returns newest first in admin dashboard
+  const blobs = new Map();
+  let version = 0;
+  const memStore = {
+    async get(key) {
+      return blobs.has(key) ? structuredClone(blobs.get(key).data) : null;
+    },
+    async getWithMetadata(key) {
+      if (!blobs.has(key)) return null;
+      const entry = blobs.get(key);
+      return { data: structuredClone(entry.data), etag: entry.etag, metadata: {} };
+    },
+    async set(key, value, opts = {}) {
+      if (opts.onlyIfNew && blobs.has(key)) return { modified: false };
+      if (opts.onlyIfMatch && blobs.get(key)?.etag !== opts.onlyIfMatch) return { modified: false };
+      const etag = `v${++version}`;
+      blobs.set(key, { data: value, etag });
+      return { modified: true, etag };
+    },
+    async setJSON(key, value, opts = {}) {
+      return this.set(key, structuredClone(value), opts);
+    },
+    async delete(key) {
+      blobs.delete(key);
+    },
+  };
+
+  const t1 = new Date("2026-12-28T10:00:00.000Z");
+  const t2 = new Date("2026-12-28T10:05:00.000Z");
+  assert.equal(await recordFeedbackNote(memStore, { sentiment: "positive", note: "   " }, t1), null);
+  const first = await recordFeedbackNote(
+    memStore,
+    { sentiment: "positive", note: "My toddler loved the sleepy owl!" },
+    t1
+  );
+  const second = await recordFeedbackNote(
+    memStore,
+    { sentiment: "negative", note: "Chapter 2\n\u0000 felt a bit long" },
+    t2
+  );
+  assert.equal(first.note, "My toddler loved the sleepy owl!");
+  assert.equal(second.note, "Chapter 2 felt a bit long");
+  assert.equal("visitor_id" in first, false);
+
+  await recordMetricEvent(memStore, "story_feedback_note", "", t2);
+  const dashboard = await readDashboardData(memStore, t2);
+  assert.equal(dashboard.totals.story_feedback_note, 1);
+  assert.equal(dashboard.feedbackNotes.length, 2);
+  assert.equal(dashboard.feedbackNotes[0].note, "Chapter 2 felt a bit long");
+  assert.equal(dashboard.feedbackNotes[0].sentiment, "negative");
+  assert.equal(dashboard.feedbackNotes[1].note, "My toddler loved the sleepy owl!");
+  assert.equal(dashboard.feedbackNotes[1].sentiment, "positive");
+  assert.equal(
+    [...blobs.keys()].some((k) => k.startsWith("unique/story_feedback") || k.startsWith("daily-unique/")),
+    false
+  );
+});
+
+test("True Multi-Spread Art Consistency sanitizes style anchors, locks watercolor palette, and anchors spreads 2..N to Spread 1", async () => {
+  const validPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+  const anchor = sanitizeStyleAnchorReference({
+    spread_index: 0,
+    image_data_url: validPng,
+    palette_hint: "#f1e4cf, #8aa17f, #d79c59, #5a7496",
+  });
+  assert.deepEqual(anchor, {
+    spread_index: 0,
+    image_data_url: validPng,
+    palette_hint: "#f1e4cf, #8aa17f, #d79c59, #5a7496",
+  });
+
+  assert.equal(sanitizeStyleAnchorReference(null), null);
+  assert.equal(sanitizeStyleAnchorReference({ spread_index: -1, image_data_url: validPng }), null);
+  assert.equal(sanitizeStyleAnchorReference({ spread_index: 0, image_data_url: "https://example.com/a.png" }), null);
+  assert.equal(
+    sanitizeStyleAnchorReference({ spread_index: 0, image_data_url: `data:image/png;base64,${"A".repeat(460000)}` }),
+    null
+  );
+
+  const anchoredPrompt = buildIllustrationPrompt({
+    title: "The Paper Boat",
+    chapters: [
+      { title: "One", text: "Milo folded a tiny cream paper boat by the window. Rain tapped gently on the sill." },
+      { title: "Two", text: "The boat sailed past mossy stones and willow roots in the sunlit stream." },
+    ],
+    chapterIndex: 1,
+    spreadIndex: 1,
+    visualBible: "Milo wears a soft mustard raincoat and red boots.",
+    styleAnchorPalette: "#f1e4cf, #8aa17f, #d79c59",
+    hasStyleAnchor: true,
+  });
+  assert.match(anchoredPrompt, /Locked picture-book watercolor palette.*#f1e4cf, #8aa17f, #d79c59/);
+  assert.match(anchoredPrompt, /Series continuity: match the attached Spread 1 style anchor/);
+
+  const unanchoredPrompt = buildIllustrationPrompt({
+    title: "The Paper Boat",
+    chapters: [{ title: "One", text: "Milo folded a tiny cream paper boat." }],
+    chapterIndex: 0,
+    spreadIndex: 0,
+  });
+  assert.doesNotMatch(unanchoredPrompt, /Series continuity: match the attached Spread 1 style anchor/);
+
+  const origFetch = globalThis.fetch;
+  const origKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "test-key";
+  try {
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { images: [{ image_url: { url: validPng } }] } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    const rendered = await openrouterIllustration(anchoredPrompt, { styleAnchor: anchor });
+    assert.equal(rendered.styleAnchorApplied, true);
+    assert.equal(rendered.endpoint, "chat/completions");
+    assert.equal(rendered.referenceHashes.length, 1);
+    assert.match(calls[0].url, /\/chat\/completions$/);
+    const content = calls[0].body.messages[0].content;
+    assert.ok(content.some((part) => part.type === "image_url" && part.image_url?.url === validPng));
+    assert.ok(content.some((part) => part.type === "text" && /do NOT copy or repeat this layout/i.test(part.text)));
+
+    // Fallback to /images when multimodal endpoint is unavailable
+    let fallbackStep = 0;
+    globalThis.fetch = async (url) => {
+      fallbackStep += 1;
+      if (fallbackStep === 1) return new Response("unavailable", { status: 503 });
+      assert.match(String(url), /\/images$/);
+      return new Response(
+        JSON.stringify({ data: [{ b64_json: Buffer.from("pngdata").toString("base64"), media_type: "image/png" }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    const fallback = await openrouterIllustration(anchoredPrompt, { styleAnchor: anchor });
+    assert.equal(fallback.styleAnchorApplied, false);
+    assert.equal(fallback.endpoint, "images");
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = origKey;
+  }
+
+  const fnSource = fs.readFileSync(new URL("../netlify/functions/illustrate-chapter.mjs", import.meta.url), "utf8");
+  const appSource = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  assert.match(fnSource, /sanitizeStyleAnchorReference\(body\.style_anchor\)/);
+  assert.match(fnSource, /rawStyleAnchor\.spread_index !== spreadIndex/);
+  assert.match(fnSource, /moderateIllustrationPromptInput\(prompt, characterReferences, styleAnchor\)/);
+  assert.match(fnSource, /X-Storybox-Style-Anchor-Applied/);
+  assert.match(appSource, /function extractDominantWatercolorPalette/);
+  assert.match(appSource, /function buildStyleAnchorFromBlob/);
+  assert.match(appSource, /if \(pending\.includes\(0\)\)/);
+  assert.match(appSource, /style_anchor: activeStyleAnchor/);
+  assert.match(appSource, /styleAnchorDowngradedCount/);
+  assert.match(appSource, /const reanchorBook = needsRefresh\(existingRecords\[0\]\)/);
+});
+
+test("Storybox Learn enforces quality review, Take it offline companion, privacy boundary, and reversible overrides", async () => {
+  const {
+    getPublicLearnCatalog,
+    getPublicLearnThumbnail,
+    sanitizeOfflineCompanion,
+    sanitizeQualityReview,
+    validateLearnPublication,
+  } = await import("../netlify/lib/learn.mjs");
+  const { handleLearnRequest } = await import("../netlify/functions/learn.mjs");
+  const {
+    upsertEditorialInboxItem,
+    updateEditorialInboxItem,
+  } = await import("../netlify/lib/editorial-inbox.mjs");
+
+  const passingScores = {
+    accuracy: 5,
+    developmentalFit: 5,
+    learningDesign: 5,
+    craft: 5,
+    safety: 5,
+    accessibility: 4,
+    culturalCare: 4,
+  };
+  assert.equal(sanitizeQualityReview({ scores: passingScores }).passed, true);
+  assert.equal(
+    sanitizeQualityReview({ scores: { ...passingScores, safety: 3 } }).passed,
+    false
+  );
+  assert.equal(
+    sanitizeOfflineCompanion({ title: "Walk", activity: "", materials: ["Spoons"], prompts: ["Count"] }),
+    null
+  );
+
+  const records = new Map();
+  const store = {
+    async get(key) {
+      return records.has(key) ? structuredClone(records.get(key)) : null;
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async list({ prefix = "" } = {}) {
+      return {
+        blobs: [...records.keys()]
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key })),
+      };
+    },
+  };
+
+  const tinyPng = `data:image/png;base64,${Buffer.from("learn-thumb").toString("base64")}`;
+  const videoHash = "1".repeat(64);
+  const captionsHash = "2".repeat(64);
+  const sceneHash = "3".repeat(64);
+  const submitted = await upsertEditorialInboxItem(
+    {
+      id: "math-pattern-boat",
+      title: "The Red Paper Boat Pattern Walk",
+      contentType: "math-adventure",
+      ageBand: "2-3",
+      topic: "math",
+      learningGoal: "Notice and continue an AB repeating pattern using everyday objects.",
+      qualityRubric: "Accuracy 25/25; developmental fit 25/25; craft 25/25; accessibility 25/25.",
+      directorNote: "Internal director pacing note",
+      estimatedCostUsd: "$0.14",
+      sessionUrl: "https://app.devin.ai/sessions/internal-only",
+      transcript: "Pippa places one red leaf, then one smooth pebble, then one red leaf.",
+      parentGuide: {
+        whyItMatters: "Early pattern recognition lays the foundation for algebraic reasoning.",
+        talkAbout: ["What comes next after the pebble?", "Where do you see repeating patterns at home?"],
+        tryTogether: "Line up two kinds of kitchen spoons in a repeating AB pattern.",
+      },
+      offlineCompanion: {
+        title: "Kitchen & Porch Pattern Walk",
+        activity: "Collect six small safe objects of two kinds and take turns building and extending repeating patterns on the table.",
+        materials: ["3 wooden spoons", "3 cups", "Blank paper and crayon"],
+        prompts: ["Which piece belongs next?", "Can you make a new pattern for me to guess?"],
+        drawingPrompt: "Draw your favorite repeating pattern below.",
+      },
+      standardsAlignments: [
+        {
+          frameworkId: "head-start-elof",
+          code: "IT-C / P-MATH",
+          description: "Recognizes, duplicates, and extends simple repeating patterns.",
+        },
+        {
+          frameworkId: "lehrplan-21",
+          code: "MA.1",
+          description: "Explores regularity and patterns through concrete objects.",
+        },
+      ],
+      sourceNotes: [
+        {
+          title: "Head Start Early Learning Outcomes Framework",
+          organization: "HHS Office of Head Start",
+          url: "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
+          note: "Birth-to-five math progression reference.",
+        },
+      ],
+      thumbnailDataUrl: tinyPng,
+      artProvenance: {
+        model: "google/gemini-image",
+        prompt: "Calm watercolor red paper boat with leaf and pebble pattern.",
+        sourceRecord: "factory/output/math-pattern-boat/manifest.json",
+        contentHash: createHash("sha256").update(tinyPng).digest("hex"),
+        license: "original-storybox",
+        generationSettings: "16:9 watercolor; original Storybox cast.",
+        rightsRecord: "factory/output/math-pattern-boat/rights.json",
+        containsChildPhoto: false,
+        livingArtistImitation: false,
+        thirdPartyFranchise: false,
+      },
+      sceneProvenance: {
+        model: "google/gemini-image",
+        prompt: "Original watercolor math adventure scenes.",
+        sourceRecord: `https://cdn.example.com/scene-${sceneHash.slice(0, 16)}.json`,
+        contentHash: sceneHash,
+        license: "original-storybox",
+        generationSettings: "16:9 watercolor; original Storybox cast.",
+        rightsRecord: "factory/output/math-pattern-boat/rights.json",
+        containsChildPhoto: false,
+        livingArtistImitation: false,
+        thirdPartyFranchise: false,
+      },
+      videoUrl: `https://cdn.example.com/math-${videoHash.slice(0, 16)}.mp4`,
+      captionsUrl: `https://cdn.example.com/math-${captionsHash.slice(0, 16)}.srt`,
+      mediaIntegrity: {
+        videoSha256: videoHash,
+        captionsSha256: captionsHash,
+      },
+    },
+    { store }
+  );
+
+  // Unpublished items never appear in public Learn
+  const beforePublish = await getPublicLearnCatalog({ store });
+  assert.equal(beforePublish.items.length, 0);
+  assert.equal(await getPublicLearnThumbnail("math-pattern-boat", { store }), null);
+
+  // Publish with passing 7-part quality review + reversible editorial override
+  await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      status: "published",
+      rating: 5,
+      editorNote: "Private admin note that must never leak.",
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: { scores: passingScores },
+      editorialOverrides: {
+        learningGoal: "Spot, name, and extend an AB pattern together using household objects.",
+      },
+    },
+    { store }
+  );
+
+  const afterPublish = await getPublicLearnCatalog({ store });
+  assert.equal(afterPublish.items.length, 1);
+  assert.equal(
+    afterPublish.items[0].learningGoal,
+    "Spot, name, and extend an AB pattern together using household objects."
+  );
+  assert.equal("editorNote" in afterPublish.items[0], false);
+  assert.equal("directorNote" in afterPublish.items[0], false);
+  assert.equal("sessionUrl" in afterPublish.items[0], false);
+  assert.equal("estimatedCostUsd" in afterPublish.items[0], false);
+  assert.equal("revisionId" in afterPublish.items[0], false);
+  assert.equal(afterPublish.items[0].offlineCompanion.title, "Kitchen & Porch Pattern Walk");
+  assert.ok(afterPublish.mathPaths.length >= 6);
+  assert.match(afterPublish.standardsDisclaimer, /not affiliated with or endorsed/i);
+
+  // Reverting editorialOverrides on a published item without reconfirming moves it back to inbox
+  await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      editorialOverrides: null,
+    },
+    { store }
+  );
+  assert.equal((await getPublicLearnCatalog({ store })).items.length, 0);
+
+  // Re-confirming publish restores the Director's untouched original cut in public Learn
+  await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      status: "published",
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: { scores: passingScores },
+    },
+    { store }
+  );
+  const afterRevert = await getPublicLearnCatalog({ store });
+  assert.equal(
+    afterRevert.items[0].learningGoal,
+    "Notice and continue an AB repeating pattern using everyday objects."
+  );
+
+  // Saving unchanged inherited Learn fields on a published item preserves published status
+  const unchangedSave = await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      editorialOverrides: {
+        learningGoal: "Notice and continue an AB repeating pattern using everyday objects.",
+        topic: "math",
+      },
+    },
+    { store }
+  );
+  assert.equal(unchangedSave.item.status, "published");
+  assert.equal((await getPublicLearnCatalog({ store })).items.length, 1);
+
+  // Explicitly clearing an override field clears it instead of reviving prior content
+  const clearedTranscript = await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      editorialOverrides: { transcript: "" },
+    },
+    { store }
+  );
+  assert.equal(clearedTranscript.item.transcript, "");
+  assert.equal(clearedTranscript.item.status, "inbox");
+
+  // Restore Director's untouched original cut and reconfirm publish for HTTP handler checks
+  await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      editorialOverrides: null,
+      status: "published",
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: { scores: passingScores },
+    },
+    { store }
+  );
+
+  // Clearing qualityReview removes passing score and hides item from public Learn
+  const clearedReview = await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      qualityReview: null,
+    },
+    { store }
+  );
+  assert.equal(clearedReview.item.qualityReview, null);
+  assert.equal((await getPublicLearnCatalog({ store })).items.length, 0);
+
+  // Restore passing review for HTTP handler checks
+  await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      status: "published",
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: { scores: passingScores },
+    },
+    { store }
+  );
+
+  // Revision-bound thumbnail guard prevents serving a mismatched revision's artwork
+  const { getEditorialInboxThumbnail } = await import("../netlify/lib/editorial-inbox.mjs");
+  assert.equal(
+    await getEditorialInboxThumbnail("math-pattern-boat", {
+      revisionId: "wrong-revision-id",
+      store,
+    }),
+    null
+  );
+
+  // HTTP handler checks
+  const methodRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn", { method: "POST" }),
+    { store }
+  );
+  assert.equal(methodRes.status, 405);
+
+  const catalogRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn"),
+    { store }
+  );
+  assert.equal(catalogRes.status, 200);
+  const catalogJson = await catalogRes.json();
+  assert.equal(catalogJson.items.length, 1);
+
+  const thumbRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?thumbnail=math-pattern-boat"),
+    { store }
+  );
+  assert.equal(thumbRes.status, 200);
+  assert.equal(thumbRes.headers.get("content-type"), "image/png");
+
+  assert.throws(
+    () => validateLearnPublication({ ...afterRevert.items[0], offlineCompanion: null }, { passed: true }),
+    /Take it offline/
+  );
+
+  const htmlSource = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const appSource = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  assert.match(htmlSource, /data-view-link="learn"/);
+  assert.match(htmlSource, /id="view-learn"/);
+  assert.match(htmlSource, /id="learn-detail-modal"/);
+  assert.match(appSource, /function printLearnOfflineCompanion/);
+  assert.match(appSource, /function renderEditorialLearnStudio/);
+});
+
+test("Git-backed Editorial Inbox loads Day 1 in inbox state and layers Netlify Blobs review state", async () => {
+  const {
+    clearGitEditorialInboxCache,
+    getEditorialInboxThumbnail,
+    listEditorialInboxItems,
+    loadGitEditorialInboxItems,
+    sanitizeGitEditorialItem,
+    upsertEditorialInboxItem,
+  } = await import("../netlify/lib/editorial-inbox.mjs");
+  const { handleEditorialInboxRequest } = await import(
+    "../netlify/functions/editorial-inbox.mjs"
+  );
+  const { handleLearnRequest } = await import("../netlify/functions/learn.mjs");
+
+  clearGitEditorialInboxCache();
+
+  // Strict load verifies every committed JSON in data/editorial-inbox/
+  const gitMap = loadGitEditorialInboxItems({ strict: true, useCache: false });
+  assert.equal(gitMap.has("ep01-red-paper-boat"), true);
+  const seeded = gitMap.get("ep01-red-paper-boat");
+  assert.equal(seeded.title, "Pippa & Bramble | The Red Paper Boat of Willow Creek");
+  assert.equal(seeded.status, "inbox");
+  assert.equal(seeded.gitBacked, true);
+  assert.match(seeded.revisionId, /^git-[a-f0-9]{16}$/);
+  assert.equal(seeded.topic, "math");
+  assert.equal(seeded.ageBand, "4-5");
+  assert.ok(seeded.learningGoal.length > 20);
+  assert.match(seeded.transcript, /cherry-red paper/i);
+  assert.match(seeded.transcript, /five smooth stepping stones/i);
+  assert.ok(seeded.parentGuide?.talkAbout?.length >= 3);
+  assert.ok(seeded.offlineCompanion?.materials?.length >= 3);
+  assert.ok(seeded.standardsAlignments?.length >= 2);
+  assert.ok(seeded.sourceNotes?.length >= 2);
+  assert.equal("qualityReview" in seeded, false);
+  assert.ok(seeded.qualityRubric.includes("Accuracy & source integrity"));
+
+  // Deterministic revisionId across repeated loads
+  const reloaded = loadGitEditorialInboxItems({ strict: true, useCache: false });
+  assert.equal(reloaded.get("ep01-red-paper-boat").revisionId, seeded.revisionId);
+
+  // Git items can never auto-publish or pre-approve editorial qualityReview even if JSON tries
+  const forcedInbox = sanitizeGitEditorialItem({
+    id: "no-auto-publish",
+    title: "Never Auto-Publish",
+    ageBand: "4-5",
+    status: "published",
+    rating: 5,
+    editorNote: "Should be ignored",
+    qualityReview: {
+      scores: {
+        accuracy: 5,
+        developmentalFit: 5,
+        learningDesign: 5,
+        craft: 5,
+        safety: 5,
+        accessibility: 5,
+        culturalCare: 5,
+      },
+      notes: "Producer self-score must never satisfy editorial review",
+    },
+  });
+  assert.equal(forcedInbox.status, "inbox");
+  assert.equal(forcedInbox.rating, null);
+  assert.equal(forcedInbox.editorNote, "");
+  assert.equal(forcedInbox.reviewedAt, null);
+  assert.equal("qualityReview" in forcedInbox, false);
+
+  // Thumbnail file path traversal is rejected
+  assert.throws(
+    () =>
+      sanitizeGitEditorialItem(
+        {
+          id: "traversal-test",
+          title: "Traversal Test",
+          ageBand: "4-5",
+          thumbnailFile: "../../package.json",
+        },
+        {
+          gitInboxDir: new URL("../data/editorial-inbox", import.meta.url).pathname,
+        }
+      ),
+    /stay inside the editorial inbox directory/
+  );
+
+  // In-memory Netlify Blobs mock store (empty — no Director POST, no bearer token)
+  const records = new Map();
+  const store = {
+    async get(key) {
+      return records.has(key) ? structuredClone(records.get(key)) : null;
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async list({ prefix = "" } = {}) {
+      return {
+        blobs: [...records.keys()]
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key })),
+      };
+    },
+  };
+  const adminAuthorize = async () => ({ ok: true, mode: "admin", auth: null });
+
+  // Day 1 appears in Jason's Editorial Inbox automatically with no bearer token
+  const inboxRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox?status=inbox"),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(inboxRes.status, 200);
+  const inboxData = await inboxRes.json();
+  const day1 = inboxData.items.find((entry) => entry.id === "ep01-red-paper-boat");
+  assert.ok(day1);
+  assert.equal(day1.status, "inbox");
+  assert.equal("thumbnailDataUrl" in day1, false);
+  assert.equal(day1.thumbnailUrl, "/api/editorial-inbox?thumbnail=ep01-red-paper-boat");
+  assert.equal(day1.qualityReview, null);
+
+  // Thumbnail endpoint serves the committed JPEG artwork
+  const thumbRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox?thumbnail=ep01-red-paper-boat"),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(thumbRes.status, 200);
+  assert.equal(thumbRes.headers.get("content-type"), "image/jpeg");
+  assert.ok((await thumbRes.arrayBuffer()).byteLength > 10000);
+
+  // Unpublished Git-backed item never leaks into public /api/learn
+  const publicBeforeRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn"),
+    { store }
+  );
+  const publicBefore = await publicBeforeRes.json();
+  assert.equal(publicBefore.items.some((entry) => entry.id === "ep01-red-paper-boat"), false);
+
+  // Admin layers rating, revision notes, and editorial override in Blobs while preserving qualityReview
+  const ratedRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "ep01-red-paper-boat",
+        revisionId: day1.revisionId,
+        rating: 5,
+        editorNote: "Beautiful calm pacing — ready for Learn.",
+        editorialOverrides: {
+          learningGoal: "Fold a square into triangles and count five stepping stones together.",
+        },
+      }),
+    }),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(ratedRes.status, 200);
+  const ratedJson = await ratedRes.json();
+  assert.equal(ratedJson.item.rating, 5);
+  assert.equal(ratedJson.item.editorNote, "Beautiful calm pacing — ready for Learn.");
+  assert.equal(
+    ratedJson.item.learningGoal,
+    "Fold a square into triangles and count five stepping stones together."
+  );
+  assert.equal(ratedJson.item.qualityReview, null);
+  assert.equal(records.has("item/ep01-red-paper-boat"), false);
+
+  // Publishing without an independent admin qualityReview never exposes Day 1 in public /api/learn
+  const publishWithoutQualityRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "ep01-red-paper-boat",
+        revisionId: day1.revisionId,
+        status: "published",
+        trustClearances: { moderation: true, rights: true, provider: true },
+      }),
+    }),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(publishWithoutQualityRes.status, 200);
+  const publicWithoutQuality = await (
+    await handleLearnRequest(
+      new Request("https://storybox-studio.netlify.app/api/learn"),
+      { store }
+    )
+  ).json();
+  assert.equal(
+    publicWithoutQuality.items.some((entry) => entry.id === "ep01-red-paper-boat"),
+    false
+  );
+
+  // Admin publishes Day 1 only after providing an explicit 7-part editorial qualityReview + trust clearances
+  const publishRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "ep01-red-paper-boat",
+        revisionId: day1.revisionId,
+        status: "published",
+        trustClearances: { moderation: true, rights: true, provider: true },
+        qualityReview: {
+          scores: {
+            accuracy: 5,
+            developmentalFit: 5,
+            learningDesign: 4,
+            craft: 5,
+            safety: 5,
+            accessibility: 5,
+            culturalCare: 4,
+          },
+          notes: "Independently reviewed by editorial.",
+        },
+      }),
+    }),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(publishRes.status, 200);
+  const publishedJson = await publishRes.json();
+  assert.equal(publishedJson.item.status, "published");
+
+  // Published Day 1 now appears in public /api/learn with editorial override and thumbnail
+  const publicAfterRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn"),
+    { store }
+  );
+  const publicAfter = await publicAfterRes.json();
+  const publicDay1 = publicAfter.items.find((entry) => entry.id === "ep01-red-paper-boat");
+  assert.ok(publicDay1);
+  assert.equal(
+    publicDay1.learningGoal,
+    "Fold a square into triangles and count five stepping stones together."
+  );
+  assert.equal("editorNote" in publicDay1, false);
+  assert.equal("directorNote" in publicDay1, false);
+
+  const publicThumbRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?thumbnail=ep01-red-paper-boat"),
+    { store }
+  );
+  assert.equal(publicThumbRes.status, 200);
+  assert.equal(publicThumbRes.headers.get("content-type"), "image/jpeg");
+
+  // Archiving and deleting hides the Git-backed revision via Blobs deletion marker
+  const archiveRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "ep01-red-paper-boat",
+        revisionId: day1.revisionId,
+        status: "archived",
+      }),
+    }),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(archiveRes.status, 200);
+
+  const deleteRes = await handleEditorialInboxRequest(
+    new Request(
+      `https://storybox-studio.netlify.app/api/editorial-inbox?id=ep01-red-paper-boat&revision=${encodeURIComponent(
+        day1.revisionId
+      )}`,
+      { method: "DELETE" }
+    ),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(deleteRes.status, 200);
+
+  const afterDelete = await listEditorialInboxItems({ store });
+  assert.equal(afterDelete.items.some((entry) => entry.id === "ep01-red-paper-boat"), false);
+  assert.equal(await getEditorialInboxThumbnail("ep01-red-paper-boat", { store }), null);
+
+  // A new Git revision (changed content) gets a new deterministic revisionId and re-enters inbox
+  const revisedGit = await listEditorialInboxItems({
+    store,
+    gitItems: [
+      {
+        id: "ep01-red-paper-boat",
+        title: "Pippa & Bramble | The Red Paper Boat of Willow Creek (Cut 2)",
+        ageBand: "4-5",
+      },
+    ],
+  });
+  const revisedItem = revisedGit.items.find((entry) => entry.id === "ep01-red-paper-boat");
+  assert.ok(revisedItem);
+  assert.notEqual(revisedItem.revisionId, day1.revisionId);
+  assert.equal(revisedItem.status, "inbox");
+  assert.equal(revisedItem.rating, null);
+
+  // Newer Git revision overrides an older Director Blob submission, and deleting a Blob submission unmasks Git
+  const collisionRecords = new Map();
+  const collisionStore = {
+    async get(key) {
+      return collisionRecords.has(key) ? structuredClone(collisionRecords.get(key)) : null;
+    },
+    async setJSON(key, value) {
+      collisionRecords.set(key, structuredClone(value));
+    },
+    async list({ prefix = "" } = {}) {
+      return {
+        blobs: [...collisionRecords.keys()]
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key })),
+      };
+    },
+  };
+  await collisionStore.setJSON("item/ep02-collision", {
+    id: "ep02-collision",
+    revisionId: "blob-old-rev",
+    title: "Director Older Blob Cut",
+    ageBand: "4-5",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const newerGitList = await listEditorialInboxItems({
+    store: collisionStore,
+    gitItems: [
+      {
+        id: "ep02-collision",
+        title: "Newer Git Cut",
+        ageBand: "4-5",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+    ],
+  });
+  assert.equal(newerGitList.items.length, 1);
+  assert.equal(newerGitList.items[0].title, "Newer Git Cut");
+
+  // Retrying the superseded Director Blob delivery does not overwrite or hide the newer Git revision
+  await collisionStore.setJSON("item/ep02-collision", {
+    id: "ep02-collision",
+    submissionId: "dir-sub-old-1",
+    revisionId: "blob-old-rev",
+    title: "Director Older Blob Cut",
+    ageBand: "4-5",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const retryResult = await upsertEditorialInboxItem(
+    {
+      id: "ep02-collision",
+      submissionId: "dir-sub-old-1",
+      title: "Director Older Blob Cut",
+      ageBand: "4-5",
+    },
+    {
+      store: collisionStore,
+      gitItems: [
+        {
+          id: "ep02-collision",
+          title: "Newer Git Cut",
+          ageBand: "4-5",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+        },
+      ],
+    }
+  );
+  assert.equal(retryResult.item.title, "Newer Git Cut");
+  assert.equal(retryResult.created, false);
+
+  // If the Blob submission is newer but deleted, the non-deleted Git revision is surfaced
+  await collisionStore.setJSON("item/ep02-collision", {
+    id: "ep02-collision",
+    revisionId: "blob-newer-rev",
+    title: "Director Newer Blob Cut",
+    ageBand: "4-5",
+    createdAt: "2026-01-03T00:00:00.000Z",
+    updatedAt: "2026-01-03T00:00:00.000Z",
+  });
+  await collisionStore.setJSON("deletion/ep02-collision/blob-newer-rev", {
+    revisionId: "blob-newer-rev",
+    deletedAt: "2026-01-04T00:00:00.000Z",
+  });
+  const unmaskedGitList = await listEditorialInboxItems({
+    store: collisionStore,
+    gitItems: [
+      {
+        id: "ep02-collision",
+        title: "Committed Git Cut",
+        ageBand: "4-5",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+    ],
+  });
+  assert.equal(unmaskedGitList.items.length, 1);
+  assert.equal(unmaskedGitList.items[0].title, "Committed Git Cut");
+
+  // netlify.toml bundles data/editorial-inbox/** for Netlify Functions
+  const netlifyToml = fs.readFileSync(new URL("../netlify.toml", import.meta.url), "utf8");
+  assert.match(netlifyToml, /included_files\s*=\s*\["data\/editorial-inbox\/\*\*"\]/);
 });

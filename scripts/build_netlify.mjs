@@ -3,7 +3,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 const source = new URL("../static/", import.meta.url);
 const output = new URL("../netlify-dist/", import.meta.url);
 const publicFiles = [
-  "app.js", "book-reader.js", "cinema-engine.js", "index.html", "print-book.css",
+  "app.js", "book-reader.js", "cinema-engine.js", "family-voice.js", "index.html", "print-book.css",
   "privacy.html", "story-circle.js", "styles.css", "terms.html",
 ];
 const conceptArt = /<!-- INTERNAL-CONCEPT-ART:START -->[\s\S]*?<!-- INTERNAL-CONCEPT-ART:END -->/g;
