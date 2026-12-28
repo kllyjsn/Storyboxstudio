@@ -49,7 +49,7 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
 
-  const allowDirectorToken = method === "GET" || method === "POST";
+  const allowDirectorToken = method === "POST";
   const access = deps.authorize
     ? await deps.authorize(req, { allowDirectorToken })
     : await authorizeRequest(req, { allowDirectorToken });

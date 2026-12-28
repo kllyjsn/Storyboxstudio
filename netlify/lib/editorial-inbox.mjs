@@ -155,13 +155,6 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     Number.isInteger(rawQualityScore) && rawQualityScore >= 0 && rawQualityScore <= 100
       ? rawQualityScore
       : null;
-  const rawStatus = cleanSingleLine(input.status || "", 24).toLowerCase();
-  const status = ALLOWED_EDITORIAL_STATUSES.has(rawStatus)
-    ? rawStatus
-    : existing?.status && ALLOWED_EDITORIAL_STATUSES.has(existing.status)
-      ? existing.status
-      : "inbox";
-
   const thumbnailDataUrl =
     input.thumbnailDataUrl !== undefined
       ? sanitizeThumbnailDataUrl(String(input.thumbnailDataUrl || ""))
@@ -198,12 +191,12 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     youtubeDescription: cleanMultiLine(input.youtubeDescription ?? existing?.youtubeDescription ?? "", 2000),
     chaptersText: cleanMultiLine(input.chaptersText ?? existing?.chaptersText ?? "", 1200),
     source: cleanSingleLine(input.source ?? existing?.source ?? "Storybox Director", 80) || "Storybox Director",
-    status,
-    rating: existing?.rating ?? null,
-    editorNote: existing?.editorNote || "",
+    status: "inbox",
+    rating: null,
+    editorNote: "",
     createdAt: existing?.createdAt || now,
     updatedAt: now,
-    reviewedAt: existing?.reviewedAt || null,
+    reviewedAt: null,
   };
 }
 

@@ -20,6 +20,7 @@ import json
 import os
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 from pathlib import Path
 
@@ -77,6 +78,10 @@ def main() -> int:
     token = os.environ.get("STORYBOX_DIRECTOR_INBOX_TOKEN", "").strip()
     if not token:
         print("Error: STORYBOX_DIRECTOR_INBOX_TOKEN environment variable is required.", file=sys.stderr)
+        return 1
+    endpoint = urllib.parse.urlparse(args.endpoint)
+    if endpoint.scheme != "https" or not endpoint.netloc or endpoint.username or endpoint.password:
+        print("Error: --endpoint must be a credential-free https:// URL.", file=sys.stderr)
         return 1
 
     chapters_text = ""
