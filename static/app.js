@@ -16,6 +16,7 @@ const state = {
   editorialInbox: null,
   editorialInboxFilter: "inbox",
   editorialInboxRequestId: 0,
+  editorialDrafts: new Map(),
   pendingFactoryVisualBible: "",
   pendingFactoryPresetSignature: "",
   pendingSequel: null,
@@ -6114,6 +6115,53 @@ function renderEditorialProvenanceSource(value) {
   return `<span class="editorial-provenance-source">${label}</span>`;
 }
 
+function editorialDraftKey(card) {
+  return `${card?.dataset.editorialId || ""}:${card?.dataset.editorialRevision || ""}`;
+}
+
+function syncEditorialApprovalButtons(card) {
+  if (!card) return;
+  const allClear = [...card.querySelectorAll("[data-editorial-clearance]")].every(
+    (checkbox) => checkbox.checked
+  );
+  const assetsReady = card.dataset.editorialAssetsReady === "true";
+  card
+    .querySelectorAll(
+      '[data-editorial-action="approved"], [data-editorial-action="published"]'
+    )
+    .forEach((button) => {
+      button.disabled = !allClear || !assetsReady;
+    });
+}
+
+function captureEditorialDrafts() {
+  document.querySelectorAll("[data-editorial-id]").forEach((card) => {
+    if (card.dataset.editorialDraftPersisted === "true") return;
+    state.editorialDrafts.set(editorialDraftKey(card), {
+      editorNote: card.querySelector(".editorial-note-field textarea")?.value || "",
+      trustClearances: Object.fromEntries(
+        [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+          input.dataset.editorialClearance,
+          input.checked,
+        ])
+      ),
+    });
+  });
+}
+
+function restoreEditorialDrafts(list) {
+  list.querySelectorAll("[data-editorial-id]").forEach((card) => {
+    const draft = state.editorialDrafts.get(editorialDraftKey(card));
+    if (!draft) return;
+    const note = card.querySelector(".editorial-note-field textarea");
+    if (note) note.value = draft.editorNote;
+    card.querySelectorAll("[data-editorial-clearance]").forEach((input) => {
+      input.checked = draft.trustClearances?.[input.dataset.editorialClearance] === true;
+    });
+    syncEditorialApprovalButtons(card);
+  });
+}
+
 function renderEditorialInbox(data) {
   const list = $("#editorial-inbox-list");
   if (!list) return;
@@ -6173,9 +6221,12 @@ function renderEditorialInbox(data) {
       const missingReviewAsset =
         videoTypes.has(item.contentType)
           ? !videoBound || !captionsBound || !sceneSourceBound
-          : item.videoUrl
-            ? !videoBound
-            : !deliverableBound || !deliverableArtBound;
+          : (!item.videoUrl && !item.deliverableUrl) ||
+            Boolean(item.videoUrl && !videoBound) ||
+            Boolean(
+              item.deliverableUrl &&
+                (!deliverableBound || !deliverableArtBound)
+            );
       const clearances = item.trustClearances || {};
       const missingTrustClearance =
         clearances.moderation !== true ||
@@ -6184,7 +6235,7 @@ function renderEditorialInbox(data) {
       const contentLabel = EDITORIAL_CONTENT_LABELS[item.contentType] || "Educational media";
       const ageLabel = EDITORIAL_AGE_LABELS[item.ageBand] || item.ageBand || "Age not set";
       const rating = Number.isInteger(item.rating) ? item.rating : 0;
-      return `<article class="editorial-inbox-card" data-editorial-id="${escapeHtml(item.id)}" data-editorial-revision="${escapeHtml(
+      return `<article class="editorial-inbox-card" data-editorial-assets-ready="${missingReviewAsset ? "false" : "true"}" data-editorial-id="${escapeHtml(item.id)}" data-editorial-revision="${escapeHtml(
         item.revisionId || ""
       )}">
         ${thumbnail}
@@ -6367,6 +6418,8 @@ function renderEditorialInbox(data) {
     })
     .join("");
 
+  restoreEditorialDrafts(list);
+
   list.querySelectorAll("[data-editorial-rating]").forEach((button) => {
     button.addEventListener("click", () => {
       const card = button.closest("[data-editorial-id]");
@@ -6408,21 +6461,7 @@ function renderEditorialInbox(data) {
   list.querySelectorAll("[data-editorial-clearance]").forEach((input) => {
     input.addEventListener("change", () => {
       const card = input.closest("[data-editorial-id]");
-      const allClear = [...card.querySelectorAll("[data-editorial-clearance]")].every(
-        (checkbox) => checkbox.checked
-      );
-      const assetWarning = [...card.querySelectorAll(".editorial-deliverable-warning")].some(
-        (warning) =>
-          warning.textContent.includes("deliverable") ||
-          warning.textContent.includes("Video and captions")
-      );
-      card
-        .querySelectorAll(
-          '[data-editorial-action="approved"], [data-editorial-action="published"]'
-        )
-        .forEach((button) => {
-          button.disabled = !allClear || assetWarning;
-        });
+      syncEditorialApprovalButtons(card);
     });
   });
   list.querySelectorAll("[data-editorial-delete]").forEach((button) => {
@@ -6440,6 +6479,7 @@ async function loadEditorialInbox({ force = false } = {}) {
   const status = $("#editorial-inbox-status");
   const list = $("#editorial-inbox-list");
   if (!state.youtubeFactoryAdmin || !status || !list) return;
+  captureEditorialDrafts();
   if (state.editorialInbox && !force) {
     renderEditorialInbox(state.editorialInbox);
     return;
@@ -6491,6 +6531,8 @@ async function updateEditorialItem(card, patch, focusSelector = "") {
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "Could not save editorial review.");
+    state.editorialDrafts.delete(editorialDraftKey(card));
+    card.dataset.editorialDraftPersisted = "true";
     state.editorialInbox = null;
     await loadEditorialInbox({ force: true });
     const refreshedCard = document.querySelector(
@@ -6521,6 +6563,8 @@ async function deleteEditorialItem(card) {
     );
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "Could not delete editorial delivery.");
+    state.editorialDrafts.delete(editorialDraftKey(card));
+    card.dataset.editorialDraftPersisted = "true";
     state.editorialInbox = null;
     await loadEditorialInbox({ force: true });
     document.querySelector('[data-editorial-filter][aria-selected="true"]')?.focus();

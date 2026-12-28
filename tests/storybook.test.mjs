@@ -117,6 +117,10 @@ test("editorial inbox accepts broad educational content from birth onward and sa
   assert.equal(unscored.qualityScore, null);
   assert.equal(sanitizeHttpsUrl("javascript:alert(1)"), "");
   assert.throws(
+    () => sanitizeEditorialSubmission({ title: "Unaged lesson" }),
+    /valid age band/
+  );
+  assert.throws(
     () => sanitizeEditorialSubmission({ title: "Unsafe", videoUrl: "http://example.com/video.mp4" }),
     /https/
   );
@@ -159,7 +163,7 @@ test("editorial thumbnails require provenance and stay out of list responses", a
   await assert.rejects(
     () =>
       upsertEditorialInboxItem(
-        { id: "missing-provenance", title: "Missing provenance", thumbnailDataUrl: tinyPng },
+        { id: "missing-provenance", title: "Missing provenance", ageBand: "6-7", thumbnailDataUrl: tinyPng },
         { store }
       ),
     /requires provenance/
@@ -169,6 +173,7 @@ test("editorial thumbnails require provenance and stay out of list responses", a
       id: "pattern-film",
       title: "Pattern Film",
       contentType: "story-film",
+      ageBand: "6-7",
       thumbnailDataUrl: tinyPng,
       artProvenance: {
         model: "google/gemini-image",
@@ -277,7 +282,7 @@ test("editorial thumbnails require provenance and stay out of list responses", a
     });
   });
   await assert.rejects(
-    () => upsertEditorialInboxItem({ id: "overflow", title: "Overflow" }, { store }),
+    () => upsertEditorialInboxItem({ id: "overflow", title: "Overflow", ageBand: "6-7" }, { store }),
     /Inbox is full/
   );
   await assert.rejects(
@@ -285,7 +290,7 @@ test("editorial thumbnails require provenance and stay out of list responses", a
     /title is required/
   );
   await assert.rejects(
-    () => upsertEditorialInboxItem({ id: "replacement", title: "Replacement" }, { store }),
+    () => upsertEditorialInboxItem({ id: "replacement", title: "Replacement", ageBand: "6-7" }, { store }),
     /Remove an archived/
   );
   records.set("review/existing-0/revision-0", {
@@ -307,10 +312,10 @@ test("editorial thumbnails require provenance and stay out of list responses", a
   assert.equal(records.has("item/existing-0"), true);
   assert.equal(records.has("deletion/existing-0/revision-0"), true);
   await assert.doesNotReject(() =>
-    upsertEditorialInboxItem({ id: "replacement", title: "Replacement" }, { store })
+    upsertEditorialInboxItem({ id: "replacement", title: "Replacement", ageBand: "6-7" }, { store })
   );
   await assert.rejects(
-    () => upsertEditorialInboxItem({ id: "existing-0", title: "Reactivated" }, { store }),
+    () => upsertEditorialInboxItem({ id: "existing-0", title: "Reactivated", ageBand: "6-7" }, { store }),
     /Inbox is full/
   );
 });
@@ -430,6 +435,23 @@ test("editorial approval requires inspectable deliverables and captions for film
     () =>
       validateEditorialApproval(
         {
+          contentType: "lesson",
+          videoUrl: `https://cdn.example.com/lesson-${videoHash.slice(0, 16)}.mp4`,
+          deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
+          mediaIntegrity: {
+            videoSha256: videoHash,
+            deliverableSha256: deliverableHash,
+          },
+        },
+        "approved",
+        cleared
+      ),
+    /Visual provenance/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
           contentType: "story-film",
           videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
           captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
@@ -445,6 +467,7 @@ test("editorial approval requires inspectable deliverables and captions for film
     id: "replacement-film",
     submissionId: "cut-one",
     title: "Replacement Film",
+    ageBand: "6-7",
     contentType: "story-film",
     videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
     captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
@@ -493,6 +516,7 @@ test("editorial reviews are revision-bound and Director feedback exposes only th
       id: "revision-bound",
       title: "Revision One",
       contentType: "lesson",
+      ageBand: "6-7",
       deliverableUrl: "https://cdn.example.com/lesson.pdf",
     },
     { store }
@@ -661,6 +685,8 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(appSource, /Scene generation settings:/);
   assert.match(appSource, /renderEditorialProvenanceSource/);
   assert.match(appSource, /deliverableArtBound/);
+  assert.match(appSource, /captureEditorialDrafts/);
+  assert.match(appSource, /restoreEditorialDrafts/);
   assert.match(endpointSource, /verifyDirectorBearerToken/);
   assert.match(endpointSource, /isYouTubeFactoryAdmin/);
   assert.match(endpointSource, /allowDirectorToken = method === "POST"/);
@@ -674,6 +700,7 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(submitSource, /--deliverable-art-provenance-file/);
   assert.match(submitSource, /scene_record\["scene_provenance"\]/);
   assert.match(submitSource, /factory scene manifest does not match the submitted video/);
+  assert.match(submitSource, /deliverable art provenance does not match the submitted deliverable/);
   assert.match(submitSource, /--submission-id requires --id/);
   assert.match(submitSource, /default=None/);
   assert.match(factorySource, /"scene_assets": scene_assets/);
