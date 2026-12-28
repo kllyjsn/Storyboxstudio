@@ -13,6 +13,10 @@ const state = {
   moviePilot: null,
   youtubeFactoryAdmin: false,
   youtubeFactoryCatalog: null,
+  editorialInbox: null,
+  editorialInboxFilter: "inbox",
+  editorialInboxRequestId: 0,
+  editorialDrafts: new Map(),
   pendingFactoryVisualBible: "",
   pendingFactoryPresetSignature: "",
   pendingSequel: null,
@@ -6020,6 +6024,7 @@ async function loadYouTubeFactoryCatalog() {
   const statusEl = $("#factory-status");
   const gridEl = $("#factory-episodes-grid");
   if (!state.youtubeFactoryAdmin || !statusEl || !gridEl) return;
+  loadEditorialInbox();
   loadAdminFunnelDashboard();
   if (state.youtubeFactoryCatalog) {
     renderYouTubeFactory(state.youtubeFactoryCatalog);
@@ -6039,6 +6044,570 @@ async function loadYouTubeFactoryCatalog() {
     statusEl.textContent = err.message || "Unable to load YouTube Factory.";
   }
 }
+
+const EDITORIAL_STATUS_LABELS = {
+  inbox: "Inbox",
+  approved: "Approved",
+  revisions: "Revisions requested",
+  published: "Published",
+  archived: "Archived",
+};
+
+const EDITORIAL_CONTENT_LABELS = {
+  "story-film": "Story film",
+  "science-film": "Science film",
+  "language-play": "Language play",
+  "math-adventure": "Math adventure",
+  "nature-film": "Nature film",
+  song: "Song",
+  "parent-guide": "Parent guide",
+  lesson: "Lesson",
+  other: "Educational media",
+};
+
+const EDITORIAL_AGE_LABELS = {
+  "0-12m": "Birth–12 months",
+  "1-2": "1–2 years",
+  "2-3": "2–3 years",
+  "4-5": "4–5 years",
+  "6-7": "6–7 years",
+  "8-10": "8–10 years",
+  "11-13": "11–13 years",
+  "14-18": "14–18 years",
+  adult: "Adults",
+  "all-ages": "All ages",
+};
+
+function formatEditorialDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function isContentAddressedHttpsUrl(value, hash) {
+  if (!value || !hash) return false;
+  try {
+    const parsed = new URL(value);
+    return (
+      parsed.protocol === "https:" &&
+      !parsed.username &&
+      !parsed.password &&
+      value.toLowerCase().includes(hash.slice(0, 16))
+    );
+  } catch {
+    return false;
+  }
+}
+
+function renderEditorialProvenanceSource(value) {
+  const label = escapeHtml(value || "No source record");
+  try {
+    const parsed = new URL(value);
+    if (
+      parsed.protocol === "https:" &&
+      !parsed.username &&
+      !parsed.password
+    ) {
+      return `<a class="editorial-provenance-source" href="${label}" target="_blank" rel="noopener noreferrer">${label}</a>`;
+    }
+  } catch {}
+  return `<span class="editorial-provenance-source">${label}</span>`;
+}
+
+function editorialDraftKey(card) {
+  return `${card?.dataset.editorialId || ""}:${card?.dataset.editorialRevision || ""}`;
+}
+
+function syncEditorialApprovalButtons(card) {
+  if (!card) return;
+  const allClear = [...card.querySelectorAll("[data-editorial-clearance]")].every(
+    (checkbox) => checkbox.checked
+  );
+  const assetsReady = card.dataset.editorialAssetsReady === "true";
+  card
+    .querySelectorAll(
+      '[data-editorial-action="approved"], [data-editorial-action="published"]'
+    )
+    .forEach((button) => {
+      button.disabled = !allClear || !assetsReady;
+    });
+}
+
+function captureEditorialDraft(card) {
+  if (!card || card.dataset.editorialDraftPersisted === "true") return;
+  state.editorialDrafts.set(editorialDraftKey(card), {
+    editorNote: card.querySelector(".editorial-note-field textarea")?.value || "",
+    trustClearances: Object.fromEntries(
+      [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+        input.dataset.editorialClearance,
+        input.checked,
+      ])
+    ),
+  });
+}
+
+function restoreEditorialDrafts(list) {
+  list.querySelectorAll("[data-editorial-id]").forEach((card) => {
+    const draft = state.editorialDrafts.get(editorialDraftKey(card));
+    if (!draft) return;
+    const note = card.querySelector(".editorial-note-field textarea");
+    if (note) note.value = draft.editorNote;
+    card.querySelectorAll("[data-editorial-clearance]").forEach((input) => {
+      input.checked = draft.trustClearances?.[input.dataset.editorialClearance] === true;
+    });
+    syncEditorialApprovalButtons(card);
+  });
+}
+
+function renderEditorialInbox(data) {
+  const list = $("#editorial-inbox-list");
+  if (!list) return;
+  const counts = data?.counts || {};
+  ["inbox", "approved", "revisions", "published", "all"].forEach((status) => {
+    const count = $(`#editorial-count-${status}`);
+    if (count) count.textContent = String(Number(counts[status] || 0));
+  });
+  document.querySelectorAll("[data-editorial-filter]").forEach((tab) => {
+    const active = tab.dataset.editorialFilter === state.editorialInboxFilter;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  const items = Array.isArray(data?.items) ? data.items : [];
+  if (!items.length) {
+    list.innerHTML = `<div class="editorial-inbox-empty">
+      <h3>${state.editorialInboxFilter === "inbox" ? "Inbox zero" : `No ${escapeHtml(EDITORIAL_STATUS_LABELS[state.editorialInboxFilter] || state.editorialInboxFilter).toLowerCase()} work`}</h3>
+      <p>The Storybox Director’s next finished educational piece will arrive here with its video, learning goal, thumbnail, captions, and launch copy.</p>
+    </div>`;
+    return;
+  }
+
+  list.innerHTML = items
+    .map((item) => {
+      const qualityScore =
+        Number.isInteger(item.qualityScore) && item.qualityScore >= 0
+          ? `<span class="editorial-quality-score">${escapeHtml(String(item.qualityScore))}/100 Director preflight</span>`
+          : "";
+      const thumbnail = item.thumbnailUrl
+        ? `<img class="editorial-card-thumbnail" src="${escapeHtml(item.thumbnailUrl)}" alt="" loading="lazy">`
+        : `<div class="editorial-card-thumbnail editorial-card-fallback" aria-hidden="true"><span>${escapeHtml(
+            (item.title || "S").slice(0, 1).toUpperCase()
+          )}</span></div>`;
+      const reviewUrl = item.videoUrl || item.deliverableUrl || "";
+      const videoTypes = new Set(["story-film", "science-film", "nature-film"]);
+      const videoHash = item.mediaIntegrity?.videoSha256 || "";
+      const captionsHash = item.mediaIntegrity?.captionsSha256 || "";
+      const deliverableHash = item.mediaIntegrity?.deliverableSha256 || "";
+      const videoBound =
+        Boolean(item.videoUrl && videoHash) &&
+        item.videoUrl.toLowerCase().includes(videoHash.slice(0, 16));
+      const captionsBound =
+        Boolean(item.captionsUrl && captionsHash) &&
+        item.captionsUrl.toLowerCase().includes(captionsHash.slice(0, 16));
+      const deliverableBound =
+        Boolean(item.deliverableUrl && deliverableHash) &&
+        item.deliverableUrl.toLowerCase().includes(deliverableHash.slice(0, 16));
+      const sceneHash = item.sceneProvenance?.contentHash || "";
+      const sceneSourceBound = isContentAddressedHttpsUrl(
+        item.sceneProvenance?.sourceRecord,
+        sceneHash
+      );
+      const deliverableArtBound =
+        Boolean(item.deliverableArtProvenance && deliverableHash) &&
+        item.deliverableArtProvenance.contentHash === deliverableHash;
+      const hasLearningCriteria = Boolean(
+        String(item.learningGoal || "").trim() &&
+          String(item.qualityRubric || "").trim()
+      );
+      const requiresVideoChecks =
+        videoTypes.has(item.contentType) || Boolean(item.videoUrl);
+      const missingVideoAssets =
+        requiresVideoChecks &&
+        (!videoBound || !captionsBound || !sceneSourceBound);
+      const missingDeliverableAssets =
+        (!requiresVideoChecks && !item.deliverableUrl) ||
+        Boolean(
+          item.deliverableUrl && (!deliverableBound || !deliverableArtBound)
+        );
+      const missingReviewAsset =
+        !hasLearningCriteria || missingVideoAssets || missingDeliverableAssets;
+      const clearances = item.trustClearances || {};
+      const missingTrustClearance =
+        clearances.moderation !== true ||
+        clearances.rights !== true ||
+        clearances.provider !== true;
+      const contentLabel = EDITORIAL_CONTENT_LABELS[item.contentType] || "Educational media";
+      const ageLabel = EDITORIAL_AGE_LABELS[item.ageBand] || item.ageBand || "Age not set";
+      const rating = Number.isInteger(item.rating) ? item.rating : 0;
+      return `<article class="editorial-inbox-card" data-editorial-assets-ready="${missingReviewAsset ? "false" : "true"}" data-editorial-id="${escapeHtml(item.id)}" data-editorial-revision="${escapeHtml(
+        item.revisionId || ""
+      )}">
+        ${thumbnail}
+        <div class="editorial-card-body">
+          <div class="editorial-card-meta">
+            <span class="editorial-status-pill ${escapeHtml(item.status || "inbox")}">${escapeHtml(
+              EDITORIAL_STATUS_LABELS[item.status] || "Inbox"
+            )}</span>
+            <span>${escapeHtml(contentLabel)} · ${escapeHtml(ageLabel)}</span>
+            ${qualityScore}
+          </div>
+          <p class="eyebrow">${escapeHtml(item.seriesTitle || "Storybox Originals")}${
+            item.episodeCode ? ` · ${escapeHtml(item.episodeCode)}` : ""
+          }</p>
+          <h3>${escapeHtml(item.title || "Untitled")}</h3>
+          ${item.hook ? `<p class="editorial-card-hook">${escapeHtml(item.hook)}</p>` : ""}
+          ${
+            item.learningGoal
+              ? `<div class="editorial-learning-goal"><strong>Learning goal</strong><span>${escapeHtml(item.learningGoal)}</span></div>`
+              : ""
+          }
+          <div class="editorial-card-facts">
+            ${item.runtimeLabel ? `<span>${escapeHtml(item.runtimeLabel)}</span>` : ""}
+            ${item.estimatedCostUsd ? `<span>${escapeHtml(item.estimatedCostUsd)}</span>` : ""}
+            ${item.updatedAt ? `<time>${escapeHtml(formatEditorialDate(item.updatedAt))}</time>` : ""}
+          </div>
+          ${
+            item.synopsis ||
+            item.directorNote ||
+            item.youtubeDescription ||
+            item.chaptersText ||
+            item.qualityRubric ||
+            item.artProvenance ||
+            item.sceneProvenance ||
+            item.deliverableArtProvenance ||
+            item.mediaIntegrity
+              ? `<details class="editorial-details">
+                  <summary>Director’s brief</summary>
+                  ${item.synopsis ? `<p>${escapeHtml(item.synopsis)}</p>` : ""}
+                  ${item.directorNote ? `<p><strong>Director note:</strong> ${escapeHtml(item.directorNote)}</p>` : ""}
+                  ${item.youtubeTitle ? `<p><strong>Launch title:</strong> ${escapeHtml(item.youtubeTitle)}</p>` : ""}
+                  ${item.qualityRubric ? `<p><strong>Director preflight rubric:</strong> ${escapeHtml(item.qualityRubric)}</p>` : ""}
+                  ${
+                    item.artProvenance
+                      ? `<p><strong>Art provenance:</strong> ${escapeHtml(
+                          item.artProvenance.model || "Unknown model"
+                        )}</p><p><strong>Art source:</strong> ${renderEditorialProvenanceSource(
+                          item.artProvenance.sourceRecord
+                        )}</p><p><strong>Rights:</strong> ${escapeHtml(
+                          item.artProvenance.license || "Unspecified"
+                        )} · ${escapeHtml(item.artProvenance.rightsRecord || "No rights record")}</p><p class="editorial-preserve-lines">${escapeHtml(
+                          item.artProvenance.prompt || ""
+                        )}</p>`
+                      : ""
+                  }
+                  ${
+                    item.sceneProvenance
+                      ? `<p><strong>Scene provenance:</strong> ${escapeHtml(
+                          item.sceneProvenance.model || "Unknown model"
+                        )}</p><p><strong>Scene manifest:</strong> ${renderEditorialProvenanceSource(
+                          item.sceneProvenance.sourceRecord
+                        )}</p><p><strong>Scene rights:</strong> ${escapeHtml(
+                          item.sceneProvenance.license || "Unspecified"
+                        )} · ${escapeHtml(
+                          item.sceneProvenance.rightsRecord || "No rights record"
+                        )}</p><p class="editorial-preserve-lines"><strong>Scene manifest hash:</strong> ${escapeHtml(
+                          item.sceneProvenance.contentHash || "No hash"
+                        )}</p><p class="editorial-preserve-lines"><strong>Scene prompt policy:</strong> ${escapeHtml(
+                          item.sceneProvenance.prompt || ""
+                        )}</p><p class="editorial-preserve-lines"><strong>Scene generation settings:</strong> ${escapeHtml(
+                          item.sceneProvenance.generationSettings || ""
+                        )}</p>`
+                      : ""
+                  }
+                  ${
+                    item.deliverableArtProvenance
+                      ? `<p><strong>Deliverable visual provenance:</strong> ${escapeHtml(
+                          item.deliverableArtProvenance.model || "Unknown model"
+                        )}</p><p><strong>Deliverable visual source:</strong> ${renderEditorialProvenanceSource(
+                          item.deliverableArtProvenance.sourceRecord
+                        )}</p><p><strong>Deliverable visual rights:</strong> ${escapeHtml(
+                          item.deliverableArtProvenance.license || "Unspecified"
+                        )} · ${escapeHtml(
+                          item.deliverableArtProvenance.rightsRecord || "No rights record"
+                        )}</p><p class="editorial-preserve-lines">${escapeHtml(
+                          item.deliverableArtProvenance.prompt || ""
+                        )}</p>`
+                      : ""
+                  }
+                  ${
+                    item.mediaIntegrity
+                      ? `<p><strong>Media integrity:</strong> ${escapeHtml(
+                          item.mediaIntegrity.videoSha256 ||
+                            item.mediaIntegrity.deliverableSha256 ||
+                            ""
+                        ).slice(0, 16)}…</p>`
+                      : ""
+                  }
+                  ${item.youtubeDescription ? `<p class="editorial-preserve-lines">${escapeHtml(item.youtubeDescription)}</p>` : ""}
+                  ${item.chaptersText ? `<pre>${escapeHtml(item.chaptersText)}</pre>` : ""}
+                </details>`
+              : ""
+          }
+          <div class="editorial-review-row">
+            <span>Editorial rating</span>
+            <div class="editorial-rating" role="group" aria-label="Rate ${escapeHtml(item.title || "this piece")}">
+              ${[1, 2, 3, 4, 5]
+                .map(
+                  (score) =>
+                    `<button type="button" data-editorial-rating="${score}" class="${score <= rating ? "selected" : ""}" aria-label="${score} out of 5" aria-pressed="${score === rating ? "true" : "false"}">${score}</button>`
+                )
+                .join("")}
+            </div>
+          </div>
+          <label class="editorial-note-field">
+            <span>Revision notes</span>
+            <textarea rows="2" maxlength="1200" placeholder="What would make this exceptional?">${escapeHtml(
+              item.editorNote || ""
+            )}</textarea>
+          </label>
+          <fieldset class="editorial-clearances">
+            <legend>Trust clearance</legend>
+            <label><input type="checkbox" data-editorial-clearance="moderation" ${
+              clearances.moderation ? "checked" : ""
+            }> Child-safety moderation passed</label>
+            <label><input type="checkbox" data-editorial-clearance="rights" ${
+              clearances.rights ? "checked" : ""
+            }> Rights and originality verified</label>
+            <label><input type="checkbox" data-editorial-clearance="provider" ${
+              clearances.provider ? "checked" : ""
+            }> Models and providers approved</label>
+          </fieldset>
+          <div class="editorial-card-actions">
+            ${
+              reviewUrl
+                ? `<a class="primary-button compact editorial-review-link" href="${escapeHtml(reviewUrl)}" target="_blank" rel="noopener">Review ${item.videoUrl ? "video" : "deliverable"}</a>`
+                : ""
+            }
+            ${
+              item.captionsUrl
+                ? `<a class="secondary-button compact editorial-review-link" href="${escapeHtml(item.captionsUrl)}" target="_blank" rel="noopener">Review captions</a>`
+                : ""
+            }
+            ${
+              item.sessionUrl
+                ? `<a class="quiet-button compact editorial-review-link" href="${escapeHtml(item.sessionUrl)}" target="_blank" rel="noopener">Open director run</a>`
+                : ""
+            }
+            <button type="button" class="primary-button compact" data-editorial-action="approved" ${
+              missingReviewAsset || missingTrustClearance ? "disabled" : ""
+            }>Approve</button>
+            <button type="button" class="secondary-button compact" data-editorial-action="revisions">Request revisions</button>
+            <button type="button" class="secondary-button compact" data-editorial-action="published" ${
+              missingReviewAsset || missingTrustClearance ? "disabled" : ""
+            }>Mark published</button>
+            <button type="button" class="quiet-button compact" data-editorial-action="archived">Archive</button>
+            ${
+              item.status === "archived"
+                ? '<button type="button" class="quiet-button compact editorial-delete-button" data-editorial-delete>Remove from inbox</button>'
+                : ""
+            }
+          </div>
+          <div class="editorial-item-status" role="status" aria-live="polite"></div>
+          ${
+            missingReviewAsset
+              ? `<p class="editorial-deliverable-warning">${
+                  !hasLearningCriteria
+                    ? "A learning goal and quality rubric are required before approval."
+                    : missingVideoAssets
+                      ? "Video, captions, and scene provenance must be reviewable before approval."
+                      : "A reviewable deliverable with visual provenance must be attached before approval."
+                }</p>`
+              : ""
+          }
+          ${
+            !missingReviewAsset && missingTrustClearance
+              ? '<p class="editorial-deliverable-warning">Complete all three trust clearances before approval.</p>'
+              : ""
+          }
+        </div>
+      </article>`;
+    })
+    .join("");
+
+  restoreEditorialDrafts(list);
+
+  list.querySelectorAll("[data-editorial-rating]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
+      const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
+      const trustClearances = Object.fromEntries(
+        [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+          input.dataset.editorialClearance,
+          input.checked,
+        ])
+      );
+      updateEditorialItem(
+        card,
+        {
+          rating: Number(button.dataset.editorialRating),
+          editorNote: note,
+          trustClearances,
+        },
+        `[data-editorial-rating="${button.dataset.editorialRating}"]`
+      );
+    });
+  });
+  list.querySelectorAll("[data-editorial-action]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
+      const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
+      const trustClearances = Object.fromEntries(
+        [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+          input.dataset.editorialClearance,
+          input.checked,
+        ])
+      );
+      updateEditorialItem(card, {
+        status: button.dataset.editorialAction,
+        editorNote: note,
+        trustClearances,
+      });
+    });
+  });
+  list.querySelectorAll("[data-editorial-clearance]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const card = input.closest("[data-editorial-id]");
+      captureEditorialDraft(card);
+      syncEditorialApprovalButtons(card);
+    });
+  });
+  list.querySelectorAll(".editorial-note-field textarea").forEach((input) => {
+    input.addEventListener("input", () => {
+      captureEditorialDraft(input.closest("[data-editorial-id]"));
+    });
+  });
+  list.querySelectorAll("[data-editorial-delete]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
+      if (!window.confirm("Remove this archived delivery from the Editorial Inbox?")) {
+        return;
+      }
+      deleteEditorialItem(card);
+    });
+  });
+}
+
+async function loadEditorialInbox({ force = false } = {}) {
+  const status = $("#editorial-inbox-status");
+  const list = $("#editorial-inbox-list");
+  if (!state.youtubeFactoryAdmin || !status || !list) return;
+  if (state.editorialInbox && !force) {
+    renderEditorialInbox(state.editorialInbox);
+    return;
+  }
+  const requestId = ++state.editorialInboxRequestId;
+  status.textContent = "Loading editorial inbox…";
+  list.setAttribute("aria-busy", "true");
+  try {
+    const response = await fetch(`/api/editorial-inbox?status=${encodeURIComponent(state.editorialInboxFilter)}`);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Unable to load Editorial Inbox.");
+    if (requestId !== state.editorialInboxRequestId) return;
+    state.editorialInbox = data;
+    status.textContent = data.total
+      ? `${data.total} educational piece${data.total === 1 ? "" : "s"} in the studio.`
+      : "The Director is working. Finished educational pieces will arrive here.";
+    renderEditorialInbox(data);
+  } catch (err) {
+    if (requestId !== state.editorialInboxRequestId) return;
+    status.textContent = err.message || "Unable to load Editorial Inbox.";
+    list.innerHTML = "";
+  } finally {
+    if (requestId === state.editorialInboxRequestId) {
+      list.removeAttribute("aria-busy");
+    }
+  }
+}
+
+async function updateEditorialItem(card, patch, focusSelector = "") {
+  if (!card?.dataset.editorialId) return;
+  const itemId = card.dataset.editorialId;
+  const status = card.querySelector(".editorial-item-status");
+  const disabledStates = new Map(
+    [...card.querySelectorAll("button")].map((button) => [button, button.disabled])
+  );
+  if (status) status.textContent = "Saving…";
+  card.querySelectorAll("button").forEach((button) => {
+    button.disabled = true;
+  });
+  try {
+    const response = await fetch("/api/editorial-inbox", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: card.dataset.editorialId,
+        revisionId: card.dataset.editorialRevision,
+        ...patch,
+      }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Could not save editorial review.");
+    state.editorialDrafts.delete(editorialDraftKey(card));
+    card.dataset.editorialDraftPersisted = "true";
+    state.editorialInbox = null;
+    await loadEditorialInbox({ force: true });
+    const refreshedCard = document.querySelector(
+      `[data-editorial-id="${CSS.escape(itemId)}"]`
+    );
+    const focusTarget = focusSelector
+      ? refreshedCard?.querySelector(focusSelector)
+      : document.querySelector('[data-editorial-filter][aria-selected="true"]');
+    focusTarget?.focus();
+  } catch (err) {
+    if (status) status.textContent = err.message || "Could not save editorial review.";
+    disabledStates.forEach((disabled, button) => {
+      button.disabled = disabled;
+    });
+  }
+}
+
+async function deleteEditorialItem(card) {
+  if (!card?.dataset.editorialId) return;
+  const status = card.querySelector(".editorial-item-status");
+  if (status) status.textContent = "Deleting…";
+  try {
+    const response = await fetch(
+      `/api/editorial-inbox?id=${encodeURIComponent(card.dataset.editorialId)}&revision=${encodeURIComponent(
+        card.dataset.editorialRevision || ""
+      )}`,
+      { method: "DELETE" }
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Could not delete editorial delivery.");
+    state.editorialDrafts.delete(editorialDraftKey(card));
+    card.dataset.editorialDraftPersisted = "true";
+    state.editorialInbox = null;
+    await loadEditorialInbox({ force: true });
+    document.querySelector('[data-editorial-filter][aria-selected="true"]')?.focus();
+  } catch (err) {
+    if (status) status.textContent = err.message || "Could not delete editorial delivery.";
+  }
+}
+
+$("#editorial-refresh-btn")?.addEventListener("click", () => {
+  state.editorialInbox = null;
+  loadEditorialInbox({ force: true });
+});
+
+document.querySelectorAll("[data-editorial-filter]").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    state.editorialInboxFilter = tab.dataset.editorialFilter || "inbox";
+    state.editorialInbox = null;
+    loadEditorialInbox({ force: true });
+  });
+  tab.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    const tabs = [...document.querySelectorAll("[data-editorial-filter]")];
+    const currentIndex = tabs.indexOf(tab);
+    if (currentIndex < 0) return;
+    event.preventDefault();
+    const direction = event.key === "ArrowRight" ? 1 : -1;
+    const next = tabs[(currentIndex + direction + tabs.length) % tabs.length];
+    next?.focus();
+    next?.click();
+  });
+});
 
 async function loadAdminFunnelDashboard() {
   const grid = $("#admin-funnel-grid");

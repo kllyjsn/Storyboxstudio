@@ -57,6 +57,14 @@ def content_digest(*parts: str) -> str:
     return h.hexdigest()[:16]
 
 
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def require_factory_admin(operator_email: str) -> str:
     normalized = (operator_email or "").strip().lower()
     if normalized != FACTORY_ADMIN_EMAIL:
@@ -419,6 +427,16 @@ def generate_bridge_clip(
     if out_mp4.exists() and meta_path.exists() and out_mp4.stat().st_size > 80000:
         cached_meta = json.loads(meta_path.read_text(encoding="utf-8"))
         if cached_meta.get("content_hash") == sig:
+            cached_meta.update(
+                {
+                    "model": VIDEO_MODEL,
+                    "prompt": prompt,
+                    "duration_s": round(probe_duration(out_mp4), 2),
+                    "first_frame_sha256": hashlib.sha256(first_bytes).hexdigest(),
+                    "last_frame_sha256": hashlib.sha256(last_bytes).hexdigest(),
+                }
+            )
+            meta_path.write_text(json.dumps(cached_meta, indent=2), encoding="utf-8")
             return float(cached_meta.get("cost_usd", 0.0))
 
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
@@ -469,10 +487,14 @@ def generate_bridge_clip(
                 json.dumps(
                     {
                         "model": VIDEO_MODEL,
+                        "prompt": prompt,
                         "cost_usd": round(cost, 4),
                         "duration_s": round(probe_duration(out_mp4), 2),
                         "content_hash": sig,
-                    }
+                        "first_frame_sha256": hashlib.sha256(first_bytes).hexdigest(),
+                        "last_frame_sha256": hashlib.sha256(last_bytes).hexdigest(),
+                    },
+                    indent=2,
                 ),
                 encoding="utf-8",
             )
@@ -1313,6 +1335,36 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
 
     print("[5/5] Mastering -14 LUFS audio & rendering 1080p 30fps YouTube MP4…", flush=True)
     result = stitch_episode_video(work_dir, series, episode, script, plates, bridges, beat_wavs)
+    scene_assets = []
+    for plate in plates:
+        if not plate.is_file():
+            continue
+        provenance_path = plate.with_suffix(".provenance.json")
+        if not provenance_path.is_file():
+            raise RuntimeError(f"Missing plate provenance: {provenance_path}")
+        scene_assets.append(
+            {
+                "kind": "watercolor-plate",
+                "file": plate.name,
+                "sha256": file_sha256(plate),
+                "generation": json.loads(provenance_path.read_text(encoding="utf-8")),
+            }
+        )
+    for bridge in bridges.values():
+        if not bridge.is_file():
+            continue
+        provenance_path = bridge.with_suffix(".json")
+        if not provenance_path.is_file():
+            raise RuntimeError(f"Missing bridge provenance: {provenance_path}")
+        scene_assets.append(
+            {
+                "kind": "scene-bridge",
+                "file": bridge.name,
+                "sha256": file_sha256(bridge),
+                "generation": json.loads(provenance_path.read_text(encoding="utf-8")),
+            }
+        )
+    final_video = Path(result["video_path"])
     manifest = {
         **result,
         "series_id": series["series_id"],
@@ -1324,6 +1376,18 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
             "video": VIDEO_MODEL,
         },
         "plate_provenance": [str(p.with_suffix(".provenance.json")) for p in plates + [work_dir / "thumbnail.png"]],
+        "scene_assets": scene_assets,
+        "video_sha256": file_sha256(final_video),
+        "scene_provenance": {
+            "model": IMAGE_MODEL,
+            "prompt": series["visual_bible"],
+            "license": "original-storybox",
+            "generationSettings": "Storybox Factory 16:9 watercolor scene pipeline; model defaults; no living-artist reference.",
+            "rightsRecord": f"Storybox original series {series['series_id']} / episode {episode['id']}",
+            "containsChildPhoto": False,
+            "livingArtistImitation": False,
+            "thirdPartyFranchise": False,
+        },
         "costs_usd": {
             "art_est": round(art_cost, 2),
             "bridges_measured": round(bridge_cost, 2),

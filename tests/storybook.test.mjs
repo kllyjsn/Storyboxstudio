@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { createHash } from "node:crypto";
 import {
   ALLOWED_AGES,
   ALLOWED_LEARNING_FOCUSES,
@@ -19,6 +20,21 @@ import {
   storyDigest,
 } from "../netlify/lib/storybox.mjs";
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
+import {
+  computeEditorialCounts,
+  deleteEditorialInboxItem,
+  getEditorialFeedback,
+  getEditorialInboxThumbnail,
+  listEditorialInboxItems,
+  sanitizeArtProvenance,
+  sanitizeEditorialPatch,
+  sanitizeEditorialSubmission,
+  sanitizeHttpsUrl,
+  updateEditorialInboxItem,
+  upsertEditorialInboxItem,
+  validateEditorialApproval,
+  verifyDirectorBearerToken,
+} from "../netlify/lib/editorial-inbox.mjs";
 import {
   MOVIE_CLIP_DURATION_SECONDS,
   MOVIE_MODEL,
@@ -66,6 +82,675 @@ test("one-to-two-year-old stories use toddler-safe rhythm and simple language gu
   assert.match(prompt, /simple concrete words and sentences under 10 words/);
   assert.match(prompt, /Repeat one warm refrain/);
   assert.match(prompt, /Avoid suspense, separation, villains/);
+});
+
+test("editorial inbox accepts broad educational content from birth onward and sanitizes delivery metadata", () => {
+  const item = sanitizeEditorialSubmission({
+    id: "math-patterns-001",
+    title: "  The   Pattern Parade\u0000 ",
+    contentType: "math-adventure",
+    ageBand: "0-12m",
+    learningGoal: "Notice repeating sound and color patterns.",
+    qualityScore: 94,
+    qualityRubric: "Story craft 24/25; learning clarity 24/25; visual continuity 23/25; accessibility 23/25.",
+    hook: "A calm first pattern film for babies and parents.",
+    videoUrl: "https://cdn.example.com/pattern-parade.mp4",
+    sessionUrl: "https://app.devin.ai/sessions/director-run",
+    status: "published",
+  });
+  assert.equal(item.id, "math-patterns-001");
+  assert.equal(item.title, "The Pattern Parade");
+  assert.equal(item.contentType, "math-adventure");
+  assert.equal(item.ageBand, "0-12m");
+  assert.equal(item.qualityScore, 94);
+  assert.match(item.qualityRubric, /learning clarity/);
+  assert.equal(item.status, "inbox");
+  const unscored = sanitizeEditorialSubmission(
+    {
+      id: item.id,
+      title: item.title,
+      qualityRubric: item.qualityRubric,
+      qualityScore: null,
+    },
+    { ...item, qualityScore: null }
+  );
+  assert.equal(unscored.qualityScore, null);
+  assert.equal(sanitizeHttpsUrl("javascript:alert(1)"), "");
+  assert.throws(
+    () => sanitizeEditorialSubmission({ title: "Unaged lesson" }),
+    /valid age band/
+  );
+  assert.throws(
+    () => sanitizeEditorialSubmission({ title: "Unsafe", videoUrl: "http://example.com/video.mp4" }),
+    /https/
+  );
+
+  const revised = sanitizeEditorialPatch(
+    { status: "revisions", rating: 3, editorNote: "Slow down the middle section." },
+    item
+  );
+  assert.equal(revised.status, "revisions");
+  assert.equal(revised.rating, 3);
+  assert.equal(revised.editorNote, "Slow down the middle section.");
+  assert.throws(() => sanitizeEditorialPatch({ rating: 6 }, item), /between 1 and 5/);
+  assert.deepEqual(computeEditorialCounts([item, revised]), {
+    all: 2,
+    inbox: 1,
+    approved: 0,
+    revisions: 1,
+    published: 0,
+    archived: 0,
+  });
+});
+
+test("editorial thumbnails require provenance and stay out of list responses", async () => {
+  const records = new Map();
+  const store = {
+    async get(key) {
+      return structuredClone(records.get(key) ?? null);
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async delete(key) {
+      records.delete(key);
+    },
+  };
+  const tinyPng = `data:image/png;base64,${Buffer.from("thumbnail").toString("base64")}`;
+  const videoHash = "a".repeat(64);
+  const captionsHash = "b".repeat(64);
+  assert.equal(sanitizeArtProvenance({ model: "x", prompt: "", sourceRecord: "manifest.json" }), null);
+  await assert.rejects(
+    () =>
+      upsertEditorialInboxItem(
+        { id: "missing-provenance", title: "Missing provenance", ageBand: "6-7", thumbnailDataUrl: tinyPng },
+        { store }
+      ),
+    /requires provenance/
+  );
+  await upsertEditorialInboxItem(
+    {
+      id: "pattern-film",
+      title: "Pattern Film",
+      contentType: "story-film",
+      ageBand: "6-7",
+      learningGoal: "Notice repeating sound and visual patterns.",
+      qualityRubric: "Developmental fit 25/25; craft 25/25; safety 25/25; accessibility 25/25.",
+      thumbnailDataUrl: tinyPng,
+      artProvenance: {
+        model: "google/gemini-image",
+        prompt: "A calm watercolor pattern parade.",
+        sourceRecord: "factory/output/pattern-film/manifest.json",
+        contentHash: createHash("sha256").update(tinyPng).digest("hex"),
+        license: "original-storybox",
+        generationSettings: "Model defaults; 16:9 watercolor; no reference artist.",
+        rightsRecord: "factory/output/pattern-film/manifest.json",
+        containsChildPhoto: false,
+        livingArtistImitation: false,
+        thirdPartyFranchise: false,
+      },
+      sceneProvenance: {
+        model: "google/gemini-image",
+        prompt: "Series-wide original watercolor scene direction.",
+        sourceRecord: `https://cdn.example.com/scene-${"9".repeat(16)}.json`,
+        contentHash: "9".repeat(64),
+        license: "original-storybox",
+        generationSettings: "16:9 watercolor; no reference artist.",
+        rightsRecord: "factory/output/pattern-film/rights.json",
+        containsChildPhoto: false,
+        livingArtistImitation: false,
+        thirdPartyFranchise: false,
+      },
+      videoUrl: `https://cdn.example.com/pattern-${videoHash.slice(0, 16)}.mp4`,
+      captionsUrl: `https://cdn.example.com/pattern-${captionsHash.slice(0, 16)}.srt`,
+      mediaIntegrity: {
+        videoSha256: videoHash,
+        captionsSha256: captionsHash,
+      },
+    },
+    { store }
+  );
+  const listed = await listEditorialInboxItems({ store });
+  assert.equal(listed.items.length, 1);
+  assert.equal("thumbnailDataUrl" in listed.items[0], false);
+  assert.equal(listed.items[0].thumbnailUrl, "/api/editorial-inbox?thumbnail=pattern-film");
+  const thumbnail = await getEditorialInboxThumbnail("pattern-film", { store });
+  assert.equal(thumbnail.contentType, "image/png");
+  assert.equal(thumbnail.body.toString(), "thumbnail");
+
+  const reviewed = await updateEditorialInboxItem(
+    "pattern-film",
+    {
+      revisionId: listed.items[0].revisionId,
+      status: "approved",
+      rating: 5,
+      editorNote: "Ship it.",
+      trustClearances: { moderation: true, rights: true, provider: true },
+    },
+    { store }
+  );
+  assert.equal(reviewed.item.status, "approved");
+  assert.equal(reviewed.item.rating, 5);
+  await upsertEditorialInboxItem(
+    {
+      id: "pattern-film",
+      title: "Pattern Film, revised",
+      hook: "A clearer opening.",
+    },
+    { store }
+  );
+  const afterRevision = await listEditorialInboxItems({ store });
+  assert.equal(afterRevision.items[0].title, "Pattern Film, revised");
+  assert.equal(afterRevision.items[0].status, "inbox");
+  assert.equal(afterRevision.items[0].editorNote, "");
+  assert.match(afterRevision.items[0].videoUrl, new RegExp(videoHash.slice(0, 16)));
+  const captionsOnlyUpdate = sanitizeEditorialSubmission(
+    {
+      id: afterRevision.items[0].id,
+      title: afterRevision.items[0].title,
+      mediaIntegrity: { captionsSha256: "f".repeat(64) },
+    },
+    afterRevision.items[0]
+  );
+  assert.equal(captionsOnlyUpdate.mediaIntegrity.videoSha256, videoHash);
+  assert.equal(captionsOnlyUpdate.mediaIntegrity.captionsSha256, "f".repeat(64));
+  records.set(`deletion/pattern-film/${afterRevision.items[0].revisionId}`, {
+    revisionId: afterRevision.items[0].revisionId,
+    deletedAt: new Date().toISOString(),
+  });
+  assert.equal(await getEditorialInboxThumbnail("pattern-film", { store }), null);
+  assert.equal(await getEditorialFeedback("pattern-film", { store }), null);
+  assert.equal(
+    await updateEditorialInboxItem(
+      "pattern-film",
+      {
+        revisionId: afterRevision.items[0].revisionId,
+        status: "revisions",
+      },
+      { store }
+    ),
+    null
+  );
+
+  const capacityIds = Array.from({ length: 120 }, (_, index) => `existing-${index}`);
+  records.set("items-index", capacityIds);
+  capacityIds.forEach((id, index) => {
+    records.set(`item/${id}`, {
+      id,
+      title: `Existing ${index}`,
+      revisionId: `revision-${index}`,
+      createdAt: new Date(index).toISOString(),
+      updatedAt: new Date(index).toISOString(),
+    });
+  });
+  await assert.rejects(
+    () => upsertEditorialInboxItem({ id: "overflow", title: "Overflow", ageBand: "6-7" }, { store }),
+    /Inbox is full/
+  );
+  await assert.rejects(
+    () => upsertEditorialInboxItem({ id: "invalid", title: "" }, { store }),
+    /title is required/
+  );
+  await assert.rejects(
+    () => upsertEditorialInboxItem({ id: "replacement", title: "Replacement", ageBand: "6-7" }, { store }),
+    /Remove an archived/
+  );
+  records.set("review/existing-0/revision-0", {
+    revisionId: "revision-0",
+    status: "archived",
+  });
+  await assert.rejects(
+    () =>
+      deleteEditorialInboxItem("existing-0", {
+        revisionId: "stale-revision",
+        store,
+      }),
+    /newer Director revision/
+  );
+  await deleteEditorialInboxItem("existing-0", {
+    revisionId: "revision-0",
+    store,
+  });
+  assert.equal(records.has("item/existing-0"), true);
+  assert.equal(records.has("deletion/existing-0/revision-0"), true);
+  await assert.doesNotReject(() =>
+    upsertEditorialInboxItem({ id: "replacement", title: "Replacement", ageBand: "6-7" }, { store })
+  );
+  await assert.rejects(
+    () => upsertEditorialInboxItem({ id: "existing-0", title: "Reactivated", ageBand: "6-7" }, { store }),
+    /Inbox is full/
+  );
+});
+
+test("editorial approval requires inspectable deliverables and captions for films", () => {
+  const cleared = { moderation: true, rights: true, provider: true };
+  const videoHash = "c".repeat(64);
+  const captionsHash = "d".repeat(64);
+  const deliverableHash = "e".repeat(64);
+  const deliverableArtProvenance = {
+    model: "Storybox human editorial",
+    prompt: "Original diagrams and typography for this lesson.",
+    sourceRecord: "factory/lesson-visual-record.json",
+    contentHash: deliverableHash,
+    license: "original-storybox",
+    generationSettings: "Human-reviewed vector layout.",
+    rightsRecord: "factory/lesson-rights.json",
+    containsChildPhoto: false,
+    livingArtistImitation: false,
+    thirdPartyFranchise: false,
+  };
+  const sceneProvenance = {
+    model: "google/gemini-image",
+    prompt: "Original watercolor scenes.",
+    sourceRecord: `https://cdn.example.com/scene-${"8".repeat(16)}.json`,
+    contentHash: "8".repeat(64),
+    license: "original-storybox",
+    generationSettings: "16:9 watercolor; no artist imitation.",
+    rightsRecord: "factory/rights.json",
+    containsChildPhoto: false,
+    livingArtistImitation: false,
+    thirdPartyFranchise: false,
+  };
+  const learningCriteria = {
+    learningGoal: "Compare quantities and describe repeating patterns aloud.",
+    qualityRubric: "Accuracy 25/25; developmental fit 25/25; craft 25/25; accessibility 25/25.",
+  };
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "story-film",
+          videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+          captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+          mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+          sceneProvenance,
+        },
+        "approved",
+        cleared
+      ),
+    /learning goal and quality rubric/
+  );
+  assert.throws(
+    () => validateEditorialApproval({ contentType: "story-film", ...learningCriteria }, "approved", cleared),
+    /video is required/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        { contentType: "story-film", ...learningCriteria, videoUrl: "https://cdn.example.com/video.mp4" },
+        "published",
+        cleared
+      ),
+    /Captions are required/
+  );
+  assert.doesNotThrow(() =>
+    validateEditorialApproval(
+      {
+        contentType: "story-film",
+        ...learningCriteria,
+        videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+        captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+        mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+        sceneProvenance,
+      },
+      "approved",
+      cleared
+    )
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "story-film",
+          ...learningCriteria,
+          videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+          captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+          mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+          sceneProvenance: {
+            ...sceneProvenance,
+            sourceRecord: "factory/scene-manifest.json",
+          },
+        },
+        "approved",
+        cleared
+      ),
+    /content-addressed source manifest/
+  );
+  assert.throws(
+    () => validateEditorialApproval({ contentType: "lesson", ...learningCriteria }, "approved", cleared),
+    /reviewable deliverable/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        { contentType: "lesson", ...learningCriteria, deliverableUrl: "https://cdn.example.com/lesson.pdf" },
+        "approved",
+        cleared
+      ),
+    /content-addressed/
+  );
+  assert.doesNotThrow(() =>
+    validateEditorialApproval(
+      {
+        contentType: "lesson",
+        ...learningCriteria,
+        deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
+        mediaIntegrity: { deliverableSha256: deliverableHash },
+        deliverableArtProvenance,
+      },
+      "approved",
+      cleared
+    )
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "lesson",
+          ...learningCriteria,
+          deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
+          mediaIntegrity: { deliverableSha256: deliverableHash },
+        },
+        "approved",
+        cleared
+      ),
+    /Visual provenance/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "lesson",
+          ...learningCriteria,
+          videoUrl: `https://cdn.example.com/lesson-${videoHash.slice(0, 16)}.mp4`,
+          mediaIntegrity: { videoSha256: videoHash },
+        },
+        "approved",
+        cleared
+      ),
+    /Captions are required/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "lesson",
+          ...learningCriteria,
+          videoUrl: `https://cdn.example.com/lesson-${videoHash.slice(0, 16)}.mp4`,
+          captionsUrl: `https://cdn.example.com/lesson-${captionsHash.slice(0, 16)}.srt`,
+          deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
+          mediaIntegrity: {
+            videoSha256: videoHash,
+            captionsSha256: captionsHash,
+            deliverableSha256: deliverableHash,
+          },
+          sceneProvenance,
+        },
+        "approved",
+        cleared
+      ),
+    /Visual provenance/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "story-film",
+          ...learningCriteria,
+          videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+          captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+          mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+          sceneProvenance,
+        },
+        "approved",
+        { moderation: true, rights: false, provider: true }
+      ),
+    /clearances are required/
+  );
+  const originalFilm = sanitizeEditorialSubmission({
+    id: "replacement-film",
+    submissionId: "cut-one",
+    title: "Replacement Film",
+    ageBand: "6-7",
+    contentType: "story-film",
+    videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+    captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+    mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+    sceneProvenance,
+  });
+  const relocatedFilm = sanitizeEditorialSubmission(
+    {
+      id: "replacement-film",
+      submissionId: "cut-two",
+      title: "Replacement Film",
+      videoUrl: `https://backup.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+      mediaIntegrity: { videoSha256: videoHash },
+    },
+    originalFilm
+  );
+  assert.deepEqual(relocatedFilm.sceneProvenance, originalFilm.sceneProvenance);
+  const replacementFilm = sanitizeEditorialSubmission(
+    {
+      id: "replacement-film",
+      submissionId: "cut-two",
+      title: "Replacement Film",
+      videoUrl: `https://cdn.example.com/video-${"f".repeat(16)}.mp4`,
+      mediaIntegrity: { videoSha256: "f".repeat(64) },
+    },
+    originalFilm
+  );
+  assert.equal(replacementFilm.sceneProvenance, null);
+});
+
+test("editorial reviews are revision-bound and Director feedback exposes only the review receipt", async () => {
+  const records = new Map();
+  const store = {
+    async get(key) {
+      return structuredClone(records.get(key) ?? null);
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async delete(key) {
+      records.delete(key);
+    },
+  };
+  const created = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      title: "Revision One",
+      contentType: "lesson",
+      ageBand: "6-7",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  const idempotent = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      submissionId: "run-one",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  const idempotentRetry = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      submissionId: "run-one",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  assert.equal(idempotent.revisionId, undefined);
+  assert.equal(idempotent.item.revisionId, idempotentRetry.item.revisionId);
+  await assert.rejects(
+    () =>
+      deleteEditorialInboxItem("revision-bound", {
+        revisionId: idempotentRetry.item.revisionId,
+        store,
+      }),
+    /Only archived/
+  );
+  await assert.rejects(
+    () =>
+      updateEditorialInboxItem(
+        "revision-bound",
+        { revisionId: "stale", status: "revisions", editorNote: "Try again." },
+        { store }
+      ),
+    /newer Director revision/
+  );
+  await updateEditorialInboxItem(
+    "revision-bound",
+    {
+      revisionId: idempotentRetry.item.revisionId,
+      status: "revisions",
+      editorNote: "Make the example more concrete.",
+    },
+    { store }
+  );
+  const feedback = await getEditorialFeedback("revision-bound", { store });
+  assert.deepEqual(Object.keys(feedback).sort(), [
+    "editorNote",
+    "id",
+    "rating",
+    "reviewedAt",
+    "revisionId",
+    "status",
+  ]);
+  assert.equal(feedback.status, "revisions");
+  assert.equal(feedback.editorNote, "Make the example more concrete.");
+  assert.equal("videoUrl" in feedback, false);
+  const reviewedRetry = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      submissionId: "run-one",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  assert.equal(reviewedRetry.item.revisionId, idempotentRetry.item.revisionId);
+  assert.equal(reviewedRetry.item.status, "revisions");
+  assert.equal(reviewedRetry.item.editorNote, "Make the example more concrete.");
+  const changedSameSubmission = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      submissionId: "run-one",
+      title: "Changed content",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  assert.notEqual(changedSameSubmission.item.revisionId, idempotentRetry.item.revisionId);
+  assert.equal(changedSameSubmission.item.status, "inbox");
+
+  const second = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      title: "Revision Two",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson-v2.pdf",
+    },
+    { store }
+  );
+  records.set(`review/revision-bound/${created.item.revisionId}`, {
+    revisionId: created.item.revisionId,
+    status: "approved",
+    rating: 5,
+    editorNote: "Old approval",
+  });
+  const current = await listEditorialInboxItems({ store });
+  assert.equal(current.items[0].revisionId, second.item.revisionId);
+  assert.equal(current.items[0].status, "inbox");
+  assert.equal(current.items[0].editorNote, "");
+
+  const reverted = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  assert.notEqual(reverted.item.revisionId, created.item.revisionId);
+  const revertedList = await listEditorialInboxItems({ store });
+  assert.equal(revertedList.items[0].status, "inbox");
+});
+
+test("director Editorial Inbox submissions require an exact bearer secret", () => {
+  const request = (token) => ({
+    headers: new Headers(token ? { Authorization: `Bearer ${token}` } : {}),
+  });
+  assert.equal(verifyDirectorBearerToken(request("correct-director-token"), "correct-director-token"), true);
+  assert.equal(verifyDirectorBearerToken(request("wrong-director-token"), "correct-director-token"), false);
+  assert.equal(verifyDirectorBearerToken(request("correct-director-token"), "short"), false);
+});
+
+test("admin Educational Studio exposes a reviewable Editorial Inbox without public publishing", () => {
+  const htmlSource = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const appSource = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const endpointSource = fs.readFileSync(
+    new URL("../netlify/functions/editorial-inbox.mjs", import.meta.url),
+    "utf8"
+  );
+  const submitSource = fs.readFileSync(
+    new URL("../scripts/submit_editorial_inbox.py", import.meta.url),
+    "utf8"
+  );
+  const factorySource = fs.readFileSync(
+    new URL("../scripts/build_youtube_episode.py", import.meta.url),
+    "utf8"
+  );
+  assert.match(htmlSource, /id="editorial-inbox-list"/);
+  assert.match(htmlSource, /data-editorial-filter="inbox"/);
+  assert.match(htmlSource, /educational media from birth onward/);
+  assert.match(appSource, /Math adventure/);
+  assert.match(appSource, /What would make this exceptional\?/);
+  assert.match(appSource, /data-editorial-action="approved"/);
+  assert.match(appSource, /data-editorial-action="revisions"/);
+  assert.doesNotMatch(appSource, /data-editorial-action="publish-now"/);
+  assert.match(appSource, /Director preflight/);
+  assert.match(appSource, /Review captions/);
+  assert.match(appSource, /Trust clearance/);
+  assert.match(appSource, /item\.qualityRubric \|\|/);
+  assert.match(appSource, /event\.key !== "ArrowRight"/);
+  assert.match(appSource, /revisionId: card\.dataset\.editorialRevision/);
+  assert.match(appSource, /data-editorial-delete/);
+  assert.match(appSource, /aria-pressed=/);
+  assert.match(appSource, /isContentAddressedHttpsUrl/);
+  assert.match(appSource, /Scene generation settings:/);
+  assert.match(appSource, /renderEditorialProvenanceSource/);
+  assert.match(appSource, /deliverableArtBound/);
+  assert.match(appSource, /captureEditorialDraft/);
+  assert.match(appSource, /restoreEditorialDrafts/);
+  assert.match(endpointSource, /verifyDirectorBearerToken/);
+  assert.match(endpointSource, /isYouTubeFactoryAdmin/);
+  assert.match(endpointSource, /allowDirectorToken = method === "POST"/);
+  assert.match(endpointSource, /access\.mode !== "director"/);
+  assert.match(submitSource, /endpoint\.scheme != "https"/);
+  assert.match(submitSource, /--art-source-record/);
+  assert.match(submitSource, /--check-feedback/);
+  assert.match(submitSource, /--confirm-no-child-photo/);
+  assert.match(submitSource, /--scene-provenance-file/);
+  assert.match(submitSource, /--scene-manifest-url/);
+  assert.match(submitSource, /--deliverable-art-provenance-file/);
+  assert.match(submitSource, /scene_record\["scene_provenance"\]/);
+  assert.match(submitSource, /factory scene manifest does not match the submitted video/);
+  assert.match(submitSource, /deliverable art provenance does not match the submitted deliverable/);
+  assert.match(submitSource, /--submission-id requires --id/);
+  assert.match(submitSource, /default=None/);
+  assert.match(factorySource, /"scene_assets": scene_assets/);
+  assert.match(factorySource, /"scene_provenance": \{/);
+  assert.match(factorySource, /"video_sha256": file_sha256\(final_video\)/);
+  assert.match(factorySource, /"generation": json\.loads/);
 });
 
 test("approval starts missing media automatically and generation uses branded book art", () => {
