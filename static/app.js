@@ -4237,8 +4237,9 @@ async function regenerateReadyPdf({ format, dedication } = {}) {
   const stateRef = pdfReadyState;
   const prevFormat = stateRef.format;
   const prevDedication = stateRef.dedication;
-  const spec = reader.getPdfFormatSpec(format ?? stateRef.format);
+  const spec = reader.getPdfFormatSpec(format ?? stateRef.pendingFormat ?? stateRef.format);
   const cleanDedication = reader.sanitizePdfDedication(dedication ?? stateRef.dedication);
+  stateRef.pendingFormat = spec.id;
   saveLocalPdfDedication(stateRef.story?.id, cleanDedication);
   updatePdfFormatUi(spec.id, cleanDedication);
 
@@ -4256,6 +4257,7 @@ async function regenerateReadyPdf({ format, dedication } = {}) {
     );
     if (pdfReadyState !== stateRef || stateRef.renderToken !== token) return;
     stateRef.format = spec.id;
+    stateRef.pendingFormat = spec.id;
     stateRef.dedication = cleanDedication;
     const filename = `${stateRef.slug}-${spec.filenameSuffix}.pdf`;
     applyReadyPdfBlob(pdfBlob, { filename, format: spec.id });
@@ -4263,6 +4265,7 @@ async function regenerateReadyPdf({ format, dedication } = {}) {
     setStatus(statusEl, `Ready: ${spec.label} PDF updated.`);
   } catch (err) {
     if (pdfReadyState !== stateRef || stateRef.renderToken !== token) return;
+    stateRef.pendingFormat = prevFormat;
     const prevSpec = reader.getPdfFormatSpec(prevFormat);
     const dedicationInput = $("#pdf-dedication-input");
     if (dedicationInput) dedicationInput.value = prevDedication;
@@ -4340,7 +4343,7 @@ $("#pdf-dedication-input")?.addEventListener("input", (event) => {
   const reader = globalThis.StoryboxBookReader;
   const clean = reader?.sanitizePdfDedication ? reader.sanitizePdfDedication(raw) : String(raw || "").trim();
   saveLocalPdfDedication(pdfReadyState.story?.id, clean);
-  updatePdfFormatUi(pdfReadyState.format, clean);
+  updatePdfFormatUi(pdfReadyState.pendingFormat ?? pdfReadyState.format, clean);
   if (pdfDedicationDebounceTimer) window.clearTimeout(pdfDedicationDebounceTimer);
   pdfDedicationDebounceTimer = window.setTimeout(() => {
     pdfDedicationDebounceTimer = null;
@@ -4463,6 +4466,7 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
       filename,
       slug,
       format: initialFormat,
+      pendingFormat: initialFormat,
       dedication: initialDedication,
       story,
       spreads,
