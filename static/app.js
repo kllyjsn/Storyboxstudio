@@ -453,17 +453,25 @@ async function deleteLocalStoryMovieClips(storyId) {
   });
 }
 
+const MOVIE_VISUAL_MOTION_CUE_RE =
+  /\b(lantern|glow|glowing|shimmer|ripple|river|stream|breeze|wind|leaves|flutter|sail|boat|stars|firefl|snow|rain|climb|bridge|garden|meadow|discover|wonder|smile|laugh|hug|sparkle|waves|clouds|bird|owl)\b/gi;
+
 function defaultMovieHeroShots(spreads) {
   if (!Array.isArray(spreads) || !spreads.length) return [];
-  const chosen = [];
-  const seenChapters = new Set();
+  const bestByChapter = new Map();
   spreads.forEach((spread, index) => {
     const ch = typeof spread?.chapterIndex === "number" ? spread.chapterIndex : index;
-    if (!seenChapters.has(ch)) {
-      seenChapters.add(ch);
-      chosen.push(index);
+    const text = String(spread?.text || "");
+    const matches = text ? text.match(MOVIE_VISUAL_MOTION_CUE_RE) : null;
+    const score = matches ? matches.length : 0;
+    const existing = bestByChapter.get(ch);
+    if (!existing || score > existing.score) {
+      bestByChapter.set(ch, { index, score });
     }
   });
+  const chosen = [...bestByChapter.values()]
+    .map((item) => item.index)
+    .sort((a, b) => a - b);
   const maxDefault = state.moviePilot?.unlimited
     ? spreads.length
     : Math.max(
