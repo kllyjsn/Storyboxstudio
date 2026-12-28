@@ -1384,7 +1384,7 @@ function renderStoryFeedback(story = state.currentStory) {
     feedback && noteSent
       ? "Thank you. Your anonymous feedback and note were recorded."
       : feedback
-        ? "Thank you. Your anonymous feedback was recorded."
+        ? "Thank you. Your anonymous feedback was recorded. You can add an optional 1-line note below."
         : ""
   );
 }
@@ -3004,7 +3004,10 @@ $$("[data-story-feedback]").forEach((button) => {
         localStorage.setItem(feedbackStorageKey(story.id), feedback);
       } catch {}
       storyFeedbackResponses.set(story.id, feedback);
-      if (state.currentStory?.id === story.id) renderStoryFeedback(story);
+      if (state.currentStory?.id === story.id) {
+        renderStoryFeedback(story);
+        $("#story-feedback-note")?.focus();
+      }
     } catch (error) {
       if (state.currentStory?.id === story.id) {
         setStatus(
@@ -3060,7 +3063,10 @@ $("#story-feedback-note-form")?.addEventListener("submit", async (event) => {
     } catch {}
     storyFeedbackNotesSent.add(story.id);
     if (noteInput) noteInput.value = "";
-    if (state.currentStory?.id === story.id) renderStoryFeedback(story);
+    if (state.currentStory?.id === story.id) {
+      renderStoryFeedback(story);
+      $("#story-feedback-status")?.focus();
+    }
   } catch (error) {
     if (state.currentStory?.id === story.id) {
       setStatus(
