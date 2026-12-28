@@ -783,11 +783,23 @@ export function loadGitEditorialInboxItems({
   return map;
 }
 
+async function selectActiveEditorialItem(store, safeId, blobItem, gitItem) {
+  if (blobItem && gitItem) {
+    const gitTs = String(gitItem.updatedAt || gitItem.createdAt || "");
+    const blobTs = String(blobItem.updatedAt || blobItem.createdAt || "");
+    if (gitTs > blobTs) return gitItem;
+    if (await isDeletedRevision(store, safeId, blobItem.revisionId)) {
+      return gitItem;
+    }
+    return blobItem;
+  }
+  return blobItem || gitItem || null;
+}
+
 async function resolveEditorialItem(store, safeId, { gitInboxDir, gitItems } = {}) {
   const blobItem = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
-  if (blobItem) return blobItem;
   const gitMap = loadGitEditorialInboxItems({ gitInboxDir, gitItems });
-  return gitMap.get(safeId) || null;
+  return selectActiveEditorialItem(store, safeId, blobItem, gitMap.get(safeId) || null);
 }
 
 async function isDeletedRevision(store, id, revisionId) {
@@ -935,7 +947,7 @@ export async function listEditorialInboxItems({
   const loaded = await Promise.all(
     ids.map(async (id) => {
       const blobItem = await store.get(`item/${id}`, { type: "json" }).catch(() => null);
-      const item = blobItem || gitMap.get(id) || null;
+      const item = await selectActiveEditorialItem(store, id, blobItem, gitMap.get(id) || null);
       const deleted = item?.revisionId
         ? await store
             .get(`deletion/${id}/${item.revisionId}`, { type: "json" })

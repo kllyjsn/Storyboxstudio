@@ -3660,6 +3660,72 @@ test("Git-backed Editorial Inbox loads Day 1 in inbox state and layers Netlify B
   assert.equal(revisedItem.status, "inbox");
   assert.equal(revisedItem.rating, null);
 
+  // Newer Git revision overrides an older Director Blob submission, and deleting a Blob submission unmasks Git
+  const collisionRecords = new Map();
+  const collisionStore = {
+    async get(key) {
+      return collisionRecords.has(key) ? structuredClone(collisionRecords.get(key)) : null;
+    },
+    async setJSON(key, value) {
+      collisionRecords.set(key, structuredClone(value));
+    },
+    async list({ prefix = "" } = {}) {
+      return {
+        blobs: [...collisionRecords.keys()]
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key })),
+      };
+    },
+  };
+  await collisionStore.setJSON("item/ep02-collision", {
+    id: "ep02-collision",
+    revisionId: "blob-old-rev",
+    title: "Director Older Blob Cut",
+    ageBand: "4-5",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const newerGitList = await listEditorialInboxItems({
+    store: collisionStore,
+    gitItems: [
+      {
+        id: "ep02-collision",
+        title: "Newer Git Cut",
+        ageBand: "4-5",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+    ],
+  });
+  assert.equal(newerGitList.items.length, 1);
+  assert.equal(newerGitList.items[0].title, "Newer Git Cut");
+
+  // If the Blob submission is newer but deleted, the non-deleted Git revision is surfaced
+  await collisionStore.setJSON("item/ep02-collision", {
+    id: "ep02-collision",
+    revisionId: "blob-newer-rev",
+    title: "Director Newer Blob Cut",
+    ageBand: "4-5",
+    createdAt: "2026-01-03T00:00:00.000Z",
+    updatedAt: "2026-01-03T00:00:00.000Z",
+  });
+  await collisionStore.setJSON("deletion/ep02-collision/blob-newer-rev", {
+    revisionId: "blob-newer-rev",
+    deletedAt: "2026-01-04T00:00:00.000Z",
+  });
+  const unmaskedGitList = await listEditorialInboxItems({
+    store: collisionStore,
+    gitItems: [
+      {
+        id: "ep02-collision",
+        title: "Committed Git Cut",
+        ageBand: "4-5",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+    ],
+  });
+  assert.equal(unmaskedGitList.items.length, 1);
+  assert.equal(unmaskedGitList.items[0].title, "Committed Git Cut");
+
   // netlify.toml bundles data/editorial-inbox/** for Netlify Functions
   const netlifyToml = fs.readFileSync(new URL("../netlify.toml", import.meta.url), "utf8");
   assert.match(netlifyToml, /included_files\s*=\s*\["data\/editorial-inbox\/\*\*"\]/);
