@@ -263,17 +263,46 @@ async function writeIndex(store, ids) {
       seen.add(safe);
       unique.push(safe);
     }
-    if (unique.length >= MAX_INBOX_ITEMS) break;
   }
   await store.setJSON(INDEX_KEY, unique);
   return unique;
+}
+
+function mergeEditorialReview(item, review) {
+  const safeReview =
+    review && typeof review === "object"
+      ? {
+          status: ALLOWED_EDITORIAL_STATUSES.has(review.status) ? review.status : "inbox",
+          rating:
+            Number.isInteger(review.rating) && review.rating >= 1 && review.rating <= 5
+              ? review.rating
+              : null,
+          editorNote: cleanMultiLine(review.editorNote || "", 1200),
+          reviewedAt: typeof review.reviewedAt === "string" ? review.reviewedAt : null,
+        }
+      : { status: "inbox", rating: null, editorNote: "", reviewedAt: null };
+  const hasThumbnail = Boolean(item.thumbnailDataUrl);
+  const { thumbnailDataUrl: _privateThumbnail, ...metadata } = item;
+  return {
+    ...metadata,
+    ...safeReview,
+    thumbnailUrl: hasThumbnail
+      ? `/api/editorial-inbox?thumbnail=${encodeURIComponent(item.id)}`
+      : "",
+  };
 }
 
 export async function listEditorialInboxItems({ status = "all", store: overrideStore } = {}) {
   const store = getEditorialStore(overrideStore);
   const ids = await readIndex(store);
   const loaded = await Promise.all(
-    ids.map((id) => store.get(`item/${id}`, { type: "json" }).catch(() => null))
+    ids.map(async (id) => {
+      const [item, review] = await Promise.all([
+        store.get(`item/${id}`, { type: "json" }).catch(() => null),
+        store.get(`review/${id}`, { type: "json" }).catch(() => null),
+      ]);
+      return item ? mergeEditorialReview(item, review) : null;
+    })
   );
   const allItems = loaded
     .filter((item) => item && typeof item === "object" && sanitizeEditorialId(item.id))
@@ -289,30 +318,64 @@ export async function listEditorialInboxItems({ status = "all", store: overrideS
   return { items, counts, total: allItems.length };
 }
 
+export async function getEditorialInboxThumbnail(id, { store: overrideStore } = {}) {
+  const safeId = sanitizeEditorialId(id);
+  if (!safeId) return null;
+  const store = getEditorialStore(overrideStore);
+  const item = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
+  const dataUrl = typeof item?.thumbnailDataUrl === "string" ? item.thumbnailDataUrl : "";
+  const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+  if (!match) return null;
+  return {
+    body: Buffer.from(match[2], "base64"),
+    contentType: `image/${match[1]}`,
+  };
+}
+
 export async function upsertEditorialInboxItem(payload, { store: overrideStore } = {}) {
   const store = getEditorialStore(overrideStore);
   const requestedId = sanitizeEditorialId(payload?.id || "");
   const existing = requestedId
     ? await store.get(`item/${requestedId}`, { type: "json" }).catch(() => null)
     : null;
+  const ids = await readIndex(store);
+  if (!existing && ids.length >= MAX_INBOX_ITEMS) {
+    throw new Error(
+      `Editorial Inbox is full (${MAX_INBOX_ITEMS} items). Delete an old delivery before adding another.`
+    );
+  }
   const item = sanitizeEditorialSubmission(payload, existing);
   await store.setJSON(`item/${item.id}`, item);
-  const ids = await readIndex(store);
   await writeIndex(store, [item.id, ...ids]);
   const { counts } = await listEditorialInboxItems({ store });
-  return { item, counts, created: !existing };
+  return { item: mergeEditorialReview(item, null), counts, created: !existing };
 }
 
 export async function updateEditorialInboxItem(id, patch, { store: overrideStore } = {}) {
   const safeId = sanitizeEditorialId(id);
   if (!safeId) throw new Error("A valid editorial item id is required.");
   const store = getEditorialStore(overrideStore);
-  const existing = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
-  if (!existing) return null;
-  const updated = sanitizeEditorialPatch(patch, existing);
-  await store.setJSON(`item/${safeId}`, updated);
+  const [item, existingReview] = await Promise.all([
+    store.get(`item/${safeId}`, { type: "json" }).catch(() => null),
+    store.get(`review/${safeId}`, { type: "json" }).catch(() => null),
+  ]);
+  if (!item) return null;
+  const reviewBase = existingReview || {
+    status: "inbox",
+    rating: null,
+    editorNote: "",
+    reviewedAt: null,
+  };
+  const updatedReview = sanitizeEditorialPatch(patch, reviewBase);
+  const reviewRecord = {
+    status: updatedReview.status,
+    rating: updatedReview.rating,
+    editorNote: updatedReview.editorNote,
+    reviewedAt: updatedReview.reviewedAt,
+  };
+  await store.setJSON(`review/${safeId}`, reviewRecord);
   const { counts } = await listEditorialInboxItems({ store });
-  return { item: updated, counts };
+  return { item: mergeEditorialReview(item, reviewRecord), counts };
 }
 
 export async function deleteEditorialInboxItem(id, { store: overrideStore } = {}) {
@@ -321,7 +384,7 @@ export async function deleteEditorialInboxItem(id, { store: overrideStore } = {}
   const store = getEditorialStore(overrideStore);
   const existing = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
   if (!existing) return null;
-  await store.delete(`item/${safeId}`);
+  await Promise.all([store.delete(`item/${safeId}`), store.delete(`review/${safeId}`)]);
   const ids = await readIndex(store);
   await writeIndex(store, ids.filter((entry) => entry !== safeId));
   const { counts } = await listEditorialInboxItems({ store });

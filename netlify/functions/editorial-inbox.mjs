@@ -3,6 +3,7 @@ import { jsonResponse } from "../lib/storybox.mjs";
 import { isYouTubeFactoryAdmin } from "../lib/youtube-factory.mjs";
 import {
   deleteEditorialInboxItem,
+  getEditorialInboxThumbnail,
   listEditorialInboxItems,
   sanitizeEditorialId,
   updateEditorialInboxItem,
@@ -59,6 +60,31 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
 
   if (method === "GET") {
     const url = new URL(req.url);
+    const thumbnailId = sanitizeEditorialId(url.searchParams.get("thumbnail") || "");
+    if (thumbnailId) {
+      try {
+        const thumbnail = await getEditorialInboxThumbnail(thumbnailId, { store });
+        if (!thumbnail) {
+          return finalize(jsonResponse({ error: "Editorial thumbnail not found." }, 404), access.auth);
+        }
+        return finalize(
+          new Response(thumbnail.body, {
+            status: 200,
+            headers: {
+              "Content-Type": thumbnail.contentType,
+              "Cache-Control": "private, max-age=300",
+              "X-Content-Type-Options": "nosniff",
+            },
+          }),
+          access.auth
+        );
+      } catch (err) {
+        return finalize(
+          jsonResponse({ error: err.message || "Unable to load editorial thumbnail." }, 500),
+          access.auth
+        );
+      }
+    }
     const status = url.searchParams.get("status") || "all";
     try {
       const data = await listEditorialInboxItems({ status, store });

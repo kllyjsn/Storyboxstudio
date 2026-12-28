@@ -6112,8 +6112,8 @@ function renderEditorialInbox(data) {
         Number.isInteger(item.qualityScore) && item.qualityScore >= 0
           ? `<span class="editorial-quality-score">${escapeHtml(String(item.qualityScore))}/100 quality</span>`
           : "";
-      const thumbnail = item.thumbnailDataUrl
-        ? `<img class="editorial-card-thumbnail" src="${escapeHtml(item.thumbnailDataUrl)}" alt="" loading="lazy">`
+      const thumbnail = item.thumbnailUrl
+        ? `<img class="editorial-card-thumbnail" src="${escapeHtml(item.thumbnailUrl)}" alt="" loading="lazy">`
         : `<div class="editorial-card-thumbnail editorial-card-fallback" aria-hidden="true"><span>${escapeHtml(
             (item.title || "S").slice(0, 1).toUpperCase()
           )}</span></div>`;

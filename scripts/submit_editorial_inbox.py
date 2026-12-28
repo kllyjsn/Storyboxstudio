@@ -91,22 +91,26 @@ def main() -> int:
     payload = {
         "title": args.title,
         "seriesTitle": args.series,
+        "ageBand": args.age_band,
+        "source": "Storybox Director",
+    }
+    optional_fields = {
         "episodeCode": args.episode_code,
         "hook": args.hook,
         "synopsis": args.synopsis,
-        "ageBand": args.age_band,
         "runtimeLabel": args.runtime,
         "estimatedCostUsd": args.cost,
         "directorNote": args.director_note,
-        "thumbnailDataUrl": load_thumbnail_data_url(args.thumbnail) if args.thumbnail else "",
         "videoUrl": args.video_url,
         "captionsUrl": args.captions_url,
         "sessionUrl": args.session_url,
         "youtubeTitle": args.youtube_title,
         "youtubeDescription": args.youtube_description,
         "chaptersText": chapters_text,
-        "source": "Storybox Director",
     }
+    payload.update({key: value for key, value in optional_fields.items() if value})
+    if args.thumbnail:
+        payload["thumbnailDataUrl"] = load_thumbnail_data_url(args.thumbnail)
     if args.id:
         payload["id"] = args.id
 
