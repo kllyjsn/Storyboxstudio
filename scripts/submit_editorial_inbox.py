@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import hashlib
 import json
 import os
 import sys
@@ -64,7 +65,7 @@ def main() -> int:
     parser.add_argument("--synopsis", default="")
     parser.add_argument(
         "--content-type",
-        default="story-film",
+        default=None,
         choices=[
             "story-film",
             "science-film",
@@ -89,6 +90,7 @@ def main() -> int:
     parser.add_argument("--art-prompt", default="", help="Exact prompt or art direction used")
     parser.add_argument("--art-source-record", default="", help="Manifest path or immutable provenance record")
     parser.add_argument("--video-url", default="")
+    parser.add_argument("--deliverable-url", default="", help="Finished non-video artifact URL")
     parser.add_argument("--captions-url", default="")
     parser.add_argument("--session-url", default="")
     parser.add_argument("--youtube-title", default="")
@@ -118,10 +120,11 @@ def main() -> int:
     payload = {
         "title": args.title,
         "seriesTitle": args.series,
-        "contentType": args.content_type,
         "ageBand": args.age_band,
         "source": "Storybox Director",
     }
+    if args.content_type:
+        payload["contentType"] = args.content_type
     optional_fields = {
         "episodeCode": args.episode_code,
         "hook": args.hook,
@@ -132,6 +135,7 @@ def main() -> int:
         "estimatedCostUsd": args.cost,
         "directorNote": args.director_note,
         "videoUrl": args.video_url,
+        "deliverableUrl": args.deliverable_url,
         "captionsUrl": args.captions_url,
         "sessionUrl": args.session_url,
         "youtubeTitle": args.youtube_title,
@@ -142,11 +146,13 @@ def main() -> int:
     if args.quality_score is not None:
         payload["qualityScore"] = args.quality_score
     if args.thumbnail:
-        payload["thumbnailDataUrl"] = load_thumbnail_data_url(args.thumbnail)
+        thumbnail_data_url = load_thumbnail_data_url(args.thumbnail)
+        payload["thumbnailDataUrl"] = thumbnail_data_url
         payload["artProvenance"] = {
             "model": args.art_model,
             "prompt": args.art_prompt,
             "sourceRecord": args.art_source_record,
+            "contentHash": hashlib.sha256(thumbnail_data_url.encode("utf-8")).hexdigest(),
         }
     if args.id:
         payload["id"] = args.id

@@ -15,6 +15,7 @@ const state = {
   youtubeFactoryCatalog: null,
   editorialInbox: null,
   editorialInboxFilter: "inbox",
+  editorialInboxRequestId: 0,
   pendingFactoryVisualBible: "",
   pendingFactoryPresetSignature: "",
   pendingSequel: null,
@@ -6117,12 +6118,17 @@ function renderEditorialInbox(data) {
         : `<div class="editorial-card-thumbnail editorial-card-fallback" aria-hidden="true"><span>${escapeHtml(
             (item.title || "S").slice(0, 1).toUpperCase()
           )}</span></div>`;
-      const reviewUrl = item.videoUrl || item.sessionUrl || "";
+      const reviewUrl = item.videoUrl || item.deliverableUrl || "";
       const videoTypes = new Set(["story-film", "science-film", "nature-film"]);
       const missingReviewAsset =
         videoTypes.has(item.contentType)
           ? !item.videoUrl || !item.captionsUrl
           : !reviewUrl;
+      const clearances = item.trustClearances || {};
+      const missingTrustClearance =
+        clearances.moderation !== true ||
+        clearances.rights !== true ||
+        clearances.provider !== true;
       const contentLabel = EDITORIAL_CONTENT_LABELS[item.contentType] || "Educational media";
       const ageLabel = EDITORIAL_AGE_LABELS[item.ageBand] || item.ageBand || "Age not set";
       const rating = Number.isInteger(item.rating) ? item.rating : 0;
@@ -6152,7 +6158,12 @@ function renderEditorialInbox(data) {
             ${item.updatedAt ? `<time>${escapeHtml(formatEditorialDate(item.updatedAt))}</time>` : ""}
           </div>
           ${
-            item.synopsis || item.directorNote || item.youtubeDescription || item.chaptersText
+            item.synopsis ||
+            item.directorNote ||
+            item.youtubeDescription ||
+            item.chaptersText ||
+            item.qualityRubric ||
+            item.artProvenance
               ? `<details class="editorial-details">
                   <summary>Director’s brief</summary>
                   ${item.synopsis ? `<p>${escapeHtml(item.synopsis)}</p>` : ""}
@@ -6188,10 +6199,22 @@ function renderEditorialInbox(data) {
               item.editorNote || ""
             )}</textarea>
           </label>
+          <fieldset class="editorial-clearances">
+            <legend>Trust clearance</legend>
+            <label><input type="checkbox" data-editorial-clearance="moderation" ${
+              clearances.moderation ? "checked" : ""
+            }> Child-safety moderation passed</label>
+            <label><input type="checkbox" data-editorial-clearance="rights" ${
+              clearances.rights ? "checked" : ""
+            }> Rights and originality verified</label>
+            <label><input type="checkbox" data-editorial-clearance="provider" ${
+              clearances.provider ? "checked" : ""
+            }> Models and providers approved</label>
+          </fieldset>
           <div class="editorial-card-actions">
             ${
               reviewUrl
-                ? `<a class="primary-button compact editorial-review-link" href="${escapeHtml(reviewUrl)}" target="_blank" rel="noopener">Review ${item.videoUrl ? "video" : "director run"}</a>`
+                ? `<a class="primary-button compact editorial-review-link" href="${escapeHtml(reviewUrl)}" target="_blank" rel="noopener">Review ${item.videoUrl ? "video" : "deliverable"}</a>`
                 : ""
             }
             ${
@@ -6199,12 +6222,17 @@ function renderEditorialInbox(data) {
                 ? `<a class="secondary-button compact editorial-review-link" href="${escapeHtml(item.captionsUrl)}" target="_blank" rel="noopener">Review captions</a>`
                 : ""
             }
+            ${
+              item.sessionUrl
+                ? `<a class="quiet-button compact editorial-review-link" href="${escapeHtml(item.sessionUrl)}" target="_blank" rel="noopener">Open director run</a>`
+                : ""
+            }
             <button type="button" class="primary-button compact" data-editorial-action="approved" ${
-              missingReviewAsset ? "disabled" : ""
+              missingReviewAsset || missingTrustClearance ? "disabled" : ""
             }>Approve</button>
             <button type="button" class="secondary-button compact" data-editorial-action="revisions">Request revisions</button>
             <button type="button" class="secondary-button compact" data-editorial-action="published" ${
-              missingReviewAsset ? "disabled" : ""
+              missingReviewAsset || missingTrustClearance ? "disabled" : ""
             }>Mark published</button>
             <button type="button" class="quiet-button compact" data-editorial-action="archived">Archive</button>
           </div>
@@ -6216,6 +6244,11 @@ function renderEditorialInbox(data) {
                     ? "Video and captions must be reviewable before approval."
                     : "A reviewable deliverable must be attached before approval."
                 }</p>`
+              : ""
+          }
+          ${
+            !missingReviewAsset && missingTrustClearance
+              ? '<p class="editorial-deliverable-warning">Complete all three trust clearances before approval.</p>'
               : ""
           }
         </div>
@@ -6238,7 +6271,37 @@ function renderEditorialInbox(data) {
     button.addEventListener("click", () => {
       const card = button.closest("[data-editorial-id]");
       const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
-      updateEditorialItem(card, { status: button.dataset.editorialAction, editorNote: note });
+      const trustClearances = Object.fromEntries(
+        [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+          input.dataset.editorialClearance,
+          input.checked,
+        ])
+      );
+      updateEditorialItem(card, {
+        status: button.dataset.editorialAction,
+        editorNote: note,
+        trustClearances,
+      });
+    });
+  });
+  list.querySelectorAll("[data-editorial-clearance]").forEach((input) => {
+    input.addEventListener("change", () => {
+      const card = input.closest("[data-editorial-id]");
+      const allClear = [...card.querySelectorAll("[data-editorial-clearance]")].every(
+        (checkbox) => checkbox.checked
+      );
+      const assetWarning = [...card.querySelectorAll(".editorial-deliverable-warning")].some(
+        (warning) =>
+          warning.textContent.includes("deliverable") ||
+          warning.textContent.includes("Video and captions")
+      );
+      card
+        .querySelectorAll(
+          '[data-editorial-action="approved"], [data-editorial-action="published"]'
+        )
+        .forEach((button) => {
+          button.disabled = !allClear || assetWarning;
+        });
     });
   });
 }
@@ -6251,22 +6314,27 @@ async function loadEditorialInbox({ force = false } = {}) {
     renderEditorialInbox(state.editorialInbox);
     return;
   }
+  const requestId = ++state.editorialInboxRequestId;
   status.textContent = "Loading editorial inbox…";
   list.setAttribute("aria-busy", "true");
   try {
     const response = await fetch(`/api/editorial-inbox?status=${encodeURIComponent(state.editorialInboxFilter)}`);
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "Unable to load Editorial Inbox.");
+    if (requestId !== state.editorialInboxRequestId) return;
     state.editorialInbox = data;
     status.textContent = data.total
       ? `${data.total} educational piece${data.total === 1 ? "" : "s"} in the studio.`
       : "The Director is working. Finished educational pieces will arrive here.";
     renderEditorialInbox(data);
   } catch (err) {
+    if (requestId !== state.editorialInboxRequestId) return;
     status.textContent = err.message || "Unable to load Editorial Inbox.";
     list.innerHTML = "";
   } finally {
-    list.removeAttribute("aria-busy");
+    if (requestId === state.editorialInboxRequestId) {
+      list.removeAttribute("aria-busy");
+    }
   }
 }
 
@@ -6274,6 +6342,9 @@ async function updateEditorialItem(card, patch, focusSelector = "") {
   if (!card?.dataset.editorialId) return;
   const itemId = card.dataset.editorialId;
   const status = card.querySelector(".editorial-item-status");
+  const disabledStates = new Map(
+    [...card.querySelectorAll("button")].map((button) => [button, button.disabled])
+  );
   if (status) status.textContent = "Saving…";
   card.querySelectorAll("button").forEach((button) => {
     button.disabled = true;
@@ -6297,8 +6368,8 @@ async function updateEditorialItem(card, patch, focusSelector = "") {
     focusTarget?.focus();
   } catch (err) {
     if (status) status.textContent = err.message || "Could not save editorial review.";
-    card.querySelectorAll("button").forEach((button) => {
-      button.disabled = false;
+    disabledStates.forEach((disabled, button) => {
+      button.disabled = disabled;
     });
   }
 }

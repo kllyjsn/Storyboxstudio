@@ -55,6 +55,12 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
     ? await deps.authorize(req, { allowDirectorToken })
     : await authorizeRequest(req, { allowDirectorToken });
   if (!access.ok) return access.response;
+  if (method === "POST" && access.mode !== "director") {
+    return finalize(
+      jsonResponse({ error: "Only Storybox Director may submit Editorial Inbox deliveries." }, 403),
+      access.auth
+    );
+  }
 
   const store = deps.store;
 

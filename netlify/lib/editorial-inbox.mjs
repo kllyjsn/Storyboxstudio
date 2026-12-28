@@ -83,13 +83,14 @@ export function sanitizeArtProvenance(value) {
   const model = cleanSingleLine(value.model, 160);
   const prompt = cleanMultiLine(value.prompt, 2000);
   const sourceRecord = cleanSingleLine(value.sourceRecord, 600);
-  if (!model || !prompt || !sourceRecord) return null;
+  const contentHash = cleanSingleLine(value.contentHash, 64).toLowerCase();
+  if (!model || !prompt || !sourceRecord || !/^[a-f0-9]{64}$/.test(contentHash)) return null;
   return {
     model,
     prompt,
     sourceRecord,
     generatedAt: cleanSingleLine(value.generatedAt, 40),
-    contentHash: cleanSingleLine(value.contentHash, 128),
+    contentHash,
   };
 }
 
@@ -137,6 +138,7 @@ export function sanitizeEditorialSubmission(input, existing = null) {
 
   for (const [field, label] of [
     ["videoUrl", "Video URL"],
+    ["deliverableUrl", "Deliverable URL"],
     ["captionsUrl", "Captions URL"],
     ["sessionUrl", "Director run URL"],
   ]) {
@@ -165,7 +167,10 @@ export function sanitizeEditorialSubmission(input, existing = null) {
   const contentType = ALLOWED_EDITORIAL_CONTENT_TYPES.has(rawContentType)
     ? rawContentType
     : "other";
-  const rawQualityScore = Number(input.qualityScore ?? existing?.qualityScore);
+  const rawQualityScore =
+    input.qualityScore !== undefined
+      ? Number(input.qualityScore)
+      : existing?.qualityScore ?? null;
   const qualityScore =
     Number.isInteger(rawQualityScore) && rawQualityScore >= 0 && rawQualityScore <= 100
       ? rawQualityScore
@@ -186,6 +191,13 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     throw new Error(
       "Thumbnail art requires provenance with model, prompt, and sourceRecord."
     );
+  }
+  if (
+    thumbnailDataUrl &&
+    artProvenance &&
+    createHash("sha256").update(thumbnailDataUrl).digest("hex") !== artProvenance.contentHash
+  ) {
+    throw new Error("Thumbnail provenance hash does not match the submitted image.");
   }
 
   return {
@@ -209,6 +221,10 @@ export function sanitizeEditorialSubmission(input, existing = null) {
       input.videoUrl !== undefined
         ? sanitizeHttpsUrl(String(input.videoUrl || ""))
         : existing?.videoUrl || "",
+    deliverableUrl:
+      input.deliverableUrl !== undefined
+        ? sanitizeHttpsUrl(String(input.deliverableUrl || ""))
+        : existing?.deliverableUrl || "",
     captionsUrl:
       input.captionsUrl !== undefined
         ? sanitizeHttpsUrl(String(input.captionsUrl || ""))
@@ -263,6 +279,15 @@ export function sanitizeEditorialPatch(input, existing) {
     input.editorNote !== undefined
       ? cleanMultiLine(String(input.editorNote || ""), 1200)
       : existing.editorNote || "";
+  const rawClearances =
+    input.trustClearances && typeof input.trustClearances === "object"
+      ? input.trustClearances
+      : existing.trustClearances || {};
+  const trustClearances = {
+    moderation: rawClearances.moderation === true,
+    rights: rawClearances.rights === true,
+    provider: rawClearances.provider === true,
+  };
 
   const now = new Date().toISOString();
   return {
@@ -270,13 +295,23 @@ export function sanitizeEditorialPatch(input, existing) {
     status,
     rating,
     editorNote,
+    trustClearances,
     updatedAt: now,
     reviewedAt: now,
   };
 }
 
-export function validateEditorialApproval(item, status) {
+export function validateEditorialApproval(item, status, trustClearances = {}) {
   if (status !== "approved" && status !== "published") return;
+  if (
+    trustClearances.moderation !== true ||
+    trustClearances.rights !== true ||
+    trustClearances.provider !== true
+  ) {
+    throw new Error(
+      "Moderation, rights, and provider clearances are required before approval."
+    );
+  }
   const videoTypes = new Set(["story-film", "science-film", "nature-film"]);
   if (videoTypes.has(item?.contentType)) {
     if (!item.videoUrl) {
@@ -287,7 +322,7 @@ export function validateEditorialApproval(item, status) {
     }
     return;
   }
-  if (!item?.videoUrl && !item?.sessionUrl) {
+  if (!item?.videoUrl && !item?.deliverableUrl) {
     throw new Error("A reviewable deliverable is required before approval.");
   }
 }
@@ -299,6 +334,17 @@ function getEditorialStore(overrideStore) {
 async function readIndex(store) {
   const raw = await store.get(INDEX_KEY, { type: "json" }).catch(() => null);
   return Array.isArray(raw) ? raw.filter((id) => typeof id === "string" && sanitizeEditorialId(id)) : [];
+}
+
+async function listItemIds(store) {
+  if (typeof store.list === "function") {
+    const result = await store.list({ prefix: "item/" });
+    const blobs = Array.isArray(result?.blobs) ? result.blobs : [];
+    return blobs
+      .map((blob) => String(blob?.key || "").replace(/^item\//, ""))
+      .filter((id) => sanitizeEditorialId(id));
+  }
+  return readIndex(store);
 }
 
 async function writeIndex(store, ids) {
@@ -326,8 +372,19 @@ function mergeEditorialReview(item, review) {
               : null,
           editorNote: cleanMultiLine(review.editorNote || "", 1200),
           reviewedAt: typeof review.reviewedAt === "string" ? review.reviewedAt : null,
+          trustClearances: {
+            moderation: review.trustClearances?.moderation === true,
+            rights: review.trustClearances?.rights === true,
+            provider: review.trustClearances?.provider === true,
+          },
         }
-      : { status: "inbox", rating: null, editorNote: "", reviewedAt: null };
+      : {
+          status: "inbox",
+          rating: null,
+          editorNote: "",
+          reviewedAt: null,
+          trustClearances: { moderation: false, rights: false, provider: false },
+        };
   const hasThumbnail = Boolean(item.thumbnailDataUrl);
   const { thumbnailDataUrl: _privateThumbnail, ...metadata } = item;
   return {
@@ -341,7 +398,7 @@ function mergeEditorialReview(item, review) {
 
 export async function listEditorialInboxItems({ status = "all", store: overrideStore } = {}) {
   const store = getEditorialStore(overrideStore);
-  const ids = await readIndex(store);
+  const ids = await listItemIds(store);
   const loaded = await Promise.all(
     ids.map(async (id) => {
       const [item, review] = await Promise.all([
@@ -385,15 +442,42 @@ export async function upsertEditorialInboxItem(payload, { store: overrideStore }
   const existing = requestedId
     ? await store.get(`item/${requestedId}`, { type: "json" }).catch(() => null)
     : null;
-  const ids = await readIndex(store);
+  let ids = await listItemIds(store);
   if (!existing && ids.length >= MAX_INBOX_ITEMS) {
-    throw new Error(
-      `Editorial Inbox is full (${MAX_INBOX_ITEMS} items). Delete an old delivery before adding another.`
+    const candidates = await Promise.all(
+      ids.map(async (id) => ({
+        id,
+        item: await store.get(`item/${id}`, { type: "json" }).catch(() => null),
+        review: await store.get(`review/${id}`, { type: "json" }).catch(() => null),
+      }))
     );
+    const archived = candidates
+      .filter((entry) => entry.review?.status === "archived")
+      .sort((a, b) =>
+        String(a.item?.updatedAt || a.item?.createdAt || "").localeCompare(
+          String(b.item?.updatedAt || b.item?.createdAt || "")
+        )
+      );
+    const oldestArchived = archived[0];
+    if (!oldestArchived) {
+      throw new Error(
+        `Editorial Inbox is full (${MAX_INBOX_ITEMS} active items). Archive an old delivery before adding another.`
+      );
+    }
+    await Promise.all([
+      store.delete(`item/${oldestArchived.id}`),
+      store.delete(`review/${oldestArchived.id}`),
+    ]);
+    ids = ids.filter((id) => id !== oldestArchived.id);
   }
   const item = sanitizeEditorialSubmission(payload, existing);
   await store.setJSON(`item/${item.id}`, item);
-  await writeIndex(store, [item.id, ...ids]);
+  if (typeof store.list !== "function") {
+    await writeIndex(store, [item.id, ...ids]);
+  }
+  if (existing) {
+    await store.delete(`review/${item.id}`);
+  }
   const { counts } = await listEditorialInboxItems({ store });
   return { item: mergeEditorialReview(item, null), counts, created: !existing };
 }
@@ -412,14 +496,16 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
     rating: null,
     editorNote: "",
     reviewedAt: null,
+    trustClearances: { moderation: false, rights: false, provider: false },
   };
   const updatedReview = sanitizeEditorialPatch(patch, reviewBase);
-  validateEditorialApproval(item, updatedReview.status);
+  validateEditorialApproval(item, updatedReview.status, updatedReview.trustClearances);
   const reviewRecord = {
     status: updatedReview.status,
     rating: updatedReview.rating,
     editorNote: updatedReview.editorNote,
     reviewedAt: updatedReview.reviewedAt,
+    trustClearances: updatedReview.trustClearances,
   };
   await store.setJSON(`review/${safeId}`, reviewRecord);
   const { counts } = await listEditorialInboxItems({ store });
@@ -433,8 +519,10 @@ export async function deleteEditorialInboxItem(id, { store: overrideStore } = {}
   const existing = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
   if (!existing) return null;
   await Promise.all([store.delete(`item/${safeId}`), store.delete(`review/${safeId}`)]);
-  const ids = await readIndex(store);
-  await writeIndex(store, ids.filter((entry) => entry !== safeId));
+  if (typeof store.list !== "function") {
+    const ids = await readIndex(store);
+    await writeIndex(store, ids.filter((entry) => entry !== safeId));
+  }
   const { counts } = await listEditorialInboxItems({ store });
   return { deleted: safeId, counts };
 }

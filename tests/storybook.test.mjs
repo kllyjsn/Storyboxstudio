@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
+import { createHash } from "node:crypto";
 import {
   ALLOWED_AGES,
   ALLOWED_LEARNING_FOCUSES,
@@ -102,6 +103,11 @@ test("editorial inbox accepts broad educational content from birth onward and sa
   assert.equal(item.qualityScore, 94);
   assert.match(item.qualityRubric, /learning clarity/);
   assert.equal(item.status, "inbox");
+  const unscored = sanitizeEditorialSubmission(
+    { id: item.id, title: item.title, qualityRubric: item.qualityRubric },
+    { ...item, qualityScore: null }
+  );
+  assert.equal(unscored.qualityScore, null);
   assert.equal(sanitizeHttpsUrl("javascript:alert(1)"), "");
   assert.throws(
     () => sanitizeEditorialSubmission({ title: "Unsafe", videoUrl: "http://example.com/video.mp4" }),
@@ -159,6 +165,7 @@ test("editorial thumbnails require provenance and stay out of list responses", a
         model: "google/gemini-image",
         prompt: "A calm watercolor pattern parade.",
         sourceRecord: "factory/output/pattern-film/manifest.json",
+        contentHash: createHash("sha256").update(tinyPng).digest("hex"),
       },
       videoUrl: "https://cdn.example.com/pattern.mp4",
       captionsUrl: "https://cdn.example.com/pattern.srt",
@@ -175,7 +182,12 @@ test("editorial thumbnails require provenance and stay out of list responses", a
 
   const reviewed = await updateEditorialInboxItem(
     "pattern-film",
-    { status: "approved", rating: 5, editorNote: "Ship it." },
+    {
+      status: "approved",
+      rating: 5,
+      editorNote: "Ship it.",
+      trustClearances: { moderation: true, rights: true, provider: true },
+    },
     { store }
   );
   assert.equal(reviewed.item.status, "approved");
@@ -190,8 +202,8 @@ test("editorial thumbnails require provenance and stay out of list responses", a
   );
   const afterRevision = await listEditorialInboxItems({ store });
   assert.equal(afterRevision.items[0].title, "Pattern Film, revised");
-  assert.equal(afterRevision.items[0].status, "approved");
-  assert.equal(afterRevision.items[0].editorNote, "Ship it.");
+  assert.equal(afterRevision.items[0].status, "inbox");
+  assert.equal(afterRevision.items[0].editorNote, "");
   assert.equal(afterRevision.items[0].videoUrl, "https://cdn.example.com/pattern.mp4");
 
   records.set(
@@ -202,18 +214,25 @@ test("editorial thumbnails require provenance and stay out of list responses", a
     () => upsertEditorialInboxItem({ id: "overflow", title: "Overflow" }, { store }),
     /Inbox is full/
   );
+  records.set("review/existing-0", { status: "archived" });
+  await assert.doesNotReject(() =>
+    upsertEditorialInboxItem({ id: "replacement", title: "Replacement" }, { store })
+  );
+  assert.equal(records.has("review/existing-0"), false);
 });
 
 test("editorial approval requires inspectable deliverables and captions for films", () => {
+  const cleared = { moderation: true, rights: true, provider: true };
   assert.throws(
-    () => validateEditorialApproval({ contentType: "story-film" }, "approved"),
+    () => validateEditorialApproval({ contentType: "story-film" }, "approved", cleared),
     /video is required/
   );
   assert.throws(
     () =>
       validateEditorialApproval(
         { contentType: "story-film", videoUrl: "https://cdn.example.com/video.mp4" },
-        "published"
+        "published",
+        cleared
       ),
     /Captions are required/
   );
@@ -224,12 +243,33 @@ test("editorial approval requires inspectable deliverables and captions for film
         videoUrl: "https://cdn.example.com/video.mp4",
         captionsUrl: "https://cdn.example.com/video.srt",
       },
-      "approved"
+      "approved",
+      cleared
     )
   );
   assert.throws(
-    () => validateEditorialApproval({ contentType: "lesson" }, "approved"),
+    () => validateEditorialApproval({ contentType: "lesson" }, "approved", cleared),
     /reviewable deliverable/
+  );
+  assert.doesNotThrow(() =>
+    validateEditorialApproval(
+      { contentType: "lesson", deliverableUrl: "https://cdn.example.com/lesson.pdf" },
+      "approved",
+      cleared
+    )
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "story-film",
+          videoUrl: "https://cdn.example.com/video.mp4",
+          captionsUrl: "https://cdn.example.com/video.srt",
+        },
+        "approved",
+        { moderation: true, rights: false, provider: true }
+      ),
+    /clearances are required/
   );
 });
 
@@ -263,12 +303,16 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.doesNotMatch(appSource, /data-editorial-action="publish-now"/);
   assert.match(appSource, /Director preflight/);
   assert.match(appSource, /Review captions/);
+  assert.match(appSource, /Trust clearance/);
+  assert.match(appSource, /item\.qualityRubric \|\|/);
   assert.match(appSource, /event\.key !== "ArrowRight"/);
   assert.match(endpointSource, /verifyDirectorBearerToken/);
   assert.match(endpointSource, /isYouTubeFactoryAdmin/);
   assert.match(endpointSource, /allowDirectorToken = method === "POST"/);
+  assert.match(endpointSource, /access\.mode !== "director"/);
   assert.match(submitSource, /endpoint\.scheme != "https"/);
   assert.match(submitSource, /--art-source-record/);
+  assert.match(submitSource, /default=None/);
 });
 
 test("approval starts missing media automatically and generation uses branded book art", () => {
