@@ -16,6 +16,36 @@ MATH_EPISODE = "ep01b-stepping-stone-pattern"
 
 
 class TestYouTubeEpisodeFactory(unittest.TestCase):
+    def test_interactive_screenplay_retries_with_word_shortfall(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        series = factory.load_series(MATH_BIBLE)
+        episode = factory.find_episode(series, MATH_EPISODE)
+
+        def response(words):
+            beats = [{"lines": [{"text": "word " * words}]} for _ in range(18)]
+            return {"choices": [{"message": {"content": json.dumps({"beats": beats})}}]}
+
+        for first, second, expected_calls in ((38, 38, 1), (34, 38, 2), (34, 34, 2)):
+            with self.subTest(first=first, second=second), tempfile.TemporaryDirectory() as tmpdir, \
+                 mock.patch.object(factory, "http_json", side_effect=[response(first), response(second)]) as request:
+                script_path = Path(tmpdir) / "script.json"
+                if second == 34:
+                    with self.assertRaisesRegex(RuntimeError, "at least 669 spoken words.*got 612"):
+                        factory.generate_episode_script(series, episode, Path(tmpdir), 18, 0, interactive_pauses=True)
+                    self.assertFalse(script_path.exists())
+                else:
+                    script = factory.generate_episode_script(series, episode, Path(tmpdir), 18, 0, interactive_pauses=True)
+                    self.assertEqual(len(script["beats"]), 18)
+                    self.assertTrue(script_path.is_file())
+                self.assertEqual(request.call_count, expected_calls)
+                first_messages = request.call_args_list[0].args[1]["messages"]
+                self.assertIn("43-53 spoken words per beat", first_messages[0]["content"])
+                if expected_calls == 2:
+                    retry_messages = request.call_args_list[1].args[1]["messages"]
+                    self.assertIn("57 short of the 669 minimum", retry_messages[-1]["content"])
+
     def test_math_dry_run_includes_all_beat_animations_and_runtime_override(self):
         command = [sys.executable, str(FACTORY_SCRIPT), "--series", str(MATH_BIBLE), "--episode", MATH_EPISODE, "--dry-run"]
         proc = subprocess.run(command + ["--animate-all-beats", "--target-minutes", "5.25"], capture_output=True, text=True, check=True)

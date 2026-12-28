@@ -284,10 +284,14 @@ def generate_episode_script(
             return cached
 
     acts = episode.get("acts", [])
-    min_words = int(target_minutes * 130)
+    spoken_minutes = max(1.0, target_minutes - 0.35) if interactive_pauses else target_minutes
+    min_words = int(spoken_minutes * 130)
     target_words_high = int(target_minutes * 150)
     words_per_beat_low = max(35, math.ceil(min_words / max(1, target_beats)))
     words_per_beat_high = max(words_per_beat_low + 10, math.ceil(target_words_high / max(1, target_beats)))
+    if interactive_pauses:
+        words_per_beat_low += 5
+        words_per_beat_high += 5
     prompt = f"""You are the showrunner for "{series['series_title']}", a calm, warm, wholesome original watercolor bedtime animated series for children ages 3-8.
 
 Create a complete {target_minutes:g}-minute episode screenplay in strict JSON for Episode {episode['episode_number']}: "{episode['title']}".
@@ -297,7 +301,7 @@ Visual Bible (keep consistent in every scene): {series['visual_bible']}
 
 Requirements:
 {extra_requirements}
-- Return exactly {target_beats} sequential visual beats evenly distributed across the 4 acts (~{words_per_beat_low}-{words_per_beat_high} spoken words per beat, ~{min_words:,}-{target_words_high:,} words total so narration lasts ~{target_minutes:g} minutes).
+- Return exactly {target_beats} sequential visual beats evenly distributed across the 4 acts. Aim for {words_per_beat_low}-{words_per_beat_high} spoken words per beat and at least {min_words:,} spoken words total. Count only words inside lines[].text, not visual directions or metadata. Use full narration sentences even on beats with short questions.
 - Mark exactly {target_bridges} beats (never the final beat) with `"bridge_to_next": true`, focusing on act transitions and emotional turning points where an animated first_frame->last_frame transition shines.
 - Each beat has `"lines"`: an array of 1-3 short spoken items with `"speaker"` in `["narrator", "pippa", "friend"]` and `"text"` (warm, rhythmic, read-aloud prose, zero sound-effect brackets, strictly child-safe).
 - `"mood"` must be one of `["meadow", "adventure", "lullaby", "winter"]`, easing into `"lullaby"` for Act 4.
@@ -327,28 +331,41 @@ Return ONLY valid JSON with this exact shape:
   ]
 }}"""
 
-    resp = http_json(
-        f"{OR_BASE}/chat/completions",
-        {
-            "model": SCRIPT_MODEL,
-            "temperature": 0.7,
-            "max_tokens": 12000,
-            "response_format": {"type": "json_object"},
-            "messages": [{"role": "user", "content": prompt}],
-        },
-        timeout=120,
-    )
-    content = resp["choices"][0]["message"]["content"]
-    script = extract_json_object(content)
-    beats = script.get("beats", [])
-    if len(beats) != target_beats:
-        raise RuntimeError(f"Expected exactly {target_beats} beats, got {len(beats)}")
-    word_count = sum(
-        len(str(line.get("text") or "").split())
-        for beat in beats
-        for line in beat.get("lines", [])
-    )
-    if word_count < min_words:
+    messages = [{"role": "user", "content": prompt}]
+    for _ in range(2):
+        resp = http_json(
+            f"{OR_BASE}/chat/completions",
+            {
+                "model": SCRIPT_MODEL,
+                "temperature": 0.7,
+                "max_tokens": 12000,
+                "response_format": {"type": "json_object"},
+                "messages": messages,
+            },
+            timeout=120,
+        )
+        content = resp["choices"][0]["message"]["content"]
+        script = extract_json_object(content)
+        beats = script.get("beats", [])
+        if len(beats) != target_beats:
+            raise RuntimeError(f"Expected exactly {target_beats} beats, got {len(beats)}")
+        word_count = sum(
+            len(str(line.get("text") or "").split())
+            for beat in beats
+            for line in beat.get("lines", [])
+        )
+        if word_count >= min_words:
+            break
+        messages = [
+            *messages,
+            {"role": "assistant", "content": content},
+            {"role": "user", "content": (
+                f"The draft has {word_count} spoken words, {min_words - word_count} short of the {min_words} minimum. "
+                "Expand the spoken narration with calm, specific story details, not filler. "
+                f"Return the complete revised JSON with the same {target_beats} beats and all original requirements."
+            )},
+        ]
+    else:
         raise RuntimeError(
             f"Expected at least {min_words} spoken words for a {target_minutes:g}-minute episode, got {word_count}"
         )
