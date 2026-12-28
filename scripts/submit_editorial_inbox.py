@@ -66,6 +66,14 @@ def file_sha256(path_str: str, label: str) -> str:
 
 
 def require_content_addressed_url(url: str, digest: str, label: str) -> None:
+    parsed = urllib.parse.urlparse(url)
+    if (
+        parsed.scheme != "https"
+        or not parsed.netloc
+        or parsed.username
+        or parsed.password
+    ):
+        raise ValueError(f"{label} URL must be a credential-free https:// URL.")
     if digest[:16] not in url.lower():
         raise ValueError(
             f"{label} URL must contain the first 16 characters of its SHA-256 digest ({digest[:16]})."
