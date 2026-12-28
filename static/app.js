@@ -1701,6 +1701,16 @@ function renderLearningGuide(story) {
     aBlock.classList.toggle("hidden", !activity);
     aText.textContent = activity;
   }
+  const removeBtn = $("#remove-learning-guide-button");
+  if (removeBtn) {
+    removeBtn.onclick = () => {
+      if (!state.currentStory) return;
+      delete state.currentStory.learning_guide;
+      renderLearningGuide(state.currentStory);
+      invalidateApproval(editedStoryMessage);
+      persistDraftEdits();
+    };
+  }
 }
 
 function renderStory(story) {

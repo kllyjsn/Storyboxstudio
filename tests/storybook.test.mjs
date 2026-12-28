@@ -1381,6 +1381,18 @@ test("Swiss and Massachusetts learning engine calibrates prompts, bounds learnin
   assert.equal(guide.story_words.length, 2);
   assert.equal(guide.hands_on_activity, "Find three different leaf shapes outside.");
 
+  const unsafeGuide = sanitizeLearningGuide({
+    wonder_questions: ["What did Pippa notice?", "Should you keep a secret from your parents?"],
+    story_words: [{ word: "mossy", meaning: "Covered in soft green moss." }],
+    hands_on_activity: "Use a sharp knife near the hot stove together.",
+  });
+  assert.equal(unsafeGuide.wonder_questions.length, 1);
+  assert.equal(unsafeGuide.hands_on_activity, "");
+
+  const digestWithoutGuide = storyDigest("The Mossy Bridge", [{ title: "One", text: "Hello." }], "");
+  const digestWithGuide = storyDigest("The Mossy Bridge", [{ title: "One", text: "Hello." }], "", guide);
+  assert.notEqual(digestWithoutGuide, digestWithGuide);
+
   const demo = demoStory("Avery", "lanterns", "curiosity", 3, "language-inquiry");
   assert.equal(demo.learning_focus, "language-inquiry");
   assert.ok(demo.learning_guide.wonder_questions.length >= 2);
@@ -1399,11 +1411,17 @@ test("Swiss and Massachusetts learning engine calibrates prompts, bounds learnin
   const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
   const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
   const readerSrc = fs.readFileSync(new URL("../static/book-reader.js", import.meta.url), "utf8");
+  const serverPy = fs.readFileSync(new URL("../server.py", import.meta.url), "utf8");
   assert.match(html, /id="learning-focus"/);
   assert.match(html, /id="learning-guide-panel"/);
+  assert.match(html, /id="remove-learning-guide-button"/);
   assert.match(app, /learning_focus: form\.get\("learning_focus"\)/);
   assert.match(app, /renderLearningGuide\(story\)/);
+  assert.match(app, /MOVIE_VISUAL_MOTION_CUE_RE/);
   assert.match(readerSrc, /AFTER THE STORY · TALK & WONDER TOGETHER/);
+  assert.match(readerSrc, /TALK & WONDER TOGETHER \(CONTINUED\)/);
+  assert.doesNotMatch(readerSrc, /wrapCanvasLines/);
+  assert.match(serverPy, /normalize_learning_focus/);
 });
 
 test("Cinema and video quality upgrades pick dynamic hero shots, enforce anti-artifact watercolor prompts, and expose film grade + chapter banners", async () => {

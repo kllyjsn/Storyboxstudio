@@ -692,7 +692,7 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 }
 .parent-note p { margin: 5px 0 0; color: var(--ink-soft); }
 .learning-guide-panel { margin: 0 0 22px; padding: 18px 20px; border: 1px solid rgb(168 90 59 / 20%); border-radius: 14px; background: #fbf6ee; }
-.learning-guide-head { margin-bottom: 12px; }
+.learning-guide-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .learning-guide-kicker { display: block; margin-bottom: 3px; color: var(--terracotta, #a85a3b); font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
 .learning-guide-head h3 { margin: 0; font-family: Georgia, serif; font-size: 20px; font-weight: 500; color: var(--ink); }
 .learning-guide-block + .learning-guide-block { margin-top: 12px; padding-top: 12px; border-top: 1px solid rgb(45 37 30 / 10%); }
