@@ -276,19 +276,29 @@ export async function refundMoviePilotClip(user, jobId = null) {
   });
 }
 
+const VISUAL_MOTION_CUE_RE =
+  /\b(lantern|glow|glowing|shimmer|ripple|river|stream|breeze|wind|leaves|flutter|sail|boat|stars|firefl|snow|rain|climb|bridge|garden|meadow|discover|wonder|smile|laugh|hug|sparkle|waves|clouds|bird|owl)\b/gi;
+
+function scoreSpreadVisualMotion(spread) {
+  const text = String(spread?.text || "");
+  if (!text) return 0;
+  const matches = text.match(VISUAL_MOTION_CUE_RE);
+  return matches ? matches.length : 0;
+}
+
 export function selectHybridMovieShots(spreads) {
   if (!Array.isArray(spreads) || spreads.length === 0) return [];
-  const chosen = new Set();
-  const seenChapters = new Set();
+  const bestByChapter = new Map();
   spreads.forEach((spread, index) => {
     const ch = typeof spread?.chapterIndex === "number" ? spread.chapterIndex : index;
-    if (!seenChapters.has(ch)) {
-      seenChapters.add(ch);
-      chosen.add(index);
+    const score = scoreSpreadVisualMotion(spread);
+    const existing = bestByChapter.get(ch);
+    if (!existing || score > existing.score) {
+      bestByChapter.set(ch, { index, score });
     }
   });
   const targetCount = Math.max(1, Math.min(spreads.length, Math.round(spreads.length * 0.4)));
-  const ordered = [...chosen];
+  const ordered = [...bestByChapter.values()].map((item) => item.index);
   if (ordered.length > targetCount) {
     return ordered.slice(0, targetCount);
   }
@@ -327,6 +337,14 @@ export function buildMovieClipPrompt({
   const nextPassage = nextSpread ? cleanText(nextSpread.text, 240) : "";
   const guide = cleanText(visualBible, 360);
   const notes = sanitizeDirectorNotes(directorNotes);
+  const shotRoleMotion =
+    spreadIndex === 0
+      ? "Slow, welcoming establishing camera glide into the painted world, letting young viewers take in the setting without rush."
+      : spreadIndex === spreads.length - 1
+        ? "Gentle, unhurried camera pull-back settling into a warm, peaceful closing tableau."
+        : "Unhurried painterly camera drift or subtle push-in on character expression, blinking eyes, and soft natural movement (leaves, water, lantern light).";
+  const fidelityRules =
+    "Preserve authentic hand-painted cold-press watercolor paper grain and stable character faces, hands, clothing, and proportions. Calm, low-stimulation pacing for young children: no frantic cartoon motion, morphing, flickering, warping, or sudden cuts. Strictly wholesome and child-safe. No text, letters, captions, logos, watermarks, or scary imagery.";
   if (nextSpread) {
     return [
       "Gentle, calm 2D hand-painted cold-press watercolor picture-book film transition.",
@@ -337,7 +355,7 @@ export function buildMovieClipPrompt({
       `Flowing naturally into the next scene: ${nextPassage}`,
       notes ? `Parent direction for this revision: ${notes}.` : "",
       "Fluid continuous camera glide, natural character movement, warm painterly watercolor continuity, landing seamlessly on the exact composition of the next scene.",
-      "Strictly wholesome and child-safe. No text, letters, captions, logos, watermarks, sudden cuts, or scary imagery.",
+      fidelityRules,
     ]
       .filter(Boolean)
       .join(" ");
@@ -348,8 +366,8 @@ export function buildMovieClipPrompt({
     guide ? `Keep character appearance and palette consistent: ${guide}.` : "",
     `One-shot natural 5-second storybook motion matching this moment (no looping): ${passage}`,
     notes ? `Parent direction for this revision: ${notes}.` : "",
-    "Steady cinematic camera pull-back or drift, blinking eyes, soft breeze, warm painterly lighting, settling into a calm closing frame.",
-    "Strictly wholesome and child-safe. No text, letters, captions, logos, watermarks, sudden cuts, or scary imagery.",
+    shotRoleMotion,
+    fidelityRules,
   ]
     .filter(Boolean)
     .join(" ");

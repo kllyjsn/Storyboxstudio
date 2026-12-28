@@ -691,6 +691,18 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
   font-size: 13px;
 }
 .parent-note p { margin: 5px 0 0; color: var(--ink-soft); }
+.learning-guide-panel { margin: 0 0 22px; padding: 18px 20px; border: 1px solid rgb(168 90 59 / 20%); border-radius: 14px; background: #fbf6ee; }
+.learning-guide-head { margin-bottom: 12px; }
+.learning-guide-kicker { display: block; margin-bottom: 3px; color: var(--terracotta, #a85a3b); font-size: 11px; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.learning-guide-head h3 { margin: 0; font-family: Georgia, serif; font-size: 20px; font-weight: 500; color: var(--ink); }
+.learning-guide-block + .learning-guide-block { margin-top: 12px; padding-top: 12px; border-top: 1px solid rgb(45 37 30 / 10%); }
+.learning-guide-block h4 { margin: 0 0 6px; font-size: 12px; font-weight: 750; color: var(--ink); }
+.learning-guide-block ul { margin: 0; padding-left: 18px; color: var(--ink-soft); font-size: 13px; line-height: 1.5; }
+.learning-guide-block li + li { margin-top: 4px; }
+.learning-guide-block dl { display: grid; gap: 6px; margin: 0; font-size: 13px; }
+.learning-guide-block dt { font-weight: 700; color: var(--ink); }
+.learning-guide-block dd { margin: 0; color: var(--ink-soft); line-height: 1.45; }
+.learning-guide-block p { margin: 0; color: var(--ink-soft); font-size: 13px; line-height: 1.5; }
 
 .narration-box { margin-top: 24px; padding-top: 24px; border-top: 1px solid var(--line); }
 .narration-box h3 { margin-bottom: 4px; font-size: 18px; }

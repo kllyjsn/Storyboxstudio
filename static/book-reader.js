@@ -656,29 +656,131 @@
       });
     }
 
-    // 3. Back page ("The End")
+    // 3. Back page ("The End" + optional After-the-Story Wonder Guide)
     paintPageBase();
     const backTextRuns = [];
-    ctx.textAlign = "center";
-    ctx.fillStyle = "#a85a3b";
-    ctx.font = "400 54px Georgia, serif";
-    ctx.fillText("✦", pageW / 2, pageH / 2 - 120);
-    ctx.fillStyle = "#2d251e";
-    ctx.font = "600 68px Georgia, serif";
-    ctx.fillText("The End", pageW / 2, pageH / 2 - 20);
-    backTextRuns.push(centeredTextRun("The End", pageH / 2 - 20, 68));
-    ctx.fillStyle = "#6e6154";
-    ctx.font = "italic 30px Georgia, serif";
-    ctx.fillText("Made privately for our family with Storybox Studio", pageW / 2, pageH / 2 + 52);
-    backTextRuns.push(
-      centeredTextRun("Made privately for our family with Storybox Studio", pageH / 2 + 52, 30)
-    );
+    const backLinesForA11y = ["The End"];
+    const lg = story?.learning_guide && typeof story.learning_guide === "object" ? story.learning_guide : null;
+    const wonderQuestions = Array.isArray(lg?.wonder_questions)
+      ? lg.wonder_questions.map((q) => String(q || "").trim()).filter(Boolean).slice(0, 3)
+      : [];
+    const storyWords = Array.isArray(lg?.story_words)
+      ? lg.story_words
+          .map((item) => ({
+            word: String(item?.word || "").trim(),
+            meaning: String(item?.meaning || "").trim(),
+          }))
+          .filter((item) => item.word && item.meaning)
+          .slice(0, 3)
+      : [];
+    const handsOn = typeof lg?.hands_on_activity === "string" ? lg.hands_on_activity.trim() : "";
+    const hasGuide = wonderQuestions.length > 0 || storyWords.length > 0 || Boolean(handsOn);
+
+    if (!hasGuide) {
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#a85a3b";
+      ctx.font = "400 54px Georgia, serif";
+      ctx.fillText("✦", pageW / 2, pageH / 2 - 120);
+      ctx.fillStyle = "#2d251e";
+      ctx.font = "600 68px Georgia, serif";
+      ctx.fillText("The End", pageW / 2, pageH / 2 - 20);
+      backTextRuns.push(centeredTextRun("The End", pageH / 2 - 20, 68));
+      ctx.fillStyle = "#6e6154";
+      ctx.font = "italic 30px Georgia, serif";
+      ctx.fillText("Made privately for our family with Storybox Studio", pageW / 2, pageH / 2 + 52);
+      backTextRuns.push(
+        centeredTextRun("Made privately for our family with Storybox Studio", pageH / 2 + 52, 30)
+      );
+      backLinesForA11y.push("Made privately for our family with Storybox Studio");
+    } else {
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#a85a3b";
+      ctx.font = "400 44px Georgia, serif";
+      ctx.fillText("✦", pageW / 2, 165);
+      ctx.fillStyle = "#2d251e";
+      ctx.font = "600 60px Georgia, serif";
+      ctx.fillText("The End", pageW / 2, 238);
+      backTextRuns.push(centeredTextRun("The End", 238, 60));
+
+      const cardX = margin + 12;
+      const cardW = pageW - (margin + 12) * 2;
+      const textX = cardX + 42;
+      const textW = cardW - 84;
+      let cursorY = 318;
+
+      ctx.fillStyle = "rgba(255, 250, 241, 0.92)";
+      ctx.strokeStyle = "rgba(168, 90, 59, 0.25)";
+      ctx.lineWidth = 2;
+      ctx.fillRect(cardX, 286, cardW, pageH - 420);
+      ctx.strokeRect(cardX, 286, cardW, pageH - 420);
+
+      const writeLeftLine = (text, font, color, fontSize, lineGap) => {
+        if (cursorY > pageH - 175) return;
+        ctx.textAlign = "left";
+        ctx.font = font;
+        ctx.fillStyle = color;
+        ctx.fillText(text, textX, cursorY);
+        backTextRuns.push({ text, x: textX, y: cursorY, fontSize });
+        backLinesForA11y.push(text);
+        cursorY += lineGap;
+      };
+
+      writeLeftLine(
+        "AFTER THE STORY · TALK & WONDER TOGETHER",
+        "700 20px system-ui, -apple-system, sans-serif",
+        "#a85a3b",
+        20,
+        44
+      );
+
+      if (wonderQuestions.length) {
+        writeLeftLine("See, Think & Wonder", "600 28px Georgia, serif", "#2d251e", 28, 38);
+        wonderQuestions.forEach((q) => {
+          ctx.font = "400 24px Georgia, serif";
+          wrapCanvasLines(ctx, `• ${q}`, textW).forEach((line) => {
+            writeLeftLine(line, "400 24px Georgia, serif", "#3d332a", 24, 34);
+          });
+          cursorY += 8;
+        });
+        cursorY += 16;
+      }
+
+      if (storyWords.length) {
+        writeLeftLine("Story Words to Notice", "600 28px Georgia, serif", "#2d251e", 28, 38);
+        storyWords.forEach(({ word, meaning }) => {
+          ctx.font = "400 23px Georgia, serif";
+          wrapCanvasLines(ctx, `${word} — ${meaning}`, textW).forEach((line) => {
+            writeLeftLine(line, "400 23px Georgia, serif", "#3d332a", 23, 33);
+          });
+          cursorY += 6;
+        });
+        cursorY += 16;
+      }
+
+      if (handsOn) {
+        writeLeftLine("2-Minute Hands-On Moment", "600 28px Georgia, serif", "#2d251e", 28, 38);
+        ctx.font = "400 23px Georgia, serif";
+        wrapCanvasLines(ctx, handsOn, textW).forEach((line) => {
+          writeLeftLine(line, "400 23px Georgia, serif", "#3d332a", 23, 33);
+        });
+      }
+
+      ctx.textAlign = "center";
+      ctx.fillStyle = "#6e6154";
+      ctx.font = "italic 25px Georgia, serif";
+      ctx.fillText("Made privately for our family with Storybox Studio", pageW / 2, pageH - 86);
+      backTextRuns.push(
+        centeredTextRun("Made privately for our family with Storybox Studio", pageH - 86, 25)
+      );
+      backLinesForA11y.push("Made privately for our family with Storybox Studio");
+    }
+
     jpegPages.push({
       bytes: await canvasToJpegBytes(canvas),
       width: pageW,
       height: pageH,
       textRuns: backTextRuns,
-      accessibleText: "The End\nMade privately for our family with Storybox Studio",
+      accessibleText: backLinesForA11y.join("\n"),
     });
 
     const pdfBytes = buildPdfFromJpegPages(jpegPages);
