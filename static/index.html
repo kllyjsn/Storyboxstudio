@@ -307,11 +307,63 @@
               </div>
               <select id="voice-select" aria-label="Narrator voice"></select>
               <button type="button" class="secondary-button" id="narrate-button" disabled>Create audio</button>
+              <div class="voice-toggle hidden" id="preview-voice-toggle" role="group" aria-label="Choose story voice">
+                <button type="button" class="voice-toggle-btn" id="preview-voice-ai" data-preview-voice="ai" aria-pressed="true">AI narrator</button>
+                <button type="button" class="voice-toggle-btn" id="preview-voice-family" data-preview-voice="family" aria-pressed="false">Family voice</button>
+              </div>
               <div class="status" id="audio-status" role="status" aria-live="polite"></div>
               <div class="audio-result hidden" id="audio-result">
                 <audio id="audio-player" controls aria-label="Story narration"></audio>
                 <a id="download-audio-button" class="secondary-button button-link" download>Download WAV</a>
               </div>
+              <section class="family-voice-box" id="family-voice-box" aria-labelledby="family-voice-heading">
+                <div class="family-voice-header">
+                  <div>
+                    <h4 id="family-voice-heading">Read aloud in your own voice</h4>
+                    <p>Record a parent or grandparent reading this approved story. Saved privately on this device—never uploaded or shared.</p>
+                  </div>
+                  <span class="family-voice-pill">Private · On-device</span>
+                </div>
+                <p class="family-voice-unsupported hidden" id="family-voice-unsupported" role="status">Voice recording isn’t supported in this browser. You can still use AI narration or open Storybox in Chrome, Safari, or Edge.</p>
+                <div class="family-voice-controls" id="family-voice-controls">
+                  <label class="family-voice-label-field" for="family-voice-reader">
+                    <span>Who’s reading? <small>Optional</small></span>
+                    <input id="family-voice-reader" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Mom, Dad, Grandma">
+                  </label>
+                  <div class="family-voice-idle-actions" id="family-voice-idle-actions">
+                    <button type="button" class="secondary-button compact" id="family-voice-record-btn" disabled>Record family voice</button>
+                  </div>
+                  <div class="family-voice-live hidden" id="family-voice-live">
+                    <div class="family-voice-live-meter">
+                      <span class="family-voice-dot" id="family-voice-dot" aria-hidden="true"></span>
+                      <span class="family-voice-live-state" id="family-voice-live-state">Recording</span>
+                      <span class="family-voice-timer" id="family-voice-timer" aria-live="off">0:00</span>
+                    </div>
+                    <div class="family-voice-live-actions">
+                      <button type="button" class="secondary-button compact" id="family-voice-pause-btn">Pause</button>
+                      <button type="button" class="primary-button compact" id="family-voice-stop-btn">Stop &amp; preview</button>
+                      <button type="button" class="text-button" id="family-voice-cancel-btn">Cancel</button>
+                    </div>
+                  </div>
+                  <div class="family-voice-draft hidden" id="family-voice-draft">
+                    <p class="family-voice-draft-note" id="family-voice-draft-note">Listen back before saving this private recording on your device.</p>
+                    <audio id="family-voice-draft-player" controls aria-label="Preview recorded family voice"></audio>
+                    <div class="family-voice-draft-actions">
+                      <button type="button" class="primary-button compact" id="family-voice-save-btn">Save family voice</button>
+                      <button type="button" class="secondary-button compact" id="family-voice-rerecord-btn">Re-record</button>
+                      <button type="button" class="text-button" id="family-voice-discard-btn">Discard take</button>
+                    </div>
+                  </div>
+                  <div class="family-voice-saved hidden" id="family-voice-saved">
+                    <span class="family-voice-saved-meta" id="family-voice-saved-meta">Family voice saved on this device</span>
+                    <div class="family-voice-saved-actions">
+                      <button type="button" class="secondary-button compact" id="family-voice-replace-btn">Re-record</button>
+                      <button type="button" class="text-button danger" id="family-voice-delete-btn">Delete recording</button>
+                    </div>
+                  </div>
+                </div>
+                <div class="status" id="family-voice-status" role="status" aria-live="polite"></div>
+              </section>
             </div>
             <div class="storybook-box">
               <div>
@@ -742,6 +794,10 @@
           <button type="button" class="text-button hidden" id="storybook-toggle-score">Music: On</button>
           <button type="button" class="text-button hidden" id="storybook-download-movie">Download</button>
           <button type="button" class="text-button hidden" id="storybook-share-movie">Share</button>
+          <div class="voice-toggle voice-toggle-compact hidden" id="storybook-voice-toggle" role="group" aria-label="Choose storybook voice">
+            <button type="button" class="voice-toggle-btn" id="storybook-voice-ai" data-storybook-voice="ai" aria-pressed="true">AI narrator</button>
+            <button type="button" class="voice-toggle-btn" id="storybook-voice-family" data-storybook-voice="family" aria-pressed="false">Family voice</button>
+          </div>
         </div>
         <div class="storybook-dots" id="storybook-dots" role="tablist" aria-label="Storybook scenes"></div>
         <p class="status" id="storybook-status" role="status" aria-live="polite"></p>
@@ -786,6 +842,7 @@
   <script src="/cinema-engine.js" defer></script>
   <script src="/book-reader.js" defer></script>
   <script src="/story-circle.js" defer></script>
+  <script src="/family-voice.js" defer></script>
   <script src="/app.js" defer></script>
 </body>
 </html>

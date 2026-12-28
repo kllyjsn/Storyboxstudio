@@ -67,10 +67,27 @@ const modalMovieUrls = new Set();
 let libraryRenderId = 0;
 let previewIllustrationRenderId = 0;
 let modalAudioUrl = null;
+let modalFamilyAudioUrl = null;
 let modalTimer = null;
 let modalState = null;
 let modalTrigger = null;
 let writingStudioTimer = null;
+let libraryFamilyVoiceIds = new Set();
+const previewAudioState = {
+  storyId: null,
+  aiBlob: null,
+  aiMessage: "",
+  familyRecord: null,
+  activeSource: null,
+};
+const familyRecorderUi = {
+  controller: null,
+  draftBlob: null,
+  draftDuration: 0,
+  draftMimeType: "",
+  draftUrl: null,
+  draftStoryId: null,
+};
 const DEVICE_PREFERENCES_KEY = "storybox-device-preferences";
 const GENERATION_RECOVERY_KEY = "storybox-generation-recovery";
 
@@ -1190,6 +1207,7 @@ function renderApproval(message, loading = false) {
   }
   updateFirstStorySteps(story);
   renderStoryFeedback(story);
+  renderFamilyVoicePanel(story);
   renderMoviePilotStudio(story).catch(() => {});
 }
 
@@ -1609,10 +1627,15 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   }
 }
 
-function clearAudio() {
+function getFamilyVoiceApi() {
+  return globalThis.StoryboxFamilyVoice || null;
+}
+
+function clearAudioElementOnly() {
   $("#audio-result").classList.add("hidden");
   const player = $("#audio-player");
   if (state.audioUrl) {
+    player.pause();
     player.removeAttribute("src");
     player.load();
     URL.revokeObjectURL(state.audioUrl);
@@ -1620,19 +1643,207 @@ function clearAudio() {
   }
   $("#download-audio-button").removeAttribute("href");
   $("#download-audio-button").setAttribute("download", "");
+}
+
+function clearAudio() {
+  clearAudioElementOnly();
+  previewAudioState.storyId = state.currentStory?.id || null;
+  previewAudioState.aiBlob = null;
+  previewAudioState.aiMessage = "";
+  previewAudioState.activeSource = null;
+  const toggle = $("#preview-voice-toggle");
+  if (toggle) toggle.classList.add("hidden");
   setStatus($("#audio-status"), "");
 }
 
-function showAudio(blob, story, message = "Ready to listen. Play it here or download the WAV.") {
-  clearAudio();
-  state.audioUrl = URL.createObjectURL(blob);
-  $("#audio-player").src = state.audioUrl;
+function syncPreviewVoicePlayback(story, { aiMessage } = {}) {
+  const api = getFamilyVoiceApi();
+  if (!story || state.currentStory?.id !== story.id) return;
+  if (aiMessage !== undefined) previewAudioState.aiMessage = aiMessage;
+  const hasAiAudio = Boolean(previewAudioState.aiBlob && previewAudioState.storyId === story.id);
+  const familyRecord = previewAudioState.familyRecord && previewAudioState.familyRecord.storyId === story.id
+    ? previewAudioState.familyRecord
+    : null;
+  const hasFamilyAudio = Boolean(familyRecord?.blob);
+  const preferred = api ? api.getStoryVoicePreference(story.id) : "";
+  const resolved = api
+    ? api.resolveVoiceSource({ preferred, hasAiAudio, hasFamilyAudio })
+    : {
+        active: hasAiAudio ? "ai" : null,
+        showToggle: false,
+        canUseAi: hasAiAudio,
+        canUseFamily: false,
+      };
+
+  const toggle = $("#preview-voice-toggle");
+  const aiBtn = $("#preview-voice-ai");
+  const familyBtn = $("#preview-voice-family");
+  if (toggle && aiBtn && familyBtn) {
+    toggle.classList.toggle("hidden", !resolved.showToggle);
+    aiBtn.disabled = !resolved.canUseAi;
+    familyBtn.disabled = !resolved.canUseFamily;
+    aiBtn.setAttribute("aria-pressed", String(resolved.active === "ai"));
+    familyBtn.setAttribute("aria-pressed", String(resolved.active === "family"));
+    familyBtn.textContent = familyRecord?.readerLabel
+      ? `Family voice (${familyRecord.readerLabel})`
+      : "Family voice";
+  }
+
+  clearAudioElementOnly();
+  previewAudioState.activeSource = resolved.active;
+  const filename = (story.title || "story").replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
   const download = $("#download-audio-button");
-  download.href = state.audioUrl;
-  const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
-  download.download = `${filename}.wav`;
-  $("#audio-result").classList.remove("hidden");
-  setStatus($("#audio-status"), message);
+
+  if (resolved.active === "family" && familyRecord?.blob) {
+    state.audioUrl = URL.createObjectURL(familyRecord.blob);
+    $("#audio-player").src = state.audioUrl;
+    const ext = api ? api.fileExtensionForMimeType(familyRecord.mimeType || familyRecord.blob.type) : "webm";
+    download.href = state.audioUrl;
+    download.download = `${filename}-family-voice.${ext}`;
+    download.textContent = "Download family voice";
+    $("#audio-result").classList.remove("hidden");
+    const readerPart = familyRecord.readerLabel ? ` (${familyRecord.readerLabel})` : "";
+    setStatus(
+      $("#audio-status"),
+      `Playing your private family voice${readerPart}. Saved only on this device.`
+    );
+  } else if (resolved.active === "ai" && previewAudioState.aiBlob) {
+    state.audioUrl = URL.createObjectURL(previewAudioState.aiBlob);
+    $("#audio-player").src = state.audioUrl;
+    download.href = state.audioUrl;
+    download.download = `${filename}.wav`;
+    download.textContent = "Download WAV";
+    $("#audio-result").classList.remove("hidden");
+    setStatus(
+      $("#audio-status"),
+      previewAudioState.aiMessage || "Ready to listen. Play it here or download the WAV."
+    );
+  }
+}
+
+function showAudio(blob, story, message = "Ready to listen. Play it here or download the WAV.") {
+  previewAudioState.storyId = story.id;
+  previewAudioState.aiBlob = blob;
+  previewAudioState.aiMessage = message;
+  syncPreviewVoicePlayback(story, { aiMessage: message });
+}
+
+function clearFamilyVoiceDraft() {
+  const player = $("#family-voice-draft-player");
+  if (player) {
+    player.pause();
+    player.removeAttribute("src");
+    player.load();
+  }
+  if (familyRecorderUi.draftUrl) {
+    URL.revokeObjectURL(familyRecorderUi.draftUrl);
+    familyRecorderUi.draftUrl = null;
+  }
+  familyRecorderUi.draftBlob = null;
+  familyRecorderUi.draftDuration = 0;
+  familyRecorderUi.draftMimeType = "";
+  familyRecorderUi.draftStoryId = null;
+}
+
+function cancelFamilyVoiceRecording() {
+  if (familyRecorderUi.controller) {
+    familyRecorderUi.controller.cancel();
+  }
+}
+
+function renderFamilyVoicePanel(story = state.currentStory) {
+  const api = getFamilyVoiceApi();
+  const box = $("#family-voice-box");
+  if (!box) return;
+  const supported = Boolean(api && api.isRecordingSupported());
+  const unsupportedEl = $("#family-voice-unsupported");
+  const controlsEl = $("#family-voice-controls");
+  const recordBtn = $("#family-voice-record-btn");
+  const idleEl = $("#family-voice-idle-actions");
+  const liveEl = $("#family-voice-live");
+  const draftEl = $("#family-voice-draft");
+  const savedEl = $("#family-voice-saved");
+  const savedMetaEl = $("#family-voice-saved-meta");
+  const pauseBtn = $("#family-voice-pause-btn");
+  const dotEl = $("#family-voice-dot");
+  const liveStateEl = $("#family-voice-live-state");
+  const timerEl = $("#family-voice-timer");
+  const readerInput = $("#family-voice-reader");
+
+  if (unsupportedEl) unsupportedEl.classList.toggle("hidden", supported);
+  if (controlsEl) controlsEl.classList.toggle("hidden", !supported);
+  if (!supported) return;
+
+  const approved = Boolean(story?.approved);
+  const busy = Boolean(state.generating || state.approvingStory);
+  const recState = familyRecorderUi.controller ? familyRecorderUi.controller.getState() : { status: "idle", elapsedSeconds: 0, canPause: true };
+  const isLive = recState.status === "requesting" || recState.status === "recording" || recState.status === "paused";
+  const hasDraft = Boolean(familyRecorderUi.draftBlob && story && familyRecorderUi.draftStoryId === story.id);
+  const savedRecord = previewAudioState.familyRecord && story && previewAudioState.familyRecord.storyId === story.id
+    ? previewAudioState.familyRecord
+    : null;
+
+  if (recordBtn) {
+    recordBtn.disabled = !approved || busy || isLive;
+    recordBtn.textContent = savedRecord ? "Re-record family voice" : "Record family voice";
+  }
+  if (readerInput) {
+    readerInput.disabled = !approved || busy || isLive;
+  }
+
+  if (liveEl) liveEl.classList.toggle("hidden", !isLive);
+  if (draftEl) draftEl.classList.toggle("hidden", isLive || !hasDraft);
+  if (savedEl) savedEl.classList.toggle("hidden", isLive || hasDraft || !savedRecord);
+  if (idleEl) idleEl.classList.toggle("hidden", isLive || hasDraft || Boolean(savedRecord));
+
+  if (isLive) {
+    if (liveStateEl) {
+      liveStateEl.textContent =
+        recState.status === "requesting"
+          ? "Requesting microphone…"
+          : recState.status === "paused"
+            ? "Paused"
+            : "Recording";
+    }
+    if (dotEl) dotEl.classList.toggle("is-paused", recState.status !== "recording");
+    if (timerEl && api) timerEl.textContent = api.formatRecordingTimer(recState.elapsedSeconds);
+    if (pauseBtn) {
+      pauseBtn.classList.toggle("hidden", recState.status === "requesting" || !recState.canPause);
+      pauseBtn.textContent = recState.status === "paused" ? "Resume" : "Pause";
+    }
+    const stopBtn = $("#family-voice-stop-btn");
+    if (stopBtn) stopBtn.disabled = recState.status === "requesting";
+  }
+
+  if (savedRecord && savedMetaEl && api) {
+    const durationPart = savedRecord.durationSeconds > 0 ? ` · ${api.formatRecordingTimer(savedRecord.durationSeconds)}` : "";
+    const readerPart = savedRecord.readerLabel ? ` · ${savedRecord.readerLabel}` : "";
+    savedMetaEl.textContent = `Saved on this device${durationPart}${readerPart}`;
+  }
+}
+
+async function loadStoryFamilyVoiceForPreview(story) {
+  const api = getFamilyVoiceApi();
+  previewAudioState.familyRecord = null;
+  if (!api || !story?.id) {
+    renderFamilyVoicePanel(story);
+    return;
+  }
+  try {
+    const record = await api.getFamilyVoice(story.id);
+    if (state.currentStory?.id !== story.id) return;
+    previewAudioState.familyRecord = record || null;
+    const readerInput = $("#family-voice-reader");
+    if (readerInput && record?.readerLabel && !readerInput.value) {
+      readerInput.value = record.readerLabel;
+    }
+    syncPreviewVoicePlayback(story);
+    renderFamilyVoicePanel(story);
+  } catch {
+    if (state.currentStory?.id === story.id) {
+      renderFamilyVoicePanel(story);
+    }
+  }
 }
 
 function invalidateApproval(message) {
@@ -1653,6 +1864,14 @@ function invalidateApproval(message) {
 
 function renderStory(story) {
   const approved = story.approved === true && typeof story.approvalToken === "string" && !!story.approvalToken;
+  const switchedStory = state.currentStory?.id !== story.id;
+  if (switchedStory) {
+    cancelFamilyVoiceRecording();
+    clearFamilyVoiceDraft();
+    const readerInput = $("#family-voice-reader");
+    if (readerInput) readerInput.value = "";
+    setStatus($("#family-voice-status"), "");
+  }
   state.currentStory = { ...story, approved, approvalToken: approved ? story.approvalToken : null };
   clearAudio();
   clearPreviewIllustrations();
@@ -1724,6 +1943,8 @@ function renderStory(story) {
       }
     });
   }
+
+  loadStoryFamilyVoiceForPreview(state.currentStory);
 
   if (story.hasIllustrations) {
     renderPreviewIllustrations(story).then((count) => {
@@ -3957,12 +4178,17 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
   }
 }
 
+function getModalChapterAudioStarts() {
+  if (!modalState || modalState.voiceSource !== "ai") return null;
+  return modalState.story?.chapterAudioStarts || null;
+}
+
 function getModalSpreadWindow(index) {
   if (!modalState) return { start: 0, end: 10 };
   if (modalState.hasAudio) {
     const audio = $("#storybook-audio");
     if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = spreadStartTimes(modalState.spreads, audio.duration, modalState.story?.chapterAudioStarts);
+      const starts = spreadStartTimes(modalState.spreads, audio.duration, getModalChapterAudioStarts());
       const start = starts[index] || 0;
       const end = starts[index + 1] ?? audio.duration;
       return { start, end: Math.max(start + 0.5, end) };
@@ -4276,7 +4502,7 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
   if (seekAudio && modalState.hasAudio) {
     const audio = $("#storybook-audio");
     if (Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = spreadStartTimes(spreads, audio.duration, modalState?.story?.chapterAudioStarts);
+      const starts = spreadStartTimes(spreads, audio.duration, getModalChapterAudioStarts());
       const target = clamped === 0 ? 0 : Math.min(Math.max(0, audio.duration - 0.05), (starts[clamped] || 0) + 0.05);
       audio.currentTime = target;
     }
@@ -4312,14 +4538,43 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
     return url;
   });
 
+  const familyApi = getFamilyVoiceApi();
   let audioBlob = null;
   if (story.hasAudio) {
     audioBlob = await getStoryAudio(story.id).catch(() => null);
   }
-  const audio = $("#storybook-audio");
+  let familyRecord = null;
+  if (familyApi) {
+    familyRecord = await familyApi.getFamilyVoice(story.id).catch(() => null);
+  }
   if (audioBlob) {
     modalAudioUrl = URL.createObjectURL(audioBlob);
-    audio.src = modalAudioUrl;
+  }
+  if (familyRecord?.blob) {
+    modalFamilyAudioUrl = URL.createObjectURL(familyRecord.blob);
+  }
+  const preferredVoice = familyApi ? familyApi.getStoryVoicePreference(story.id) : "";
+  const voiceResolution = familyApi
+    ? familyApi.resolveVoiceSource({
+        preferred: preferredVoice,
+        hasAiAudio: Boolean(modalAudioUrl),
+        hasFamilyAudio: Boolean(modalFamilyAudioUrl),
+      })
+    : {
+        active: modalAudioUrl ? "ai" : null,
+        showToggle: false,
+        canUseAi: Boolean(modalAudioUrl),
+        canUseFamily: false,
+      };
+  const activeModalUrl =
+    voiceResolution.active === "family"
+      ? modalFamilyAudioUrl
+      : voiceResolution.active === "ai"
+        ? modalAudioUrl
+        : null;
+  const audio = $("#storybook-audio");
+  if (activeModalUrl) {
+    audio.src = activeModalUrl;
     audio.load();
   } else {
     audio.removeAttribute("src");
@@ -4338,9 +4593,14 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
     particles: cinema ? cinema.createParticleField(mood, 24) : [],
     index: startIndex,
     playing: false,
-    hasAudio: Boolean(audioBlob),
+    hasAudio: Boolean(activeModalUrl),
+    voiceSource: voiceResolution.active,
+    hasAiAudio: Boolean(modalAudioUrl),
+    hasFamilyAudio: Boolean(modalFamilyAudioUrl),
+    familyReaderLabel: familyRecord?.readerLabel || "",
     completedTracked: false,
   };
+  syncStorybookVoiceToggleUi();
   modalCinemaScore?.stop();
   modalCinemaScore = modalState.preferMovie && cinema ? cinema.createLiveCinemaScore(mood) : null;
   if (modalCinemaScore) modalCinemaScore.setEnabled(cinemaScorePreferred);
@@ -4382,14 +4642,16 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
   setStatus(
     $("#storybook-status"),
     modalState.hasAudio
-      ? "Synced with your saved narration. Press Play to watch and listen together."
+      ? modalState.voiceSource === "family"
+        ? `Synced with your private family voice${modalState.familyReaderLabel ? ` (${modalState.familyReaderLabel})` : ""}. Press Play to watch and listen together.`
+        : "Synced with your saved narration. Press Play to watch and listen together."
       : "Read-aloud picture book mode. Press Play for gentle page turns, or add narration in Create."
   );
 
   if (modalState.hasAudio && startIndex > 0) {
     const seekToStart = () => {
       if (!modalState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-      const starts = spreadStartTimes(spreads, audio.duration, modalState?.story?.chapterAudioStarts);
+      const starts = spreadStartTimes(spreads, audio.duration, getModalChapterAudioStarts());
       const target = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
       audio.currentTime = target;
     };
@@ -4434,6 +4696,11 @@ function closeStorybookModal() {
     URL.revokeObjectURL(modalAudioUrl);
     modalAudioUrl = null;
   }
+  if (modalFamilyAudioUrl) {
+    URL.revokeObjectURL(modalFamilyAudioUrl);
+    modalFamilyAudioUrl = null;
+  }
+  $("#storybook-voice-toggle")?.classList.add("hidden");
   modalIllustrationUrls.forEach((url) => URL.revokeObjectURL(url));
   modalIllustrationUrls.clear();
   modalMovieUrls.forEach((url) => URL.revokeObjectURL(url));
@@ -4524,6 +4791,77 @@ $("#storybook-print-book")?.addEventListener("click", (event) => {
   });
 });
 
+function syncStorybookVoiceToggleUi() {
+  const toggle = $("#storybook-voice-toggle");
+  const aiBtn = $("#storybook-voice-ai");
+  const familyBtn = $("#storybook-voice-family");
+  if (!toggle || !aiBtn || !familyBtn || !modalState) return;
+  toggle.classList.toggle("hidden", !modalState.hasFamilyAudio);
+  aiBtn.disabled = !modalState.hasAiAudio;
+  familyBtn.disabled = !modalState.hasFamilyAudio;
+  aiBtn.setAttribute("aria-pressed", String(modalState.voiceSource === "ai"));
+  familyBtn.setAttribute("aria-pressed", String(modalState.voiceSource === "family"));
+  familyBtn.textContent = modalState.familyReaderLabel
+    ? `Family voice (${modalState.familyReaderLabel})`
+    : "Family voice";
+}
+
+async function switchStorybookVoiceSource(nextSource) {
+  if (!modalState) return;
+  if (nextSource === "ai" && !modalState.hasAiAudio) return;
+  if (nextSource === "family" && !modalState.hasFamilyAudio) return;
+  if (modalState.voiceSource === nextSource) return;
+
+  const wasPlaying = modalState.playing;
+  const audio = $("#storybook-audio");
+  audio.pause();
+  stopStorybookAutoAdvance();
+  stopReadAlongNoAudioTimer();
+
+  modalState.voiceSource = nextSource;
+  const nextUrl = nextSource === "family" ? modalFamilyAudioUrl : modalAudioUrl;
+  modalState.hasAudio = Boolean(nextUrl);
+  const api = getFamilyVoiceApi();
+  if (api && modalState.story?.id) {
+    api.setStoryVoicePreference(modalState.story.id, nextSource);
+  }
+  syncStorybookVoiceToggleUi();
+
+  if (nextUrl) {
+    audio.src = nextUrl;
+    audio.load();
+    const seekAfterLoad = () => {
+      if (!modalState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
+      const starts = spreadStartTimes(modalState.spreads, audio.duration, getModalChapterAudioStarts());
+      const target = modalState.index === 0 ? 0 : Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
+      audio.currentTime = target;
+    };
+    if (audio.readyState >= 1) seekAfterLoad();
+    else audio.addEventListener("loadedmetadata", seekAfterLoad, { once: true });
+  }
+
+  setStatus(
+    $("#storybook-status"),
+    nextSource === "family"
+      ? `Synced with your private family voice${modalState.familyReaderLabel ? ` (${modalState.familyReaderLabel})` : ""}. Press Play to watch and listen together.`
+      : "Synced with your saved narration. Press Play to watch and listen together."
+  );
+
+  if (wasPlaying && nextUrl) {
+    try {
+      await audio.play();
+      setStorybookPlaying(true);
+    } catch {
+      setStorybookPlaying(false);
+    }
+  } else {
+    setStorybookPlaying(false);
+  }
+}
+
+$("#storybook-voice-ai")?.addEventListener("click", () => switchStorybookVoiceSource("ai"));
+$("#storybook-voice-family")?.addEventListener("click", () => switchStorybookVoiceSource("family"));
+
 $("#storybook-play").addEventListener("click", async () => {
   if (!modalState) return;
   if (modalState.playing) {
@@ -4536,7 +4874,7 @@ $("#storybook-play").addEventListener("click", async () => {
   if (modalState.hasAudio) {
     const audio = $("#storybook-audio");
     if (audio.currentTime === 0 && modalState.index > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = spreadStartTimes(modalState.spreads, audio.duration, modalState.story?.chapterAudioStarts);
+      const starts = spreadStartTimes(modalState.spreads, audio.duration, getModalChapterAudioStarts());
       audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
     }
     try {
@@ -4572,7 +4910,7 @@ $("#storybook-audio").addEventListener("timeupdate", () => {
   if (!modalState || !modalState.hasAudio) return;
   const audio = $("#storybook-audio");
   if (audio.paused || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-  const starts = spreadStartTimes(modalState.spreads, audio.duration, modalState.story?.chapterAudioStarts);
+  const starts = spreadStartTimes(modalState.spreads, audio.duration, getModalChapterAudioStarts());
   let active = 0;
   for (let i = 0; i < starts.length; i += 1) {
     if (audio.currentTime + 0.04 >= starts[i]) active = i;
@@ -4643,14 +4981,24 @@ function getLibraryCoverTone(story) {
   return (hash % 4) + 1;
 }
 
+function storyHasPlayableAudio(story) {
+  return Boolean(story && (story.hasAudio || libraryFamilyVoiceIds.has(story.id)));
+}
+
 async function renderLibrary() {
   clearLibraryAudioUrls();
   clearLibraryCoverUrls();
   const renderId = ++libraryRenderId;
   const stories = getVisibleStories();
+  const familyApi = getFamilyVoiceApi();
+  libraryFamilyVoiceIds = familyApi
+    ? await familyApi.listFamilyVoiceStoryIds().catch(() => new Set())
+    : new Set();
+  if (renderId !== libraryRenderId) return;
   $("#empty-library").classList.toggle("hidden", stories.length > 0);
   $("#library-grid").innerHTML = stories.map((story, index) => {
     const nextPart = (Number(story.partNumber) || 1) + 1;
+    const hasPlayableAudio = storyHasPlayableAudio(story);
     const inPlaylist = playlistState.queueIds.includes(story.id);
     const coverTone = getLibraryCoverTone(story);
     return `
@@ -4664,7 +5012,7 @@ async function renderLibrary() {
         <small>${story.estimated_minutes || 5} minute story${story.partNumber ? `<span class="series-pill">Part ${story.partNumber}</span>` : ""}</small>
         <h2>${escapeHtml(story.title)}</h2>
         <p>${escapeHtml(story.summary)}</p>
-        ${story.hasAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
+        ${hasPlayableAudio ? `<div class="library-audio" id="library-audio-${index}"><span>Loading saved audio…</span></div>` : ""}
         <div class="library-actions">
           ${story.movieApproved === true ? `<button class="primary-button compact" data-watch-movie="${story.id}">Watch ${story.movieTargetMinutes ? `${story.movieTargetMinutes}-min ` : ""}movie</button>` : ""}
           ${story.movieApproved === true ? `<button class="secondary-button compact" data-download-movie="${story.id}">Download</button>` : ""}
@@ -4672,7 +5020,7 @@ async function renderLibrary() {
           ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
           ${story.approved === true ? `<button class="secondary-button compact" data-write-sequel="${story.id}">Write Part ${nextPart}</button>` : ""}
           ${story.approved === true ? `<button class="secondary-button compact" data-print-book="${story.id}">Print / PDF</button>` : ""}
-          ${story.hasAudio ? `<button class="text-button" data-toggle-playlist="${story.id}">${inPlaylist ? "In playlist" : "+ Bedtime playlist"}</button>` : ""}
+          ${hasPlayableAudio ? `<button class="text-button" data-toggle-playlist="${story.id}">${inPlaylist ? "In playlist" : "+ Bedtime playlist"}</button>` : ""}
           <button class="text-button danger" data-delete-story="${story.id}">Delete</button>
         </div>
       </div>
@@ -4770,6 +5118,11 @@ async function renderLibrary() {
     deleteLocalStoryAudio(button.dataset.deleteStory).catch(() => {});
     deleteLocalStoryIllustrations(button.dataset.deleteStory).catch(() => {});
     deleteLocalStoryMovieClips(button.dataset.deleteStory).catch(() => {});
+    const familyApi = getFamilyVoiceApi();
+    if (familyApi) {
+      familyApi.deleteFamilyVoice(button.dataset.deleteStory).catch(() => {});
+      familyApi.setStoryVoicePreference(button.dataset.deleteStory, "");
+    }
     state.cloudStoryIds.delete(button.dataset.deleteStory);
     state.cloudStories.delete(button.dataset.deleteStory);
     renderLibrary();
@@ -4805,12 +5158,16 @@ async function renderLibrary() {
   }));
 
   const audioLoads = Promise.all(stories.map(async (story, index) => {
-    if (!story.hasAudio) return;
+    const hasFamilyFlag = libraryFamilyVoiceIds.has(story.id);
+    if (!story.hasAudio && !hasFamilyFlag) return;
     const container = $(`#library-audio-${index}`);
     try {
-      const blob = await getStoryAudio(story.id);
+      const [aiBlob, familyRecord] = await Promise.all([
+        story.hasAudio ? getStoryAudio(story.id).catch(() => null) : Promise.resolve(null),
+        hasFamilyFlag && familyApi ? familyApi.getFamilyVoice(story.id).catch(() => null) : Promise.resolve(null),
+      ]);
       if (renderId !== libraryRenderId || !container) return;
-      if (!blob) {
+      if (story.hasAudio && !aiBlob && !familyRecord?.blob) {
         container.textContent = "This audio is no longer saved on this device. Open the story to create it again.";
         const updatedStories = getStories().map((item) =>
           item.id === story.id ? { ...item, hasAudio: false } : item
@@ -4818,13 +5175,85 @@ async function renderLibrary() {
         localStorage.setItem("storybox-stories", JSON.stringify(updatedStories));
         return;
       }
-      const url = URL.createObjectURL(blob);
-      libraryAudioUrls.add(url);
+      if (!aiBlob && !familyRecord?.blob) {
+        container.remove();
+        return;
+      }
+      const aiUrl = aiBlob ? URL.createObjectURL(aiBlob) : null;
+      const familyUrl = familyRecord?.blob ? URL.createObjectURL(familyRecord.blob) : null;
+      if (aiUrl) libraryAudioUrls.add(aiUrl);
+      if (familyUrl) libraryAudioUrls.add(familyUrl);
       const filename = story.title.replace(/[^a-z0-9]+/gi, "-").replace(/^-|-$/g, "").toLowerCase() || "story";
+      const familyExt = familyApi && familyRecord
+        ? familyApi.fileExtensionForMimeType(familyRecord.mimeType || familyRecord.blob.type)
+        : "webm";
+      const preferred = familyApi ? familyApi.getStoryVoicePreference(story.id) : "";
+      const resolved = familyApi
+        ? familyApi.resolveVoiceSource({
+            preferred,
+            hasAiAudio: Boolean(aiUrl),
+            hasFamilyAudio: Boolean(familyUrl),
+          })
+        : { active: aiUrl ? "ai" : null, showToggle: false, canUseAi: Boolean(aiUrl), canUseFamily: false };
+
+      const familyBtnLabel = familyRecord?.readerLabel
+        ? `Family voice (${escapeHtml(familyRecord.readerLabel)})`
+        : "Family voice";
+      const renderCardVoice = (source) => {
+        const isFamily = source === "family" && Boolean(familyUrl);
+        const activeUrl = isFamily ? familyUrl : aiUrl;
+        const downloadHref = activeUrl;
+        const downloadName = isFamily ? `${filename}-family-voice.${familyExt}` : `${filename}.wav`;
+        const downloadLabel = isFamily ? "Download family voice" : "Download WAV";
+        const audioEl = container.querySelector("audio");
+        const downloadEl = container.querySelector("a.button-link");
+        const metaEl = container.querySelector(".library-audio-meta");
+        if (audioEl && audioEl.src !== activeUrl) {
+          audioEl.pause();
+          audioEl.src = activeUrl;
+          audioEl.load();
+        }
+        if (downloadEl) {
+          downloadEl.href = downloadHref;
+          downloadEl.download = downloadName;
+          downloadEl.textContent = downloadLabel;
+        }
+        if (metaEl) {
+          metaEl.textContent = isFamily
+            ? "Private family voice · saved only on this device"
+            : "AI narrator · WAV ready for offline players";
+        }
+        container.querySelectorAll("[data-library-voice]").forEach((btn) => {
+          btn.setAttribute("aria-pressed", String(btn.dataset.libraryVoice === (isFamily ? "family" : "ai")));
+        });
+      };
+
+      const initialIsFamily = resolved.active === "family" && Boolean(familyUrl);
+      const initialUrl = initialIsFamily ? familyUrl : aiUrl;
+      const initialDownloadName = initialIsFamily ? `${filename}-family-voice.${familyExt}` : `${filename}.wav`;
+      const initialDownloadLabel = initialIsFamily ? "Download family voice" : "Download WAV";
+
       container.innerHTML = `
-        <audio controls preload="metadata" src="${url}" aria-label="Play ${escapeHtml(story.title)}"></audio>
-        <a class="secondary-button compact button-link" href="${url}" download="${escapeHtml(filename)}.wav">Download WAV</a>
+        ${resolved.showToggle ? `
+          <div class="voice-toggle voice-toggle-compact" role="group" aria-label="Choose voice for ${escapeHtml(story.title)}">
+            <button type="button" class="voice-toggle-btn" data-library-voice="ai" aria-pressed="${!initialIsFamily}" ${aiUrl ? "" : "disabled"}>AI narrator</button>
+            <button type="button" class="voice-toggle-btn" data-library-voice="family" aria-pressed="${initialIsFamily}" ${familyUrl ? "" : "disabled"}>${familyBtnLabel}</button>
+          </div>
+          <span class="library-audio-meta">${initialIsFamily ? "Private family voice · saved only on this device" : "AI narrator · WAV ready for offline players"}</span>
+        ` : ""}
+        <audio controls preload="metadata" src="${initialUrl}" aria-label="Play ${escapeHtml(story.title)}"></audio>
+        <a class="secondary-button compact button-link" href="${initialUrl}" download="${escapeHtml(initialDownloadName)}">${initialDownloadLabel}</a>
       `;
+
+      container.querySelectorAll("[data-library-voice]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const next = btn.dataset.libraryVoice;
+          if (next === "ai" && !aiUrl) return;
+          if (next === "family" && !familyUrl) return;
+          if (familyApi) familyApi.setStoryVoicePreference(story.id, next);
+          renderCardVoice(next);
+        });
+      });
     } catch {
       if (container) container.textContent = "Saved audio could not be opened on this device.";
     }
@@ -6598,7 +7027,7 @@ function renderPlaylistQueueList() {
   const stories = getVisibleStories();
   const currentId = playlistState.queueIds[playlistState.currentIndex];
   const validQueue = playlistState.queueIds
-    .map((id) => stories.find((s) => s.id === id && s.hasAudio))
+    .map((id) => stories.find((s) => s.id === id && storyHasPlayableAudio(s)))
     .filter(Boolean);
   playlistState.queueIds = validQueue.map((s) => s.id);
   if (currentId) {
@@ -6674,7 +7103,7 @@ function toggleStoryInPlaylist(storyId, stories) {
 function syncBedtimePlaylistPanel(stories) {
   const panel = $("#bedtime-playlist-panel");
   if (!panel) return;
-  const audioStories = (stories || []).filter((s) => s.hasAudio);
+  const audioStories = (stories || []).filter((s) => storyHasPlayableAudio(s));
   if (!audioStories.length) {
     panel.classList.add("hidden");
     return;
@@ -6715,7 +7144,25 @@ async function playPlaylistIndex(index) {
   const clamped = ((index % playlistState.queueIds.length) + playlistState.queueIds.length) % playlistState.queueIds.length;
   playlistState.currentIndex = clamped;
   const storyId = playlistState.queueIds[clamped];
-  const blob = await getStoryAudio(storyId).catch(() => null);
+  const familyApi = getFamilyVoiceApi();
+  const preferredVoice = familyApi ? familyApi.getStoryVoicePreference(storyId) : "";
+  const [aiBlob, familyRecord] = await Promise.all([
+    getStoryAudio(storyId).catch(() => null),
+    familyApi ? familyApi.getFamilyVoice(storyId).catch(() => null) : Promise.resolve(null),
+  ]);
+  const voiceChoice = familyApi
+    ? familyApi.resolveVoiceSource({
+        preferred: preferredVoice,
+        hasAiAudio: Boolean(aiBlob),
+        hasFamilyAudio: Boolean(familyRecord?.blob),
+      })
+    : { active: aiBlob ? "ai" : null };
+  const blob =
+    voiceChoice.active === "family"
+      ? familyRecord?.blob || null
+      : voiceChoice.active === "ai"
+        ? aiBlob
+        : null;
   if (!blob) {
     const metaEl = $("#playlist-meta");
     if (playlistState.queueIds.length > 1) {
@@ -6793,4 +7240,148 @@ if (typeof caches !== "undefined" && typeof caches.keys === "function") {
   caches.keys().then((keys) => keys.filter((k) => k.startsWith("storybox-shell-")).forEach((k) => caches.delete(k))).catch(() => {});
 }
 
+function setupFamilyVoiceControls() {
+  const api = getFamilyVoiceApi();
+  if (!api) return;
+
+  $("#preview-voice-ai")?.addEventListener("click", () => {
+    if (!state.currentStory || !previewAudioState.aiBlob) return;
+    api.setStoryVoicePreference(state.currentStory.id, api.VOICE_SOURCES.AI);
+    syncPreviewVoicePlayback(state.currentStory);
+  });
+
+  $("#preview-voice-family")?.addEventListener("click", () => {
+    if (!state.currentStory || !previewAudioState.familyRecord?.blob) return;
+    api.setStoryVoicePreference(state.currentStory.id, api.VOICE_SOURCES.FAMILY);
+    syncPreviewVoicePlayback(state.currentStory);
+  });
+
+  const startRecordingFlow = async () => {
+    const story = state.currentStory;
+    if (!story?.approved) {
+      setStatus($("#family-voice-status"), "Approve this story first before recording your voice.");
+      return;
+    }
+    if (!api.isRecordingSupported()) {
+      renderFamilyVoicePanel(story);
+      return;
+    }
+    clearFamilyVoiceDraft();
+    setStatus($("#family-voice-status"), "");
+    if (!familyRecorderUi.controller) {
+      familyRecorderUi.controller = api.createRecorderController({
+        onStateChange: () => renderFamilyVoicePanel(state.currentStory),
+        onTick: (seconds) => {
+          const timerEl = $("#family-voice-timer");
+          if (timerEl) timerEl.textContent = api.formatRecordingTimer(seconds);
+        },
+        onComplete: ({ blob, durationSeconds, mimeType }) => {
+          const current = state.currentStory;
+          if (!current?.id) return;
+          clearFamilyVoiceDraft();
+          familyRecorderUi.draftBlob = blob;
+          familyRecorderUi.draftDuration = durationSeconds;
+          familyRecorderUi.draftMimeType = mimeType;
+          familyRecorderUi.draftStoryId = current.id;
+          familyRecorderUi.draftUrl = URL.createObjectURL(blob);
+          const draftPlayer = $("#family-voice-draft-player");
+          if (draftPlayer) {
+            draftPlayer.src = familyRecorderUi.draftUrl;
+            draftPlayer.load();
+          }
+          const noteEl = $("#family-voice-draft-note");
+          if (noteEl) {
+            noteEl.textContent = `Take ready (${api.formatRecordingTimer(durationSeconds)}). Listen back, then save privately on this device.`;
+          }
+          renderFamilyVoicePanel(current);
+        },
+        onError: (_error, message) => {
+          setStatus($("#family-voice-status"), message);
+          renderFamilyVoicePanel(state.currentStory);
+        },
+      });
+    }
+    await familyRecorderUi.controller.start();
+  };
+
+  $("#family-voice-record-btn")?.addEventListener("click", startRecordingFlow);
+  $("#family-voice-rerecord-btn")?.addEventListener("click", startRecordingFlow);
+  $("#family-voice-replace-btn")?.addEventListener("click", startRecordingFlow);
+
+  $("#family-voice-pause-btn")?.addEventListener("click", () => {
+    const controller = familyRecorderUi.controller;
+    if (!controller) return;
+    const recState = controller.getState();
+    if (recState.status === "recording") controller.pause();
+    else if (recState.status === "paused") controller.resume();
+  });
+
+  $("#family-voice-stop-btn")?.addEventListener("click", () => {
+    familyRecorderUi.controller?.stop();
+  });
+
+  $("#family-voice-cancel-btn")?.addEventListener("click", () => {
+    cancelFamilyVoiceRecording();
+    setStatus($("#family-voice-status"), "Recording cancelled.");
+    renderFamilyVoicePanel(state.currentStory);
+  });
+
+  $("#family-voice-discard-btn")?.addEventListener("click", () => {
+    clearFamilyVoiceDraft();
+    setStatus($("#family-voice-status"), "Take discarded.");
+    renderFamilyVoicePanel(state.currentStory);
+  });
+
+  $("#family-voice-save-btn")?.addEventListener("click", async () => {
+    const story = state.currentStory;
+    if (!story?.id || !familyRecorderUi.draftBlob || familyRecorderUi.draftStoryId !== story.id) return;
+    const saveBtn = $("#family-voice-save-btn");
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const readerLabel = api.sanitizeReaderLabel($("#family-voice-reader")?.value || "");
+      const saved = await api.saveFamilyVoice(story.id, {
+        blob: familyRecorderUi.draftBlob,
+        durationSeconds: familyRecorderUi.draftDuration,
+        mimeType: familyRecorderUi.draftMimeType,
+        readerLabel,
+      });
+      previewAudioState.familyRecord = saved;
+      api.setStoryVoicePreference(story.id, api.VOICE_SOURCES.FAMILY);
+      clearFamilyVoiceDraft();
+      syncPreviewVoicePlayback(story);
+      renderFamilyVoicePanel(story);
+      setStatus(
+        $("#family-voice-status"),
+        "Saved privately on this device. Switch between AI narrator and Family voice anytime."
+      );
+    } catch {
+      setStatus($("#family-voice-status"), "Could not save your recording on this device. Please try again.");
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  });
+
+  $("#family-voice-delete-btn")?.addEventListener("click", async () => {
+    const story = state.currentStory;
+    if (!story?.id) return;
+    const deleteBtn = $("#family-voice-delete-btn");
+    if (deleteBtn) deleteBtn.disabled = true;
+    try {
+      await api.deleteFamilyVoice(story.id);
+      api.setStoryVoicePreference(story.id, "");
+      previewAudioState.familyRecord = null;
+      syncPreviewVoicePlayback(story);
+      renderFamilyVoicePanel(story);
+      setStatus($("#family-voice-status"), "Family voice recording deleted from this device.");
+    } catch {
+      setStatus($("#family-voice-status"), "Could not delete the family voice recording. Please try again.");
+    } finally {
+      if (deleteBtn) deleteBtn.disabled = false;
+    }
+  });
+
+  renderFamilyVoicePanel(state.currentStory);
+}
+
+setupFamilyVoiceControls();
 initialize();
