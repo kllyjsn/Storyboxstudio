@@ -754,6 +754,8 @@ export function buildIllustrationPrompt({
   chapterIndex = 0,
   spreadIndex = null,
   visualBible = "",
+  styleAnchorPalette = "",
+  hasStyleAnchor = false,
 }) {
   const safeTitle = cleanText(title, 100) || "Children's Story";
   const spreads = buildStorySpreads(chapters);
@@ -769,6 +771,7 @@ export function buildIllustrationPrompt({
   const safeChapterTitle = cleanText(spread ? spread.chapterTitle : chapter.title, 100);
   const safeExcerpt = cleanText(spread ? spread.text : chapter.text, 1200);
   const safeVisualBible = cleanText(visualBible, 600);
+  const safePalette = cleanText(styleAnchorPalette, 180);
   const continuity = safeVisualBible
     ? `Parent-approved visual continuity guide: ${safeVisualBible}`
     : `Consistent story world and recurring character design anchored to the parent-approved story "${safeTitle}" (opening context: ${safeOpening}). Keep the exact same character appearance, clothing, colors, and palette across all scenes.`;
@@ -783,8 +786,31 @@ export function buildIllustrationPrompt({
     "Cinematic framing: clear foreground, midground, and background depth with natural breathing room around the focal character so faces and hands stay well inside the frame and scenes animate smoothly.",
     "Rules: strictly child-safe, wholesome, no text, no letters, no captions, no speech bubbles, no watermarks, no copyrighted characters.",
     continuity,
+    ...(safePalette
+      ? [`Locked picture-book watercolor palette (keep consistent with Spread 1): ${safePalette}.`]
+      : []),
+    ...(hasStyleAnchor
+      ? [
+          "Series continuity: match the attached Spread 1 style anchor's exact cold-press paper grain, brushstroke softness, warm lighting, and recurring character faces, proportions, and outfits while composing a fresh camera angle and layout for this new scene.",
+        ]
+      : []),
     `${sceneLabel}: ${safeExcerpt}`,
   ].join("\n\n");
+}
+
+export function sanitizeStyleAnchorReference(rawAnchor) {
+  if (!rawAnchor || typeof rawAnchor !== "object" || Array.isArray(rawAnchor)) return null;
+  const spreadIndex = Number(rawAnchor.spread_index);
+  if (!Number.isInteger(spreadIndex) || spreadIndex < 0 || spreadIndex > 24) return null;
+  const dataUrl = typeof rawAnchor.image_data_url === "string" ? rawAnchor.image_data_url.trim() : "";
+  if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) return null;
+  if (dataUrl.length > 450000) return null;
+  const palette_hint = cleanText(rawAnchor.palette_hint, 180);
+  return {
+    spread_index: spreadIndex,
+    image_data_url: dataUrl,
+    ...(palette_hint ? { palette_hint } : {}),
+  };
 }
 
 export function sanitizeCharacterReferences(rawRefs) {
@@ -833,27 +859,50 @@ function extractChatCompletionImage(data) {
   return null;
 }
 
-export async function openrouterIllustration(prompt, { characterReferences = [] } = {}) {
+export async function openrouterIllustration(
+  prompt,
+  { characterReferences = [], styleAnchor = null } = {}
+) {
   const refs = sanitizeCharacterReferences(characterReferences);
-  const referenceHashes = refs.map((r) =>
-    crypto.createHash("sha256").update(r.image_data_url, "utf8").digest("hex").slice(0, 16)
+  const anchor = sanitizeStyleAnchorReference(styleAnchor);
+  const allRefUrls = [
+    ...(anchor ? [anchor.image_data_url] : []),
+    ...refs.map((r) => r.image_data_url),
+  ];
+  const referenceHashes = allRefUrls.map((url) =>
+    crypto.createHash("sha256").update(url, "utf8").digest("hex").slice(0, 16)
   );
-  if (refs.length > 0) {
-    const refNames = refs.map((r) => `- ${r.name}`).join("\n");
-    const contentParts = [
-      {
-        type: "text",
-        text: `Character reference portraits (keep each character's face, silhouette, outfit, colors, and warm watercolor style consistent with their portrait in this 16:9 storybook scene):\n${refNames}`,
-      },
-      ...refs.map((r) => ({
-        type: "image_url",
-        image_url: { url: r.image_data_url },
-      })),
-      {
-        type: "text",
-        text: prompt,
-      },
-    ];
+  if (refs.length > 0 || anchor) {
+    const contentParts = [];
+    if (anchor) {
+      contentParts.push(
+        {
+          type: "text",
+          text: `Book Style Anchor (Spread ${anchor.spread_index + 1} from this exact picture book): preserve this painting's cold-press watercolor paper grain, brush softness, lighting warmth, color palette${anchor.palette_hint ? ` (${anchor.palette_hint})` : ""}, and recurring character faces, proportions, and outfits. Paint a brand-new composition and camera angle for the new scene below — do NOT copy or repeat this layout.`,
+        },
+        {
+          type: "image_url",
+          image_url: { url: anchor.image_data_url },
+        }
+      );
+    }
+    if (refs.length > 0) {
+      const refNames = refs.map((r) => `- ${r.name}`).join("\n");
+      contentParts.push(
+        {
+          type: "text",
+          text: `Character reference portraits (keep each character's face, silhouette, outfit, colors, and warm watercolor style consistent with their portrait in this 16:9 storybook scene):\n${refNames}`,
+        },
+        ...refs.map((r) => ({
+          type: "image_url",
+          image_url: { url: r.image_data_url },
+        }))
+      );
+    }
+    contentParts.push({
+      type: "text",
+      text: prompt,
+    });
     try {
       const mmResponse = await fetch(`${getOpenRouterBaseUrl()}/chat/completions`, {
         method: "POST",
@@ -875,15 +924,16 @@ export async function openrouterIllustration(prompt, { characterReferences = [] 
           return {
             ...extracted,
             characterLockApplied: refs.length,
+            styleAnchorApplied: Boolean(anchor),
             endpoint: "chat/completions",
             referenceHashes,
           };
         }
       }
-      console.warn("OpenRouter multimodal character-lock illustration fell back to text-only:", mmResponse.status);
+      console.warn("OpenRouter multimodal consistency illustration fell back to text-only:", mmResponse.status);
     } catch (err) {
       if (String(err?.message || "").includes("OPENROUTER_API_KEY")) throw err;
-      console.warn("OpenRouter multimodal character-lock illustration error, falling back:", err?.message);
+      console.warn("OpenRouter multimodal consistency illustration error, falling back:", err?.message);
     }
   }
 
@@ -915,6 +965,7 @@ export async function openrouterIllustration(prompt, { characterReferences = [] 
     bytes: Buffer.from(b64, "base64"),
     mediaType,
     characterLockApplied: 0,
+    styleAnchorApplied: false,
     endpoint: "images",
     referenceHashes: [],
   };
@@ -962,8 +1013,13 @@ async function requestStructuredIllustrationReview({ name, system, content, sche
   throw new Error("The illustration safety review came back incomplete. Please try again.");
 }
 
-export async function moderateIllustrationPromptInput(prompt, characterReferences = []) {
+export async function moderateIllustrationPromptInput(
+  prompt,
+  characterReferences = [],
+  styleAnchor = null
+) {
   const refs = sanitizeCharacterReferences(characterReferences);
+  const anchor = sanitizeStyleAnchorReference(styleAnchor);
   const schema = {
     type: "object",
     properties: {
@@ -976,12 +1032,21 @@ export async function moderateIllustrationPromptInput(prompt, characterReference
     required: ["allowed", "explicit_reference", "confidence", "matched_reference", "reason"],
     additionalProperties: false,
   };
-  const content = refs.length
+  const hasImages = refs.length > 0 || Boolean(anchor);
+  const content = hasImages
     ? [
         {
           type: "text",
-          text: `${cleanText(prompt, 3000)}\n\nAttached character reference names: ${refs.map((r) => r.name).join(", ")}. Review both the text and every attached character portrait to ensure child safety and no explicit protected franchise/celebrity likeness.`,
+          text: `${cleanText(prompt, 3000)}\n\n${refs.length ? `Attached character reference names: ${refs.map((r) => r.name).join(", ")}. ` : ""}${anchor ? `Attached Spread ${anchor.spread_index + 1} style anchor image. ` : ""}Review both the text and every attached reference image to ensure child safety and no explicit protected franchise/celebrity likeness.`,
         },
+        ...(anchor
+          ? [
+              {
+                type: "image_url",
+                image_url: { url: anchor.image_data_url },
+              },
+            ]
+          : []),
         ...refs.map((r) => ({
           type: "image_url",
           image_url: { url: r.image_data_url },
@@ -991,14 +1056,14 @@ export async function moderateIllustrationPromptInput(prompt, characterReference
   const review = await requestStructuredIllustrationReview({
     name: "illustration_prompt_review",
     system:
-      "Review approved children's story text and any attached character reference portraits before image generation. Reject unsafe content, real-person/child photographs, or an explicit, high-confidence reference to a named living artist, celebrity, recognizable copyrighted or franchise character, or protected branded visual style. Do not reject ordinary names, generic animals, generic fantasy ideas, paper lanterns, moon gardens, watercolor, or storybook style merely because a similar name or motif may exist elsewhere.",
+      "Review approved children's story text and any attached character reference portraits or story style-anchor paintings before image generation. Reject unsafe content, real-person/child photographs, or an explicit, high-confidence reference to a named living artist, celebrity, recognizable copyrighted or franchise character, or protected branded visual style. Do not reject ordinary names, generic animals, generic fantasy ideas, paper lanterns, moon gardens, watercolor, or storybook style merely because a similar name or motif may exist elsewhere.",
     content,
     schema,
   });
   const matchedReference = cleanText(review.matched_reference, 120);
-  const portraitRejected = refs.length > 0 && review.allowed === false && review.confidence === "high";
+  const referenceImageRejected = hasImages && review.allowed === false && review.confidence === "high";
   const explicitlyBlocked =
-    portraitRejected ||
+    referenceImageRejected ||
     (review.allowed === false &&
       review.explicit_reference === true &&
       review.confidence === "high" &&
