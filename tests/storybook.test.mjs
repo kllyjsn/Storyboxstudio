@@ -1322,6 +1322,198 @@ test("buildPdfFromJpegPages generates a valid binary PDF 1.4 and printStorybookP
   assert.doesNotMatch(app, /window\.print\(\)/);
 });
 
+test("StoryboxFamilyVoice supports detection, timer formatting, mic error messaging, voice source resolution, and recorder lifecycle", async () => {
+  await import("../static/family-voice.js");
+  const fv = globalThis.StoryboxFamilyVoice;
+  assert.ok(fv);
+
+  assert.equal(fv.isRecordingSupported({}), false);
+  assert.equal(
+    fv.isRecordingSupported({
+      MediaRecorder: function MockRecorder() {},
+      navigator: { mediaDevices: { getUserMedia: async () => ({}) } },
+    }),
+    true
+  );
+
+  assert.equal(fv.formatRecordingTimer(-5), "0:00");
+  assert.equal(fv.formatRecordingTimer(0), "0:00");
+  assert.equal(fv.formatRecordingTimer(65.9), "1:05");
+  assert.equal(fv.formatRecordingTimer(600), "10:00");
+
+  assert.equal(fv.sanitizeReaderLabel("  Grandma\n  Rose  "), "Grandma Rose");
+  assert.equal(fv.sanitizeReaderLabel("A".repeat(80)).length, fv.MAX_READER_LABEL_LENGTH);
+
+  assert.equal(fv.fileExtensionForMimeType("audio/webm;codecs=opus"), "webm");
+  assert.equal(fv.fileExtensionForMimeType("audio/mp4"), "m4a");
+  assert.equal(fv.fileExtensionForMimeType("audio/ogg;codecs=opus"), "ogg");
+  assert.equal(
+    fv.selectSupportedMimeType({ isTypeSupported: (t) => t === "audio/mp4" }),
+    "audio/mp4"
+  );
+  assert.equal(fv.selectSupportedMimeType({ isTypeSupported: () => false }), "");
+
+  assert.match(fv.describeMicrophoneError({ name: "NotAllowedError" }), /blocked|permission/i);
+  assert.match(fv.describeMicrophoneError({ name: "NotFoundError" }), /no microphone/i);
+  assert.match(fv.describeMicrophoneError({ name: "NotReadableError" }), /busy/i);
+  assert.match(fv.describeMicrophoneError({ name: "SecurityError" }), /HTTPS/i);
+
+  assert.deepEqual(
+    fv.resolveVoiceSource({ preferred: "", hasAiAudio: true, hasFamilyAudio: false }),
+    { active: "ai", showToggle: false, canUseAi: true, canUseFamily: false }
+  );
+  assert.deepEqual(
+    fv.resolveVoiceSource({ preferred: "family", hasAiAudio: true, hasFamilyAudio: true }),
+    { active: "family", showToggle: true, canUseAi: true, canUseFamily: true }
+  );
+  assert.deepEqual(
+    fv.resolveVoiceSource({ preferred: "ai", hasAiAudio: true, hasFamilyAudio: true }),
+    { active: "ai", showToggle: true, canUseAi: true, canUseFamily: true }
+  );
+  assert.deepEqual(
+    fv.resolveVoiceSource({ preferred: "ai", hasAiAudio: false, hasFamilyAudio: true }),
+    { active: "family", showToggle: true, canUseAi: false, canUseFamily: true }
+  );
+
+  // Preference storage round-trip
+  const memStore = new Map();
+  const fakeStorage = {
+    getItem: (k) => (memStore.has(k) ? memStore.get(k) : null),
+    setItem: (k, v) => memStore.set(k, String(v)),
+  };
+  fv.setStoryVoicePreference("story-1", "family", fakeStorage);
+  assert.equal(fv.getStoryVoicePreference("story-1", fakeStorage), "family");
+  fv.setStoryVoicePreference("story-1", "ai", fakeStorage);
+  assert.equal(fv.getStoryVoicePreference("story-1", fakeStorage), "ai");
+  fv.setStoryVoicePreference("story-1", "", fakeStorage);
+  assert.equal(fv.getStoryVoicePreference("story-1", fakeStorage), "");
+
+  // Recorder controller state machine (start -> pause -> resume -> stop)
+  let currentNow = 1000;
+  let stoppedTracks = 0;
+  class FakeMediaRecorder {
+    static isTypeSupported(type) {
+      return type === "audio/webm;codecs=opus";
+    }
+    constructor(stream, opts) {
+      this.stream = stream;
+      this.mimeType = opts?.mimeType || "audio/webm";
+      this.state = "inactive";
+    }
+    start() {
+      this.state = "recording";
+    }
+    pause() {
+      this.state = "paused";
+    }
+    resume() {
+      this.state = "recording";
+    }
+    stop() {
+      this.state = "inactive";
+      if (this.ondataavailable) {
+        this.ondataavailable({ data: new Blob(["fake-audio"], { type: this.mimeType }) });
+      }
+      if (this.onstop) this.onstop();
+    }
+  }
+
+  let completed = null;
+  const states = [];
+  const controller = fv.createRecorderController({
+    mediaDevices: {
+      getUserMedia: async () => ({
+        getTracks: () => [{ stop: () => { stoppedTracks += 1; } }],
+      }),
+    },
+    MediaRecorderCtor: FakeMediaRecorder,
+    now: () => currentNow,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+    onStateChange: (s) => states.push(s.status),
+    onComplete: (res) => {
+      completed = res;
+    },
+  });
+
+  await controller.start();
+  assert.equal(controller.getState().status, "recording");
+  currentNow = 4000; // +3s
+  assert.equal(controller.pause(), true);
+  assert.equal(controller.getState().status, "paused");
+  currentNow = 9000; // paused for 5s (should not count)
+  assert.equal(controller.resume(), true);
+  currentNow = 11000; // +2s
+  assert.equal(controller.stop(), true);
+  assert.equal(controller.getState().status, "idle");
+  assert.equal(stoppedTracks, 1);
+  assert.ok(completed && completed.blob.size > 0);
+  assert.equal(completed.durationSeconds, 5);
+  assert.equal(completed.mimeType, "audio/webm;codecs=opus");
+  assert.ok(states.includes("recording") && states.includes("paused") && states.at(-1) === "idle");
+
+  // Cancel + retry before first getUserMedia resolves must release stale stream tracks
+  let resolveFirst;
+  let resolveSecond;
+  let staleStopped = 0;
+  let liveStopped = 0;
+  let callCount = 0;
+  const raceController = fv.createRecorderController({
+    mediaDevices: {
+      getUserMedia: () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise((r) => {
+            resolveFirst = () => r({ getTracks: () => [{ stop: () => { staleStopped += 1; } }] });
+          });
+        }
+        return new Promise((r) => {
+          resolveSecond = () => r({ getTracks: () => [{ stop: () => { liveStopped += 1; } }] });
+        });
+      },
+    },
+    MediaRecorderCtor: FakeMediaRecorder,
+    now: () => currentNow,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  const firstStart = raceController.start();
+  raceController.cancel();
+  const secondStart = raceController.start();
+  resolveFirst();
+  await firstStart;
+  assert.equal(staleStopped, 1);
+  resolveSecond();
+  await secondStart;
+  assert.equal(raceController.getState().status, "recording");
+  raceController.cancel();
+  assert.equal(liveStopped, 1);
+});
+
+test("Private on-device family voice UI hooks, Permissions-Policy, and privacy boundaries are wired cleanly", () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const toml = fs.readFileSync(new URL("../netlify.toml", import.meta.url), "utf8");
+  const serverPy = fs.readFileSync(new URL("../server.py", import.meta.url), "utf8");
+
+  assert.match(html, /<script src="\/family-voice\.js" defer><\/script>/);
+  assert.match(html, /id="preview-voice-toggle"/);
+  assert.match(html, /id="family-voice-box"/);
+  assert.match(html, /id="family-voice-record-btn"/);
+  assert.match(html, /id="family-voice-pause-btn"/);
+  assert.match(html, /id="family-voice-stop-btn"/);
+  assert.match(html, /id="family-voice-draft-player"/);
+  assert.match(html, /id="family-voice-save-btn"/);
+  assert.match(html, /id="family-voice-delete-btn"/);
+  assert.match(html, /id="storybook-voice-toggle"/);
+  assert.match(app, /setupFamilyVoiceControls\(\)/);
+  assert.match(app, /syncPreviewVoicePlayback/);
+  assert.match(app, /switchStorybookVoiceSource/);
+  assert.match(app, /data-library-voice="family"/);
+  assert.match(toml, /Permissions-Policy\s*=\s*"camera=\(\), geolocation=\(\), microphone=\(self\)"/);
+  assert.match(serverPy, /microphone=\(self\)/);
+});
+
 test("Swiss + Massachusetts inquiry themes power First-Story Sparks and Story Circle without auto-consent", async () => {
   await import("../static/story-circle.js");
   const sc = globalThis.StoryboxStoryCircle;
