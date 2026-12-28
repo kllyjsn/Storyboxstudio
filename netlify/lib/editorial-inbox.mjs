@@ -322,11 +322,13 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     updatedAt: now,
     reviewedAt: null,
   };
+  const previousVideoHash = existing?.mediaIntegrity?.videoSha256 || "";
+  const nextVideoHash = item.mediaIntegrity?.videoSha256 || "";
   const videoChanged =
     Boolean(existing) &&
-    (item.videoUrl !== (existing.videoUrl || "") ||
-      (item.mediaIntegrity?.videoSha256 || "") !==
-        (existing.mediaIntegrity?.videoSha256 || ""));
+    (previousVideoHash && nextVideoHash
+      ? previousVideoHash !== nextVideoHash
+      : item.videoUrl !== (existing.videoUrl || ""));
   if (videoChanged && input.sceneProvenance === undefined) {
     item.sceneProvenance = null;
   }
