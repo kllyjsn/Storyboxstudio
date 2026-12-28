@@ -282,7 +282,13 @@ def main() -> int:
                 raise ValueError(
                     "--deliverable-art-provenance-file requires a deliverable file and URL"
                 )
-            deliverable_art_provenance["contentHash"] = deliverable_hash
+            if (
+                str(deliverable_art_provenance.get("contentHash") or "").lower()
+                != deliverable_hash
+            ):
+                raise ValueError(
+                    "deliverable art provenance does not match the submitted deliverable"
+                )
         except (OSError, json.JSONDecodeError, ValueError) as err:
             print(f"Error: invalid deliverable art provenance file: {err}", file=sys.stderr)
             return 1
