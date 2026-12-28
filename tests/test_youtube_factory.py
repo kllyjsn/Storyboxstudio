@@ -23,8 +23,11 @@ class TestYouTubeEpisodeFactory(unittest.TestCase):
         series = factory.load_series(MATH_BIBLE)
         episode = factory.find_episode(series, MATH_EPISODE)
 
-        def response(words):
+        def response(words, pause=3.0):
             beats = [{"lines": [{"text": "word " * words}]} for _ in range(18)]
+            beats[0].update(bridge_to_next=True, bridge_prompt="Move to the next beat.")
+            if pause is not None:
+                beats[0]["lines"][0]["pause_after"] = pause
             return {"choices": [{"message": {"content": json.dumps({"beats": beats})}}]}
 
         for first, second, expected_calls in ((38, 38, 1), (34, 38, 2), (34, 34, 2)):
@@ -38,6 +41,8 @@ class TestYouTubeEpisodeFactory(unittest.TestCase):
                 else:
                     script = factory.generate_episode_script(series, episode, Path(tmpdir), 18, 0, interactive_pauses=True)
                     self.assertEqual(len(script["beats"]), 18)
+                    self.assertFalse(script["beats"][0]["bridge_to_next"])
+                    self.assertEqual(script["beats"][0]["bridge_prompt"], "")
                     self.assertTrue(script_path.is_file())
                 self.assertEqual(request.call_count, expected_calls)
                 first_messages = request.call_args_list[0].args[1]["messages"]
@@ -45,6 +50,39 @@ class TestYouTubeEpisodeFactory(unittest.TestCase):
                 if expected_calls == 2:
                     retry_messages = request.call_args_list[1].args[1]["messages"]
                     self.assertIn("57 short of the 669 minimum", retry_messages[-1]["content"])
+
+        for second_pause in (3.0, None):
+            with self.subTest(second_pause=second_pause), tempfile.TemporaryDirectory() as tmpdir, \
+                 mock.patch.object(factory, "http_json", side_effect=[response(38, 1.9), response(38, second_pause)]) as request:
+                if second_pause is None:
+                    with self.assertRaisesRegex(RuntimeError, "at least one interactive line"):
+                        factory.generate_episode_script(series, episode, Path(tmpdir), 18, 1, interactive_pauses=True)
+                    self.assertFalse((Path(tmpdir) / "script.json").exists())
+                else:
+                    script = factory.generate_episode_script(series, episode, Path(tmpdir), 18, 1, interactive_pauses=True)
+                    self.assertEqual(script["beats"][0]["lines"][0]["pause_after"], 3.0)
+                    self.assertFalse(script["beats"][0]["bridge_to_next"])
+                retry_messages = request.call_args_list[1].args[1]["messages"]
+                self.assertIn('at least one interactive question line', retry_messages[-1]["content"])
+
+    def test_short_screenplay_prompt_and_learn_cache(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        series = factory.load_series(MATH_BIBLE)
+        episode = factory.find_episode(series, MATH_EPISODE)
+        beats = [{"lines": [{"text": "word " * 12}]} for _ in range(18)]
+        response = {"choices": [{"message": {"content": json.dumps({"beats": beats})}}]}
+        with tempfile.TemporaryDirectory() as tmpdir, mock.patch.object(factory, "http_json", return_value=response) as request:
+            path = Path(tmpdir)
+            first = factory.generate_episode_script(series, episode, path, 18, 0, target_minutes=1.0)
+            self.assertIn("12-22 spoken words per beat", request.call_args.args[1]["messages"][0]["content"])
+            self.assertEqual(first, factory.generate_episode_script(series, episode, path, 18, 0, target_minutes=1.0))
+            self.assertEqual(request.call_count, 1)
+            changed = {**episode, "learn": {"topic": "shapes"}}
+            refreshed = factory.generate_episode_script(series, changed, path, 18, 0, target_minutes=1.0)
+            self.assertEqual(request.call_count, 2)
+            self.assertNotEqual(first["_meta"]["bible_hash"], refreshed["_meta"]["bible_hash"])
 
     def test_math_dry_run_includes_all_beat_animations_and_runtime_override(self):
         command = [sys.executable, str(FACTORY_SCRIPT), "--series", str(MATH_BIBLE), "--episode", MATH_EPISODE, "--dry-run"]

@@ -255,6 +255,7 @@ def generate_episode_script(
             f'- Weave {pause_count} short participatory look-and-count or See-Think-Wonder early-math moments, about every 45 seconds. '
             'Give each a warm question as its own line with "pause_after": 3.0, followed by a gentle count-along or answer in the same beat. '
             'Keep the same countable objects clearly visible and unchanged throughout the beat, including during the pause. '
+            'Do not mark beats with counting pauses for scene bridges. '
             'Make the last act a quiet wind-down; place the final question before the bedtime close.'
         )
     if foley:
@@ -270,6 +271,7 @@ def generate_episode_script(
         episode.get("title", ""),
         episode.get("premise", ""),
         json.dumps(episode.get("acts", []), sort_keys=True),
+        json.dumps(episode.get("learn") or {}, sort_keys=True),
         *extras,
     )
     if script_path.exists():
@@ -287,7 +289,7 @@ def generate_episode_script(
     spoken_minutes = max(1.0, target_minutes - 0.35) if interactive_pauses else target_minutes
     min_words = int(spoken_minutes * 130)
     target_words_high = int(target_minutes * 150)
-    words_per_beat_low = max(35, math.ceil(min_words / max(1, target_beats)))
+    words_per_beat_low = max(12, math.ceil(min_words / max(1, target_beats)))
     words_per_beat_high = max(words_per_beat_low + 10, math.ceil(target_words_high / max(1, target_beats)))
     if interactive_pauses:
         words_per_beat_low += 5
@@ -354,24 +356,37 @@ Return ONLY valid JSON with this exact shape:
             for beat in beats
             for line in beat.get("lines", [])
         )
-        if word_count >= min_words:
+        pause_beats = [
+            beat for beat in beats
+            if any(float(line.get("pause_after") or 0) >= 2.0 for line in beat.get("lines", []))
+        ] if interactive_pauses else []
+        problems = []
+        if word_count < min_words:
+            problems.append(
+                f"The draft has {word_count} spoken words, {min_words - word_count} short of the {min_words} minimum. "
+                "Expand the spoken narration with calm, specific story details, not filler."
+            )
+        if interactive_pauses and not pause_beats:
+            problems.append('Include at least one interactive question line with "pause_after": 3.0 (minimum 2.0 seconds).')
+        if not problems:
             break
         messages = [
             *messages,
             {"role": "assistant", "content": content},
             {"role": "user", "content": (
-                f"The draft has {word_count} spoken words, {min_words - word_count} short of the {min_words} minimum. "
-                "Expand the spoken narration with calm, specific story details, not filler. "
+                " ".join(problems) + " " +
                 f"Return the complete revised JSON with the same {target_beats} beats and all original requirements."
             )},
         ]
     else:
-        raise RuntimeError(
-            f"Expected at least {min_words} spoken words for a {target_minutes:g}-minute episode, got {word_count}"
-        )
-    # Ensure final beat never requests a bridge past the end
-    beats[-1]["bridge_to_next"] = False
-    beats[-1]["bridge_prompt"] = ""
+        if word_count < min_words:
+            raise RuntimeError(
+                f"Expected at least {min_words} spoken words for a {target_minutes:g}-minute episode, got {word_count}"
+            )
+        raise RuntimeError('Expected at least one interactive line with "pause_after" of 2.0 seconds or more.')
+    for beat in [*pause_beats, beats[-1]]:
+        beat["bridge_to_next"] = False
+        beat["bridge_prompt"] = ""
     script["_meta"] = {
         "script_model": SCRIPT_MODEL,
         "target_minutes": target_minutes,
