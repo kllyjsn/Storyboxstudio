@@ -1024,10 +1024,16 @@ function saveStory(story) {
   stories.slice(20).forEach((evictedStory) => {
     deleteLocalStoryAudio(evictedStory.id).catch(() => {});
     deleteLocalStoryIllustrations(evictedStory.id).catch(() => {});
-    const familyApi = getFamilyVoiceApi();
-    if (familyApi) {
-      familyApi.deleteFamilyVoice(evictedStory.id).catch(() => {});
-      familyApi.setStoryVoicePreference(evictedStory.id, "");
+    const isSyncedCloudStory =
+      evictedStory._cloudOnly === true ||
+      state.cloudStories.has(evictedStory.id) ||
+      state.cloudStoryIds.has(evictedStory.id);
+    if (!isSyncedCloudStory) {
+      const familyApi = getFamilyVoiceApi();
+      if (familyApi) {
+        familyApi.deleteFamilyVoice(evictedStory.id).catch(() => {});
+        familyApi.setStoryVoicePreference(evictedStory.id, "");
+      }
     }
   });
   return savedStory;
@@ -2020,18 +2026,10 @@ async function removeCloudOnlyStories(keepOwner = null) {
     "storybox-stories",
     JSON.stringify(retainedStories)
   );
-  const familyApi = getFamilyVoiceApi();
   await Promise.all([
     ...cloudOnlyStories
       .filter((story) => !story._deviceCopy?.hasAudio || !hasSameStoryContent(story, story._deviceCopy))
       .map((story) => deleteLocalStoryAudio(story.id).catch(() => {})),
-    ...cloudOnlyStories
-      .filter((story) => !story._deviceCopy || !hasSameStoryContent(story, story._deviceCopy))
-      .map((story) => {
-        if (!familyApi) return Promise.resolve();
-        familyApi.setStoryVoicePreference(story.id, "");
-        return familyApi.deleteFamilyVoice(story.id).catch(() => {});
-      }),
     ...cloudOnlyStories
       .filter((story) => !story._deviceCopy?.hasIllustrations || !hasSameStoryContent(story, story._deviceCopy))
       .map((story) => deleteLocalStoryIllustrations(story.id).catch(() => {})),
@@ -2617,6 +2615,9 @@ $("#approve-button").addEventListener("click", async () => {
     if (!result.approval_token) throw new Error("We could not approve the story.");
     const savedStory = getStories().find((item) => item.id === story.id);
     const contentChanged = Boolean(savedStory) && !hasSameStoryContent(story, savedStory);
+    const spokenTextChanged =
+      Boolean(savedStory) &&
+      (story.title !== savedStory.title || JSON.stringify(story.chapters) !== JSON.stringify(savedStory.chapters));
     const approvedStory = {
       ...story,
       approved: true,
@@ -2667,6 +2668,8 @@ $("#approve-button").addEventListener("click", async () => {
       await deleteStoryAudio(story.id, true).catch(() => {});
       await deleteLocalStoryIllustrations(story.id).catch(() => {});
       await deleteLocalStoryMovieClips(story.id).catch(() => {});
+    }
+    if (spokenTextChanged) {
       const familyApi = getFamilyVoiceApi();
       if (familyApi) {
         await familyApi.deleteFamilyVoice(story.id).catch(() => {});
