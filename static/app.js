@@ -453,17 +453,25 @@ async function deleteLocalStoryMovieClips(storyId) {
   });
 }
 
+const MOVIE_VISUAL_MOTION_CUE_RE =
+  /\b(lanterns?|glow(?:s|ed|ing)?|shimmer(?:s|ed|ing)?|rippl(?:e|es|ed|ing)|river|stream|breeze|wind|leaves|flutter(?:s|ed|ing)?|sail(?:s|ed|ing)?|drift(?:s|ed|ing)?|swirl(?:s|ed|ing)?|danc(?:e|es|ed|ing)|stars?|firefl(?:y|ies)|snow(?:ing|flakes?)?|rain(?:ing|drops?)?|sparkl(?:e|es|ed|ing)|waves?|clouds?)\b/gi;
+
 function defaultMovieHeroShots(spreads) {
   if (!Array.isArray(spreads) || !spreads.length) return [];
-  const chosen = [];
-  const seenChapters = new Set();
+  const bestByChapter = new Map();
   spreads.forEach((spread, index) => {
     const ch = typeof spread?.chapterIndex === "number" ? spread.chapterIndex : index;
-    if (!seenChapters.has(ch)) {
-      seenChapters.add(ch);
-      chosen.push(index);
+    const text = String(spread?.text || "");
+    const matches = text ? text.match(MOVIE_VISUAL_MOTION_CUE_RE) : null;
+    const score = matches ? matches.length : 0;
+    const existing = bestByChapter.get(ch);
+    if (!existing || score > existing.score) {
+      bestByChapter.set(ch, { index, score });
     }
   });
+  const chosen = [...bestByChapter.values()]
+    .map((item) => item.index)
+    .sort((a, b) => a - b);
   const maxDefault = state.moviePilot?.unlimited
     ? spreads.length
     : Math.max(
@@ -1088,6 +1096,7 @@ function hasSameStoryContent(left, right) {
     && left.id === right.id
     && left.title === right.title
     && (left.visual_bible || "") === (right.visual_bible || "")
+    && JSON.stringify(left.learning_guide || null) === JSON.stringify(right.learning_guide || null)
     && JSON.stringify(left.chapters) === JSON.stringify(right.chapters);
 }
 
@@ -1651,6 +1660,60 @@ function invalidateApproval(message) {
   renderApproval(message);
 }
 
+function renderLearningGuide(story) {
+  const panel = $("#learning-guide-panel");
+  if (!panel) return;
+  const guide = story?.learning_guide && typeof story.learning_guide === "object" ? story.learning_guide : null;
+  const questions = Array.isArray(guide?.wonder_questions)
+    ? guide.wonder_questions.map((q) => String(q || "").trim()).filter(Boolean).slice(0, 3)
+    : [];
+  const words = Array.isArray(guide?.story_words)
+    ? guide.story_words
+        .map((item) => ({
+          word: String(item?.word || "").trim(),
+          meaning: String(item?.meaning || "").trim(),
+        }))
+        .filter((item) => item.word && item.meaning)
+        .slice(0, 3)
+    : [];
+  const activity = typeof guide?.hands_on_activity === "string" ? guide.hands_on_activity.trim() : "";
+  if (!questions.length && !words.length && !activity) {
+    panel.classList.add("hidden");
+    return;
+  }
+  panel.classList.remove("hidden");
+  const qBlock = $("#learning-guide-questions-block");
+  const qList = $("#learning-guide-questions");
+  if (qBlock && qList) {
+    qBlock.classList.toggle("hidden", !questions.length);
+    qList.innerHTML = questions.map((q) => `<li>${escapeHtml(q)}</li>`).join("");
+  }
+  const wBlock = $("#learning-guide-words-block");
+  const wList = $("#learning-guide-words");
+  if (wBlock && wList) {
+    wBlock.classList.toggle("hidden", !words.length);
+    wList.innerHTML = words
+      .map((item) => `<dt>${escapeHtml(item.word)}</dt><dd>${escapeHtml(item.meaning)}</dd>`)
+      .join("");
+  }
+  const aBlock = $("#learning-guide-activity-block");
+  const aText = $("#learning-guide-activity");
+  if (aBlock && aText) {
+    aBlock.classList.toggle("hidden", !activity);
+    aText.textContent = activity;
+  }
+  const removeBtn = $("#remove-learning-guide-button");
+  if (removeBtn) {
+    removeBtn.onclick = () => {
+      if (!state.currentStory) return;
+      delete state.currentStory.learning_guide;
+      renderLearningGuide(state.currentStory);
+      invalidateApproval(editedStoryMessage);
+      persistDraftEdits();
+    };
+  }
+}
+
 function renderStory(story) {
   const approved = story.approved === true && typeof story.approvalToken === "string" && !!story.approvalToken;
   state.currentStory = { ...story, approved, approvalToken: approved ? story.approvalToken : null };
@@ -1667,6 +1730,7 @@ function renderStory(story) {
   $("#story-summary").textContent = story.summary;
   $("#visual-bible").value = story.visual_bible || "";
   $("#parent-note").textContent = story.parent_note || "Review the full story before creating audio.";
+  renderLearningGuide(story);
   $("#visual-bible").oninput = (event) => {
     state.currentStory.visual_bible = event.target.value;
     invalidateApproval(editedStoryMessage);
@@ -2088,6 +2152,7 @@ $("#story-form").addEventListener("submit", async (event) => {
     interests: form.get("interests"),
     characters: castPromptSummary,
     lesson: form.get("lesson"),
+    learning_focus: form.get("learning_focus") || "whole-child",
     mood: form.get("mood"),
     minutes: Number(form.get("minutes")),
     parent_confirmed: $("#parent-confirm").checked,
@@ -2370,6 +2435,7 @@ $("#approve-button").addEventListener("click", async () => {
         title: story.title,
         chapters: story.chapters,
         visual_bible: story.visual_bible || "",
+        ...(story.learning_guide ? { learning_guide: story.learning_guide } : {}),
         parent_confirmed: true,
       }),
     });
@@ -2526,6 +2592,7 @@ $("#narrate-button").addEventListener("click", async () => {
           title: story.title,
           chapters: story.chapters,
           visual_bible: story.visual_bible || "",
+          ...(story.learning_guide ? { learning_guide: story.learning_guide } : {}),
           approval_token: story.approvalToken,
           voice,
           story_id: story.id,
@@ -2660,6 +2727,7 @@ $("#illustrate-button").addEventListener("click", async () => {
             title: story.title,
             chapters: story.chapters,
             visual_bible: story.visual_bible || "",
+            ...(story.learning_guide ? { learning_guide: story.learning_guide } : {}),
             spread_index: index,
             approval_token: story.approvalToken,
             ...(characterReferences.length ? { character_references: characterReferences } : {}),
@@ -2889,6 +2957,7 @@ async function animateSingleMovieClip(story, spreadIndex, layout, directorNotes 
       title: story.title,
       chapters: story.chapters,
       visual_bible: story.visual_bible || "",
+      ...(story.learning_guide ? { learning_guide: story.learning_guide } : {}),
       spread_index: spreadIndex,
       approval_token: story.approvalToken,
       illustration_token: record.illustrationToken,
@@ -3503,6 +3572,24 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
           drawSceneVisual(sceneIdx, sceneElapsed, sceneLen, 1);
         }
         if (cinema) {
+          cinema.drawWatercolorFilmGrade?.(ctx, canvas.width, canvas.height, mood, elapsed);
+          const currentSpread = spreads[sceneIdx];
+          if (currentSpread && currentSpread.sceneInChapter === 0 && sceneElapsed < 3.2) {
+            const bannerAlpha =
+              sceneElapsed < 0.5
+                ? sceneElapsed / 0.5
+                : sceneElapsed > 2.6
+                  ? Math.max(0, (3.2 - sceneElapsed) / 0.6)
+                  : 1;
+            cinema.drawChapterBanner?.(
+              ctx,
+              canvas.width,
+              canvas.height,
+              (currentSpread.chapterIndex || 0) + 1,
+              currentSpread.chapterTitle,
+              bannerAlpha
+            );
+          }
           cinema.drawAtmosphericParticles(ctx, canvas.width, canvas.height, particles, elapsed, mood);
         }
         window.requestAnimationFrame(renderFrame);

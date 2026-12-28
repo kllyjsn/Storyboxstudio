@@ -207,7 +207,7 @@
 
     if (durationSec >= 12) {
       const cuts = [0, 0.34, 0.68, 1];
-      const dissolveFrac = Math.min(0.08, 0.55 / Math.max(12, durationSec));
+      const dissolveFrac = Math.min(0.09, 0.75 / Math.max(12, durationSec));
       let beat = 0;
       if (clampedProgress >= cuts[2]) beat = 2;
       else if (clampedProgress >= cuts[1]) beat = 1;
@@ -314,6 +314,96 @@
     return lines;
   }
 
+  function drawWatercolorFilmGrade(ctx, width, height, moodOrId, timeSec = 0) {
+    if (!ctx || !width || !height) return;
+    const profile =
+      typeof moodOrId === "string"
+        ? MOOD_PROFILES[moodOrId] || MOOD_PROFILES.meadow
+        : moodOrId || MOOD_PROFILES.meadow;
+    ctx.save();
+    const vignette = ctx.createRadialGradient(
+      width / 2,
+      height / 2,
+      Math.min(width, height) * 0.34,
+      width / 2,
+      height / 2,
+      Math.max(width, height) * 0.72
+    );
+    vignette.addColorStop(0, "rgba(0, 0, 0, 0)");
+    vignette.addColorStop(1, "rgba(22, 17, 13, 0.24)");
+    ctx.fillStyle = vignette;
+    ctx.fillRect(0, 0, width, height);
+
+    const breathe = 0.045 + Math.sin((Number(timeSec) || 0) * 0.45) * 0.012;
+    const rim = ctx.createLinearGradient(0, 0, width, height);
+    rim.addColorStop(0, profile.tint || `rgba(255, 224, 168, ${breathe.toFixed(3)})`);
+    rim.addColorStop(0.55, "rgba(255, 248, 232, 0)");
+    rim.addColorStop(1, `rgba(255, 238, 204, ${breathe.toFixed(3)})`);
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = rim;
+    ctx.fillRect(0, 0, width, height);
+    ctx.restore();
+  }
+
+  function drawChapterBanner(ctx, width, height, chapterNumber, chapterTitle, alpha = 1) {
+    if (!ctx || !width || !height || alpha <= 0.01) return;
+    const safeTitle = String(chapterTitle || "").trim();
+    if (!safeTitle) return;
+    const safeAlpha = Math.max(0, Math.min(1, Number(alpha) || 0));
+    const label = `CHAPTER ${Math.max(1, Number(chapterNumber) || 1)}`;
+    const padX = Math.round(width * 0.022);
+    const padY = Math.round(height * 0.018);
+    const boxX = Math.round(width * 0.042);
+    const boxBottom = Math.round(height * 0.935);
+    const kickerSize = Math.max(12, Math.round(height * 0.02));
+    const titleSize = Math.max(18, Math.round(height * 0.032));
+    const maxTextW = Math.round(width * 0.56);
+
+    ctx.save();
+    ctx.globalAlpha = safeAlpha;
+    ctx.font = `600 ${titleSize}px Georgia, serif`;
+    const lines = wrapCanvasText(ctx, safeTitle, maxTextW).slice(0, 2);
+    const titleLineH = Math.round(titleSize * 1.2);
+    let measuredW = 0;
+    ctx.font = `700 ${kickerSize}px system-ui, -apple-system, sans-serif`;
+    measuredW = Math.max(measuredW, ctx.measureText(label).width);
+    ctx.font = `600 ${titleSize}px Georgia, serif`;
+    lines.forEach((line) => {
+      measuredW = Math.max(measuredW, ctx.measureText(line).width);
+    });
+    const boxW = Math.min(Math.round(width * 0.64), Math.round(measuredW + padX * 2));
+    const boxH = Math.round(padY * 2 + kickerSize * 1.45 + lines.length * titleLineH);
+    const boxY = boxBottom - boxH;
+    const radius = Math.min(16, Math.round(boxH * 0.24));
+
+    ctx.fillStyle = "rgba(26, 21, 17, 0.72)";
+    ctx.beginPath();
+    ctx.moveTo(boxX + radius, boxY);
+    ctx.lineTo(boxX + boxW - radius, boxY);
+    ctx.quadraticCurveTo(boxX + boxW, boxY, boxX + boxW, boxY + radius);
+    ctx.lineTo(boxX + boxW, boxY + boxH - radius);
+    ctx.quadraticCurveTo(boxX + boxW, boxY + boxH, boxX + boxW - radius, boxY + boxH);
+    ctx.lineTo(boxX + radius, boxY + boxH);
+    ctx.quadraticCurveTo(boxX, boxY + boxH, boxX, boxY + boxH - radius);
+    ctx.lineTo(boxX, boxY + radius);
+    ctx.quadraticCurveTo(boxX, boxY, boxX + radius, boxY);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+    ctx.fillStyle = "rgba(248, 225, 176, 0.92)";
+    ctx.font = `700 ${kickerSize}px system-ui, -apple-system, sans-serif`;
+    ctx.fillText(label, boxX + padX, boxY + padY);
+
+    ctx.fillStyle = "#fffaf0";
+    ctx.font = `600 ${titleSize}px Georgia, serif`;
+    lines.forEach((line, idx) => {
+      ctx.fillText(line, boxX + padX, boxY + padY + Math.round(kickerSize * 1.45) + idx * titleLineH);
+    });
+    ctx.restore();
+  }
+
   function drawTitleCard(ctx, width, height, story, alpha = 1, backdrop = null) {
     if (!ctx || alpha <= 0) return;
     ctx.save();
@@ -377,25 +467,45 @@
     ctx.fillStyle = vignette;
     ctx.fillRect(0, 0, width, height);
 
+    const wonderPrompt = Array.isArray(story?.learning_guide?.wonder_questions)
+      ? String(story.learning_guide.wonder_questions[0] || "").trim()
+      : "";
+
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = "#fffaf0";
     ctx.font = `italic 700 ${Math.round(height * 0.08)}px Georgia, serif`;
-    ctx.fillText("The End", width / 2, height * 0.38);
+    ctx.fillText("The End", width / 2, height * (wonderPrompt ? 0.28 : 0.38));
 
     ctx.fillStyle = "rgba(248, 225, 176, 0.88)";
     const titleFont = Math.round(height * 0.032);
     ctx.font = `600 ${titleFont}px Georgia, serif`;
     const titleLines = wrapCanvasText(ctx, story?.title || "Storybox Studio", width * 0.78);
     const titleLineHeight = Math.round(titleFont * 1.28);
-    const titleStartY = height * 0.54 - ((titleLines.length - 1) * titleLineHeight) / 2;
+    const titleStartY = height * (wonderPrompt ? 0.43 : 0.54) - ((titleLines.length - 1) * titleLineHeight) / 2;
     titleLines.forEach((line, idx) => {
       ctx.fillText(line, width / 2, titleStartY + idx * titleLineHeight);
     });
 
+    if (wonderPrompt) {
+      const kickerFont = Math.round(height * 0.022);
+      ctx.fillStyle = "rgba(248, 225, 176, 0.82)";
+      ctx.font = `700 ${kickerFont}px system-ui, -apple-system, sans-serif`;
+      ctx.fillText("TALK & WONDER TOGETHER", width / 2, height * 0.59);
+
+      const promptFont = Math.round(height * 0.03);
+      ctx.fillStyle = "#fffaf0";
+      ctx.font = `italic 500 ${promptFont}px Georgia, serif`;
+      const promptLines = wrapCanvasText(ctx, `“${wonderPrompt}”`, width * 0.76).slice(0, 3);
+      const promptLineH = Math.round(promptFont * 1.32);
+      promptLines.forEach((line, idx) => {
+        ctx.fillText(line, width / 2, height * 0.65 + idx * promptLineH);
+      });
+    }
+
     ctx.fillStyle = "rgba(255, 248, 232, 0.68)";
-    ctx.font = `400 ${Math.round(height * 0.026)}px Georgia, serif`;
-    ctx.fillText("Created with love in Storybox Studio", width / 2, height * 0.72);
+    ctx.font = `400 ${Math.round(height * 0.024)}px Georgia, serif`;
+    ctx.fillText("Created with love in Storybox Studio", width / 2, height * (wonderPrompt ? 0.86 : 0.72));
     ctx.restore();
   }
 
@@ -575,6 +685,8 @@
     createParticleField,
     drawAtmosphericParticles,
     drawLivingWatercolorFrame,
+    drawWatercolorFilmGrade,
+    drawChapterBanner,
     drawSceneTransition,
     drawTitleCard,
     drawEndCreditsCard,

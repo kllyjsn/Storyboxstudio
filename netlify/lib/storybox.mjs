@@ -2,6 +2,14 @@ import crypto from "node:crypto";
 
 export const ALLOWED_AGES = new Set(["1-2", "2-3", "4-5", "6-7", "8-10"]);
 export const ALLOWED_LENGTHS = { 3: 390, 5: 650, 8: 1040, 10: 1300 };
+export const ALLOWED_LEARNING_FOCUSES = new Set([
+  "whole-child",
+  "nature-wonder",
+  "language-inquiry",
+  "patterns-math",
+  "empathy-agency",
+  "world-languages",
+]);
 export const ALLOWED_VOICES = {
   Charon: "Gentle British Storyteller",
   Kore: "Warm and reassuring",
@@ -28,6 +36,31 @@ function getOpenRouterBaseUrl() {
   return "https://openrouter.ai/api/v1";
 }
 
+const LEARNING_GUIDE_SCHEMA = {
+  type: "object",
+  properties: {
+    wonder_questions: {
+      type: "array",
+      items: { type: "string" },
+    },
+    story_words: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          word: { type: "string" },
+          meaning: { type: "string" },
+        },
+        required: ["word", "meaning"],
+        additionalProperties: false,
+      },
+    },
+    hands_on_activity: { type: "string" },
+  },
+  required: ["wonder_questions", "story_words", "hands_on_activity"],
+  additionalProperties: false,
+};
+
 const OPENAI_STORY_SCHEMA = {
   type: "object",
   properties: {
@@ -36,6 +69,7 @@ const OPENAI_STORY_SCHEMA = {
     estimated_minutes: { type: "integer" },
     parent_note: { type: "string" },
     visual_bible: { type: "string" },
+    learning_guide: LEARNING_GUIDE_SCHEMA,
     chapters: {
       type: "array",
       items: {
@@ -49,7 +83,7 @@ const OPENAI_STORY_SCHEMA = {
       },
     },
   },
-  required: ["title", "summary", "estimated_minutes", "parent_note", "visual_bible", "chapters"],
+  required: ["title", "summary", "estimated_minutes", "parent_note", "visual_bible", "learning_guide", "chapters"],
   additionalProperties: false,
 };
 
@@ -61,6 +95,7 @@ const OPENAI_STORY_OUTLINE_SCHEMA = {
     estimated_minutes: { type: "integer" },
     parent_note: { type: "string" },
     visual_bible: { type: "string" },
+    learning_guide: LEARNING_GUIDE_SCHEMA,
     chapters: {
       type: "array",
       minItems: 4,
@@ -76,7 +111,7 @@ const OPENAI_STORY_OUTLINE_SCHEMA = {
       },
     },
   },
-  required: ["title", "summary", "estimated_minutes", "parent_note", "visual_bible", "chapters"],
+  required: ["title", "summary", "estimated_minutes", "parent_note", "visual_bible", "learning_guide", "chapters"],
   additionalProperties: false,
 };
 
@@ -213,10 +248,12 @@ function canonicalJson(value) {
   return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
 }
 
-export function storyDigest(title, chapters, visualBible = "") {
+export function storyDigest(title, chapters, visualBible = "", learningGuide = null) {
   const approvedArtifact = { title, chapters };
   const boundedVisualBible = cleanText(visualBible, 600);
   if (boundedVisualBible) approvedArtifact.visual_bible = boundedVisualBible;
+  const boundedGuide = sanitizeLearningGuide(learningGuide);
+  if (boundedGuide) approvedArtifact.learning_guide = boundedGuide;
   const canonical = canonicalJson(approvedArtifact);
   return crypto.createHash("sha256").update(canonical, "utf8").digest("hex");
 }
@@ -273,16 +310,70 @@ export function verifyApprovalToken(token, digest) {
   }
 }
 
-export function demoStory(nickname, interests, lesson, minutes) {
+export function normalizeLearningFocus(value) {
+  const cleaned = cleanText(value, 40).toLowerCase();
+  return ALLOWED_LEARNING_FOCUSES.has(cleaned) ? cleaned : "whole-child";
+}
+
+const UNSAFE_LEARNING_GUIDE_RE =
+  /\b(knife|knives|blade|razor|strike\s+a\s+match|light\s+a\s+match|box\s+of\s+matches|playing\s+with\s+matches|matches\s+or\s+lighter|lighter|candle\s*flame|open\s*flame|fire|stove|oven|boiling|bleach|chemical|detergent|medicine|pills?|drugs?|weapon|gun|poison|electrical\s*outlet|power\s*socket|roof|ladder|without\s+a\s+grown-?up|without\s+an?\s+adult|go\s+outside\s+alone|leave\s+the\s+house\s+alone|sneak\s+out|keep\s+a?\s*secret\s+from\s+(?:your\s+)?(?:parents?|mom|dad|grown-?ups?))\b/i;
+
+function isSafeGuideText(text) {
+  return Boolean(text) && !UNSAFE_LEARNING_GUIDE_RE.test(text);
+}
+
+export function sanitizeLearningGuide(raw) {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const wonder_questions = Array.isArray(raw.wonder_questions)
+    ? raw.wonder_questions
+        .map((q) => cleanText(q, 220))
+        .filter((q) => isSafeGuideText(q))
+        .slice(0, 3)
+    : [];
+  const story_words = Array.isArray(raw.story_words)
+    ? raw.story_words
+        .map((item) => {
+          if (!item || typeof item !== "object") return null;
+          const word = cleanText(item.word, 48);
+          const meaning = cleanText(item.meaning, 180);
+          return word && meaning && isSafeGuideText(word) && isSafeGuideText(meaning)
+            ? { word, meaning }
+            : null;
+        })
+        .filter(Boolean)
+        .slice(0, 3)
+    : [];
+  const rawActivity = cleanText(raw.hands_on_activity, 260);
+  const hands_on_activity = isSafeGuideText(rawActivity) ? rawActivity : "";
+  if (!wonder_questions.length && !story_words.length && !hands_on_activity) {
+    return null;
+  }
+  return { wonder_questions, story_words, hands_on_activity };
+}
+
+export function demoStory(nickname, interests, lesson, minutes, learningFocus = "whole-child") {
   const hero = nickname || "Milo";
   const interest = interests || "moonlit forests";
   const moral = lesson || "asking for help is brave";
+  const focus = normalizeLearningFocus(learningFocus);
   return {
     title: `${hero} and the Lantern in the Leaves`,
     summary: `A gentle adventure about ${interest} and discovering that ${moral}.`,
     estimated_minutes: 3,
+    learning_focus: focus,
     parent_note: "3-minute preview story (live AI story generation is not enabled on this preview yet). Review before sharing with your child.",
     visual_bible: `Cold-press watercolor picture book world. ${hero} wears a cozy mustard knit cardigan, rolled denim cuffs, and brown boots, carrying a small brass lantern beside a glowing little beetle companion in soft sage-and-amber twilight.`,
+    learning_guide: {
+      wonder_questions: [
+        `What clues in the garden helped ${hero} notice the lantern beetle?`,
+        "Why do you think asking the owl for help worked better than rushing ahead alone?",
+      ],
+      story_words: [
+        { word: "twilight", meaning: "The soft, glowing time between sunset and night." },
+        { word: "curious", meaning: "Wanting to look closely and learn how something works." },
+      ],
+      hands_on_activity: "Step near a window or outdoors for two minutes and name three quiet evening sounds or shadows you notice together.",
+    },
     chapters: [
       {
         title: "A curious glow",
@@ -312,14 +403,59 @@ export function sanitizeSeriesContext(raw) {
   return { seriesTitle, partNumber, priorTitle, priorSummary, priorVisualBible };
 }
 
-export function buildStoryPrompt({ nickname, age, interests, characters, lesson, mood, minutes, targetWords, seriesContext = null }) {
-  const toddlerRules = age === "1-2"
-    ? [
-        "- For ages 1-2: keep each chapter calm, unhurried, and soothing, with simple concrete words and sentences under 10 words.",
-        "- Repeat one warm refrain, name familiar objects and gentle sounds, and center one easy action per chapter.",
-        "- Avoid suspense, separation, villains, abstract lessons, or complex plot turns. Use comfort, rhythm, and happy recognition.",
-      ]
-    : [];
+const AGE_PEDAGOGY_RULES = {
+  "1-2": [
+    "- For ages 1-2: keep each chapter calm, unhurried, and soothing, with simple concrete words and sentences under 10 words.",
+    "- Repeat one warm refrain, name familiar objects and gentle sounds, and center one easy action per chapter.",
+    "- Avoid suspense, separation, villains, abstract lessons, or complex plot turns. Use comfort, rhythm, and happy recognition.",
+  ],
+  "2-3": [
+    "- For ages 2-3: use warm rhythmic sentences, clear everyday sequences (first, next, then), concrete naming of feelings and gentle counting (1 to 3) woven naturally into play.",
+    "- Model calm curiosity, turn-taking, and noticing sensory details in the world around the character.",
+  ],
+  "4-5": [
+    "- For ages 4-5: weave in Massachusetts dialogic inquiry (noticing clues, asking 'I wonder why…') and Swiss Head-Heart-Hand curiosity (observing nature, feeling empathy, trying a hands-on solution).",
+    "- Introduce 2-3 vivid, expressive words naturally in context so a child understands them from the scene without lecturing.",
+  ],
+  "6-7": [
+    "- For ages 6-7: encourage visible thinking (See-Think-Wonder), testing a gentle hypothesis when solving a problem, spotting patterns or cause-and-effect, and showing perseverance after a small setback.",
+    "- Use rich tier-2 vocabulary in natural dialogue and narration while keeping the story warm and unhurried.",
+  ],
+  "8-10": [
+    "- For ages 8-10: include layered perspective-taking, real-world curiosity (nature, craft, patterns, or community), rich literary vocabulary in context, and independent problem-solving paired with wise collaboration.",
+    "- Let the character reflect on choices and consequences without preachy morals.",
+  ],
+};
+
+const LEARNING_FOCUS_GUIDANCE = {
+  "whole-child":
+    "Balanced Head, Heart & Hand (Swiss Pestalozzi + Massachusetts inquiry): blend close observation, warm emotional understanding, and a practical hands-on moment inside the plot.",
+  "nature-wonder":
+    "Nature & Observation (Swiss Waldkindergarten / Lehrplan 21): highlight seasons, weather, plants, animals, habitats, and gentle cause-and-effect noticed through the senses.",
+  "language-inquiry":
+    "Rich Language & Wonder (Massachusetts literacy & Project Zero See-Think-Wonder): craft lyrical, expressive read-aloud sentences with 2-3 memorable words defined naturally through story context.",
+  "patterns-math":
+    "Patterns, Shapes & Problem-Solving (Massachusetts early numeracy): weave counting, sorting, symmetry, rhythm, distance, or step-by-step reasoning organically into how the character solves a cozy challenge.",
+  "empathy-agency":
+    "Empathy & Self-Reliance (Swiss Kopf-Herz-Hand + Massachusetts SEL): model naming feelings clearly, listening to another point of view, trying again after a mistake, and helping others.",
+  "world-languages":
+    "Gentle World Words (Swiss multilingual spirit): naturally include 2-3 warm everyday words from French, German, or Italian (such as bonjour, merci, danke, or stella) whose meaning is unmistakable from the story—never drills.",
+};
+
+export function buildStoryPrompt({
+  nickname,
+  age,
+  interests,
+  characters,
+  lesson,
+  mood,
+  minutes,
+  targetWords,
+  learningFocus = "whole-child",
+  seriesContext = null,
+}) {
+  const focus = normalizeLearningFocus(learningFocus);
+  const ageRules = AGE_PEDAGOGY_RULES[age] || AGE_PEDAGOGY_RULES["4-5"];
   const seriesLines = seriesContext
     ? [
         "",
@@ -339,6 +475,7 @@ export function buildStoryPrompt({ nickname, age, interests, characters, lesson,
     `- Interests or setting: ${interests}`,
     `- Original characters requested: ${characters || "invent fitting original characters"}`,
     `- Gentle lesson: ${lesson || "kindness, curiosity, or confidence"}`,
+    `- Learning lens: ${LEARNING_FOCUS_GUIDANCE[focus]}`,
     `- Mood: ${mood}`,
     `- Target spoken length: about ${minutes} minutes, approximately ${targetWords} words`,
     ...seriesLines,
@@ -350,10 +487,12 @@ export function buildStoryPrompt({ nickname, age, interests, characters, lesson,
     "- Create original characters and settings. Do not imitate franchises, celebrities, living authors, or recognizable copyrighted characters, even if the request hints at one.",
     "- Use the nickname only. Invent no surname, school, address, contact detail, or other identifying fact.",
     "- Write for listening: natural sentences, light dialogue, no stage directions, and no lists.",
-    ...toddlerRules,
+    "- Embed learning organically through story wonder and character curiosity—never lecture, quiz, or sound like a worksheet.",
+    ...ageRules,
     "- Split the story into 3 to 5 useful audio chapters. Do not use markdown.",
     "- The parent_note must briefly identify any moment a parent may want to review.",
     "- The visual_bible must be 2-3 sentences describing consistent visual details for the main character(s), clothing or colors, companions, and setting palette so chapter illustrations match across the whole book. Include no personal identifying details.",
+    "- The learning_guide must give the parent: 2-3 open-ended See-Think-Wonder conversation questions (never quiz questions), 2-3 rich story_words from the story with warm child-friendly meanings, and 1 calm 2-minute screen-free hands_on_activity inspired by the story.",
   ].join("\n");
 }
 
@@ -369,6 +508,8 @@ export function buildStoryOutlinePrompt(profile) {
 
 export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords, profile, priorChapterText = "" }) {
   const chapter = outline.chapters[chapterIndex];
+  const focus = normalizeLearningFocus(profile.learningFocus);
+  const ageRules = AGE_PEDAGOGY_RULES[profile.age] || AGE_PEDAGOGY_RULES["4-5"];
   return [
     "Write one chapter of an original children's audio story using this parent-reviewed plan.",
     `Child nickname: ${profile.nickname || "do not use a name"}`,
@@ -376,6 +517,7 @@ export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords, pr
     `Family interests or setting: ${profile.interests}`,
     `Original characters requested: ${profile.characters || "invent fitting original characters"}`,
     `Gentle lesson: ${profile.lesson || "kindness, curiosity, or confidence"}`,
+    `Learning lens: ${LEARNING_FOCUS_GUIDANCE[focus]}`,
     `Mood: ${profile.mood}`,
     `Story title: ${outline.title}`,
     `Story summary: ${outline.summary}`,
@@ -385,12 +527,8 @@ export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords, pr
     `Chapter beat: ${chapter.beat}`,
     priorChapterText ? `Previous chapter ending for continuity: ${priorChapterText}` : "",
     `Target length: approximately ${targetWords} words.`,
-    "Use age-appropriate, warm language and natural narration. Keep conflict mild.",
-    ...(profile.age === "1-2"
-      ? [
-          "For ages 1-2, use simple concrete sentences under 10 words, a repeated soothing refrain, familiar objects and sounds, and no suspense or complex conflict.",
-        ]
-      : []),
+    "Use age-appropriate, warm language and natural narration. Keep conflict mild and weave curiosity organically without lecturing.",
+    ...ageRules,
     "Do not add markdown, stage directions, lists, franchises, celebrities, living-author imitation, personal details, dangerous behavior, or secrets from trusted adults.",
     "Return the planned chapter title, complete prose, and a brief review_note for any moment a parent may want to review. Use \"None\" when there is no such moment.",
   ].filter(Boolean).join("\n");
@@ -481,10 +619,13 @@ export async function openrouterStory(prompt) {
   if (boundedChapters.length === 0) {
     throw new Error("The story came back incomplete. Please try again.");
   }
+  const { learning_guide: rawGuide, ...rest } = story;
+  const learningGuide = sanitizeLearningGuide(rawGuide);
   return {
-    ...story,
+    ...rest,
     title: cleanText(story.title, 100) || "Untitled Story",
     visual_bible: cleanText(story.visual_bible, 600),
+    ...(learningGuide ? { learning_guide: learningGuide } : {}),
     chapters: boundedChapters,
   };
 }
@@ -494,7 +635,7 @@ export async function openrouterStoryOutline(prompt) {
     prompt,
     OPENAI_STORY_OUTLINE_SCHEMA,
     "childrens_story_outline",
-    2500
+    2800
   );
   const chapters = Array.isArray(outline.chapters)
     ? outline.chapters.slice(0, 4).map((chapter) => ({
@@ -503,12 +644,14 @@ export async function openrouterStoryOutline(prompt) {
       })).filter((chapter) => chapter.title && chapter.beat)
     : [];
   if (chapters.length !== 4) throw new Error("The story outline came back incomplete. Please try again.");
+  const learningGuide = sanitizeLearningGuide(outline.learning_guide);
   return {
     title: cleanText(outline.title, 100) || "Untitled Story",
     summary: cleanText(outline.summary, 1000),
     estimated_minutes: Math.min(10, Math.max(3, Number(outline.estimated_minutes) || 5)),
     parent_note: cleanText(outline.parent_note, 1000),
     visual_bible: cleanText(outline.visual_bible, 600),
+    ...(learningGuide ? { learning_guide: learningGuide } : {}),
     chapters,
   };
 }
@@ -637,6 +780,7 @@ export function buildIllustrationPrompt({
   return [
     "Create a warm, hand-painted cold-press watercolor children's picture-book illustration in 16:9 widescreen composition.",
     "Art style: classic storybook watercolor and soft gouache on textured cream paper, gentle natural lighting, rounded expressive characters, calm cozy mood, uncluttered composition.",
+    "Cinematic framing: clear foreground, midground, and background depth with natural breathing room around the focal character so faces and hands stay well inside the frame and scenes animate smoothly.",
     "Rules: strictly child-safe, wholesome, no text, no letters, no captions, no speech bubbles, no watermarks, no copyrighted characters.",
     continuity,
     `${sceneLabel}: ${safeExcerpt}`,

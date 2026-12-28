@@ -4,11 +4,16 @@ import fs from "node:fs";
 import vm from "node:vm";
 import {
   ALLOWED_AGES,
+  ALLOWED_LEARNING_FOCUSES,
   buildIllustrationPrompt,
+  buildStoryChapterPrompt,
   buildStoryPrompt,
   buildStorySpreads,
+  demoStory,
   issueApprovalToken,
+  normalizeLearningFocus,
   parseModelJsonObject,
+  sanitizeLearningGuide,
   storyDigest,
 } from "../netlify/lib/storybox.mjs";
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
@@ -1315,4 +1320,180 @@ test("buildPdfFromJpegPages generates a valid binary PDF 1.4 and printStorybookP
   assert.match(app, /Your browser opened or downloaded the picture-book PDF/);
   assert.match(app, /link\.target = "_blank"/);
   assert.doesNotMatch(app, /window\.print\(\)/);
+});
+
+test("Swiss and Massachusetts learning engine calibrates prompts, bounds learning_guide, and wires UI + PDF back page", () => {
+  assert.equal(ALLOWED_LEARNING_FOCUSES.size, 6);
+  assert.equal(normalizeLearningFocus("nature-wonder"), "nature-wonder");
+  assert.equal(normalizeLearningFocus("unknown-mode"), "whole-child");
+
+  const prompt = buildStoryPrompt({
+    nickname: "Avery",
+    age: "4-5",
+    interests: "forest streams and mossy rocks",
+    characters: "Pippa and Bramble",
+    lesson: "noticing small clues",
+    mood: "gentle adventure",
+    minutes: 5,
+    targetWords: 650,
+    learningFocus: "nature-wonder",
+  });
+  assert.match(prompt, /Swiss Waldkindergarten \/ Lehrplan 21/);
+  assert.match(prompt, /See-Think-Wonder/);
+  assert.match(prompt, /Head-Heart-Hand/);
+  assert.match(prompt, /never lecture, quiz, or sound like a worksheet/);
+
+  const chapterPrompt = buildStoryChapterPrompt({
+    outline: {
+      title: "The Mossy Bridge",
+      summary: "Pippa explores a quiet stream.",
+      visual_bible: "Warm watercolor forest.",
+      chapters: [
+        { title: "Morning Mist", beat: "Pippa notices deer tracks." },
+        { title: "The Stream", beat: "They count smooth stones." },
+      ],
+    },
+    chapterIndex: 0,
+    targetWords: 160,
+    profile: {
+      nickname: "Avery",
+      age: "6-7",
+      interests: "streams",
+      characters: "Pippa",
+      lesson: "curiosity",
+      mood: "gentle adventure",
+      learningFocus: "patterns-math",
+    },
+  });
+  assert.match(chapterPrompt, /Patterns, Shapes & Problem-Solving/);
+  assert.match(chapterPrompt, /See-Think-Wonder/);
+
+  const guide = sanitizeLearningGuide({
+    wonder_questions: ["Q1?", "Q2?", "Q3?", "Q4?"],
+    story_words: [
+      { word: "mossy", meaning: "Covered in soft green forest moss." },
+      { word: "", meaning: "ignored" },
+      { word: "ripple", meaning: "A small ring moving across water." },
+    ],
+    hands_on_activity: "Find three different leaf shapes outside.",
+  });
+  assert.equal(guide.wonder_questions.length, 3);
+  assert.equal(guide.story_words.length, 2);
+  assert.equal(guide.hands_on_activity, "Find three different leaf shapes outside.");
+
+  const matchingGuide = sanitizeLearningGuide({
+    wonder_questions: ["Which colors match best?"],
+    story_words: [{ word: "pattern", meaning: "A shape or color that repeats." }],
+    hands_on_activity: "Match the socks by color together on the rug.",
+  });
+  assert.equal(matchingGuide.hands_on_activity, "Match the socks by color together on the rug.");
+
+  const unsafeGuide = sanitizeLearningGuide({
+    wonder_questions: ["What did Pippa notice?", "Should you keep a secret from your parents?"],
+    story_words: [{ word: "mossy", meaning: "Covered in soft green moss." }],
+    hands_on_activity: "Use a sharp knife near the hot stove together.",
+  });
+  assert.equal(unsafeGuide.wonder_questions.length, 1);
+  assert.equal(unsafeGuide.hands_on_activity, "");
+
+  const digestWithoutGuide = storyDigest("The Mossy Bridge", [{ title: "One", text: "Hello." }], "");
+  const digestWithGuide = storyDigest("The Mossy Bridge", [{ title: "One", text: "Hello." }], "", guide);
+  assert.notEqual(digestWithoutGuide, digestWithGuide);
+
+  const demo = demoStory("Avery", "lanterns", "curiosity", 3, "language-inquiry");
+  assert.equal(demo.learning_focus, "language-inquiry");
+  assert.ok(demo.learning_guide.wonder_questions.length >= 2);
+
+  const cloud = sanitizeCloudStory({
+    id: "story-edu-1",
+    title: "The Mossy Bridge",
+    summary: "A quiet forest walk.",
+    learning_focus: "world-languages",
+    learning_guide: guide,
+    chapters: [{ title: "One", text: "Bonjour, little wren." }],
+  });
+  assert.equal(cloud.learning_focus, "world-languages");
+  assert.deepEqual(cloud.learning_guide, guide);
+
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const readerSrc = fs.readFileSync(new URL("../static/book-reader.js", import.meta.url), "utf8");
+  const serverPy = fs.readFileSync(new URL("../server.py", import.meta.url), "utf8");
+  assert.match(html, /id="learning-focus"/);
+  assert.match(html, /id="learning-guide-panel"/);
+  assert.match(html, /id="remove-learning-guide-button"/);
+  assert.match(app, /learning_focus: form\.get\("learning_focus"\)/);
+  assert.match(app, /renderLearningGuide\(story\)/);
+  assert.match(app, /MOVIE_VISUAL_MOTION_CUE_RE/);
+  assert.match(readerSrc, /AFTER THE STORY · TALK & WONDER TOGETHER/);
+  assert.match(readerSrc, /TALK & WONDER TOGETHER \(CONTINUED\)/);
+  assert.doesNotMatch(readerSrc, /wrapCanvasLines/);
+  assert.match(serverPy, /normalize_learning_focus/);
+});
+
+test("Cinema and video quality upgrades pick dynamic hero shots, enforce anti-artifact watercolor prompts, and expose film grade + chapter banners", async () => {
+  const spreads = [
+    { index: 0, chapterIndex: 0, chapterTitle: "Arrival", text: "Milo sat inside the quiet garden." },
+    { index: 1, chapterIndex: 0, chapterTitle: "Arrival", text: "Fireflies fluttered above the water ripples." },
+    { index: 2, chapterIndex: 1, chapterTitle: "Home", text: "A warm breeze carried starlight across the leaves." },
+    { index: 3, chapterIndex: 1, chapterTitle: "Home", text: "Then everyone went to sleep." },
+  ];
+  const selected = selectHybridMovieShots(spreads);
+  assert.deepEqual(selected, [1, 2]);
+
+  const clipPrompt = buildMovieClipPrompt({
+    title: "Lantern Walk",
+    chapters: [
+      { title: "One", text: "Milo walked by the glowing stream. The leaves danced in the breeze." },
+      { title: "Two", text: "An owl blinked gently from the oak tree. The moon rose over the garden." },
+    ],
+    spreadIndex: 0,
+    visualBible: "Warm watercolor world",
+  });
+  assert.match(clipPrompt, /Slow, welcoming establishing camera glide/);
+  assert.match(clipPrompt, /stable character faces, hands, clothing, and proportions/);
+  assert.match(clipPrompt, /low-stimulation pacing/);
+
+  const illustrationPrompt = buildIllustrationPrompt({
+    title: "Lantern Walk",
+    chapters: [{ title: "One", text: "Milo carried a brass lantern." }],
+    chapterIndex: 0,
+  });
+  assert.match(illustrationPrompt, /foreground, midground, and background depth/);
+
+  await import("../static/cinema-engine.js");
+  const cinema = globalThis.StoryboxCinema;
+  assert.equal(typeof cinema.drawWatercolorFilmGrade, "function");
+  assert.equal(typeof cinema.drawChapterBanner, "function");
+
+  const drawnTexts = [];
+  const fakeGrad = { addColorStop() {} };
+  const fakeCtx = {
+    save() {},
+    restore() {},
+    fillRect() {},
+    drawImage() {},
+    beginPath() {},
+    moveTo() {},
+    lineTo() {},
+    quadraticCurveTo() {},
+    closePath() {},
+    fill() {},
+    createRadialGradient: () => fakeGrad,
+    createLinearGradient: () => fakeGrad,
+    measureText: (t) => ({ width: String(t).length * 10 }),
+    fillText(text) {
+      drawnTexts.push(String(text));
+    },
+  };
+  cinema.drawWatercolorFilmGrade(fakeCtx, 1280, 720, "lullaby", 1.2);
+  cinema.drawChapterBanner(fakeCtx, 1280, 720, 2, "The Silver Stream", 0.9);
+  cinema.drawEndCreditsCard(fakeCtx, 1280, 720, {
+    title: "Lantern Walk",
+    learning_guide: { wonder_questions: ["What clue did Milo notice first?"] },
+  });
+  assert.ok(drawnTexts.includes("CHAPTER 2"));
+  assert.ok(drawnTexts.includes("The Silver Stream"));
+  assert.ok(drawnTexts.includes("TALK & WONDER TOGETHER"));
+  assert.ok(drawnTexts.some((t) => t.includes("What clue did Milo notice first?")));
 });

@@ -51,7 +51,7 @@ export default async (req, context) => {
   }
 
   const visualBible = typeof body.visual_bible === "string" ? body.visual_bible : "";
-  const digest = storyDigest(normalized.title, normalized.chapters, visualBible);
+  const digest = storyDigest(normalized.title, normalized.chapters, visualBible, body.learning_guide);
   const approvalToken = body.approval_token;
   if (approvalToken === undefined || approvalToken === null || approvalToken === "") {
     return jsonResponse({ error: "Approve the story before illustrating chapters." }, 403);
