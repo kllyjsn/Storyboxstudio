@@ -1073,6 +1073,7 @@ function saveStory(story) {
       state.cloudStories.has(evictedStory.id) ||
       state.cloudStoryIds.has(evictedStory.id);
     if (!isSyncedCloudStory) {
+      saveLocalPdfDedication(evictedStory.id, "");
       const familyApi = getFamilyVoiceApi();
       if (familyApi) {
         familyApi.deleteFamilyVoice(evictedStory.id).catch(() => {});
@@ -5573,6 +5574,7 @@ async function renderLibrary() {
     deleteLocalStoryAudio(button.dataset.deleteStory).catch(() => {});
     deleteLocalStoryIllustrations(button.dataset.deleteStory).catch(() => {});
     deleteLocalStoryMovieClips(button.dataset.deleteStory).catch(() => {});
+    saveLocalPdfDedication(button.dataset.deleteStory, "");
     const familyApi = getFamilyVoiceApi();
     if (familyApi) {
       familyApi.deleteFamilyVoice(button.dataset.deleteStory).catch(() => {});
