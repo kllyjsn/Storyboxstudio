@@ -304,15 +304,45 @@ def ensure_piper_voice() -> None:
                 raise RuntimeError("Narration is not configured yet.")
 
 
-def demo_story(nickname: str, interests: str, lesson: str, minutes: int) -> dict:
+LEARNING_FOCUS_GUIDANCE = {
+    "whole-child": "Balanced Head, Heart & Hand: blend close observation, warm emotional understanding, and a practical hands-on moment inside the plot.",
+    "nature-wonder": "Nature & Observation: highlight seasons, weather, plants, animals, habitats, and gentle cause-and-effect noticed through the senses.",
+    "language-inquiry": "Rich Language & Wonder: craft lyrical read-aloud sentences with 2-3 memorable words defined naturally through story context.",
+    "patterns-math": "Patterns, Shapes & Problem-Solving: weave counting, sorting, symmetry, rhythm, or step-by-step reasoning organically into a cozy challenge.",
+    "empathy-agency": "Empathy & Self-Reliance: model naming feelings clearly, listening to another point of view, trying again after a mistake, and helping others.",
+    "world-languages": "Gentle World Words: naturally include 2-3 warm everyday words from French, German, or Italian whose meaning is unmistakable from context.",
+}
+
+
+def normalize_learning_focus(value) -> str:
+    cleaned = clean_text(value, 40).lower()
+    return cleaned if cleaned in LEARNING_FOCUS_GUIDANCE else "whole-child"
+
+
+def demo_story(
+    nickname: str, interests: str, lesson: str, minutes: int, learning_focus: str = "whole-child"
+) -> dict:
     hero = nickname or "Milo"
     interest = interests or "moonlit forests"
     moral = lesson or "asking for help is brave"
+    focus = normalize_learning_focus(learning_focus)
     return {
         "title": f"{hero} and the Lantern in the Leaves",
         "summary": f"A gentle adventure about {interest} and discovering that {moral}.",
         "estimated_minutes": minutes,
+        "learning_focus": focus,
         "parent_note": "Preview story. Review it before sharing with your child.",
+        "learning_guide": {
+            "wonder_questions": [
+                f"What clues in the garden helped {hero} notice the lantern beetle?",
+                "Why do you think asking the owl for help worked better than rushing ahead alone?",
+            ],
+            "story_words": [
+                {"word": "twilight", "meaning": "The soft, glowing time between sunset and night."},
+                {"word": "curious", "meaning": "Wanting to look closely and learn how something works."},
+            ],
+            "hands_on_activity": "Step near a window together for two minutes and name three quiet evening sounds or shadows you notice.",
+        },
         "chapters": [
             {
                 "title": "A curious glow",
@@ -406,6 +436,7 @@ def generate_story():
     interests = clean_text(body.get("interests"), 240)
     characters = clean_text(body.get("characters"), 480)
     lesson = clean_text(body.get("lesson"), 180)
+    learning_focus = normalize_learning_focus(body.get("learning_focus"))
     mood = clean_text(body.get("mood"), 40) or "gentle adventure"
     try:
         minutes = int(body.get("minutes", 5))
@@ -420,7 +451,7 @@ def generate_story():
         return jsonify({"error": "Add at least one interest or story idea."}), 400
 
     if not OPENROUTER_API_KEY and not GEMINI_API_KEY:
-        return jsonify(demo_story(nickname, interests, lesson, minutes))
+        return jsonify(demo_story(nickname, interests, lesson, minutes, learning_focus))
 
     target_words = ALLOWED_LENGTHS[minutes]
     prompt = f"""
@@ -432,6 +463,7 @@ Child profile:
 - Interests or setting: {interests}
 - Original characters requested: {characters or "invent fitting original characters"}
 - Gentle lesson: {lesson or "kindness, curiosity, or confidence"}
+- Learning lens: {LEARNING_FOCUS_GUIDANCE[learning_focus]}
 - Mood: {mood}
 - Target spoken length: about {minutes} minutes, approximately {target_words} words
 
