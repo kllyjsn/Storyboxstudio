@@ -1,4 +1,7 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { getStore } from "@netlify/blobs";
 import { sanitizeLearnFields, sanitizeQualityReview } from "./learn-schema.mjs";
 
@@ -6,6 +9,18 @@ const EDITORIAL_STORE = "storybox-editorial-inbox";
 const INDEX_KEY = "items-index";
 const MAX_INBOX_ITEMS = 120;
 const MAX_THUMBNAIL_DATA_URL_LEN = 450000;
+const DEFAULT_GIT_TIMESTAMP = "2026-01-01T00:00:00.000Z";
+const THUMBNAIL_MIME_BY_EXT = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+};
+const DEFAULT_GIT_INBOX_CANDIDATES = [
+  fileURLToPath(new URL("../../data/editorial-inbox", import.meta.url)),
+  path.resolve(process.cwd(), "data/editorial-inbox"),
+];
+let cachedDefaultGitItems = null;
 const ALLOWED_ART_LICENSES = new Set([
   "original-storybox",
   "licensed",
@@ -590,6 +605,186 @@ function getEditorialStore(overrideStore) {
   return overrideStore || getStore(EDITORIAL_STORE);
 }
 
+function isValidIsoTimestamp(value) {
+  if (typeof value !== "string" || !value.trim()) return false;
+  const parsed = Date.parse(value);
+  return !Number.isNaN(parsed);
+}
+
+function resolveDefaultGitInboxDir() {
+  for (const candidate of DEFAULT_GIT_INBOX_CANDIDATES) {
+    try {
+      if (fs.existsSync(candidate) && fs.statSync(candidate).isDirectory()) {
+        return candidate;
+      }
+    } catch {}
+  }
+  return "";
+}
+
+function readGitThumbnailDataUrl(gitInboxDir, relativePath) {
+  if (!gitInboxDir || typeof relativePath !== "string") return "";
+  const trimmed = relativePath.trim();
+  if (!trimmed || path.isAbsolute(trimmed)) {
+    throw new Error("Thumbnail file path must be relative to the editorial inbox directory.");
+  }
+  const rootReal = fs.realpathSync(gitInboxDir);
+  const candidate = path.resolve(rootReal, trimmed);
+  if (!candidate.startsWith(rootReal + path.sep)) {
+    throw new Error("Thumbnail file path must stay inside the editorial inbox directory.");
+  }
+  const resolved = fs.realpathSync(candidate);
+  if (!resolved.startsWith(rootReal + path.sep)) {
+    throw new Error("Thumbnail file symlink escapes the editorial inbox directory.");
+  }
+  const ext = path.extname(resolved).toLowerCase();
+  const mime = THUMBNAIL_MIME_BY_EXT[ext];
+  if (!mime) {
+    throw new Error("Thumbnail file must be a .png, .jpg, .jpeg, or .webp image.");
+  }
+  const bytes = fs.readFileSync(resolved);
+  const dataUrl = `data:${mime};base64,${bytes.toString("base64")}`;
+  if (!sanitizeThumbnailDataUrl(dataUrl)) {
+    throw new Error("Thumbnail must be a PNG, JPEG, or WebP base64 data URL under 450KB.");
+  }
+  return dataUrl;
+}
+
+export function sanitizeGitEditorialItem(rawInput, { gitInboxDir = "", fallbackId = "" } = {}) {
+  if (!rawInput || typeof rawInput !== "object" || Array.isArray(rawInput)) {
+    throw new Error("Git editorial item must be a JSON object.");
+  }
+  const id = sanitizeEditorialId(rawInput.id || fallbackId);
+  if (!id) {
+    throw new Error("Git editorial item requires a valid id.");
+  }
+  const submissionId =
+    sanitizeEditorialId(rawInput.submissionId || `git-${id}`) || `git-${id}`;
+  let thumbnailDataUrl = rawInput.thumbnailDataUrl;
+  if (
+    (!thumbnailDataUrl || !String(thumbnailDataUrl).trim()) &&
+    typeof rawInput.thumbnailFile === "string" &&
+    rawInput.thumbnailFile.trim()
+  ) {
+    thumbnailDataUrl = readGitThumbnailDataUrl(gitInboxDir, rawInput.thumbnailFile);
+  }
+  const sanitized = sanitizeEditorialSubmission(
+    {
+      ...rawInput,
+      id,
+      submissionId,
+      ...(thumbnailDataUrl !== undefined ? { thumbnailDataUrl } : {}),
+    },
+    null
+  );
+  const createdAt = isValidIsoTimestamp(rawInput.createdAt)
+    ? new Date(rawInput.createdAt).toISOString()
+    : DEFAULT_GIT_TIMESTAMP;
+  const updatedAt = isValidIsoTimestamp(rawInput.updatedAt)
+    ? new Date(rawInput.updatedAt).toISOString()
+    : createdAt;
+  return {
+    ...sanitized,
+    status: "inbox",
+    rating: null,
+    editorNote: "",
+    reviewedAt: null,
+    createdAt,
+    updatedAt,
+    revisionId: `git-${sanitized.contentDigest.slice(0, 16)}`,
+    gitBacked: true,
+  };
+}
+
+export function clearGitEditorialInboxCache() {
+  cachedDefaultGitItems = null;
+}
+
+export function loadGitEditorialInboxItems({
+  gitInboxDir,
+  gitItems,
+  strict = false,
+  useCache = true,
+} = {}) {
+  if (Array.isArray(gitItems)) {
+    const map = new Map();
+    for (const raw of gitItems) {
+      try {
+        const item = sanitizeGitEditorialItem(raw, {
+          gitInboxDir: typeof gitInboxDir === "string" ? gitInboxDir : "",
+        });
+        map.set(item.id, item);
+      } catch (err) {
+        if (strict) throw err;
+        console.warn("Skipping invalid git editorial item:", err?.message || err);
+      }
+    }
+    return map;
+  }
+  if (gitInboxDir === null || gitInboxDir === false) {
+    return new Map();
+  }
+  const isDefaultDir = gitInboxDir === undefined;
+  if (isDefaultDir && useCache && !strict && cachedDefaultGitItems) {
+    return cachedDefaultGitItems;
+  }
+  const dir = isDefaultDir ? resolveDefaultGitInboxDir() : String(gitInboxDir);
+  const map = new Map();
+  if (!dir || !fs.existsSync(dir)) {
+    if (isDefaultDir && useCache && !strict) cachedDefaultGitItems = map;
+    return map;
+  }
+  let entries = [];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch (err) {
+    if (strict) throw err;
+    console.warn("Unable to read git editorial inbox directory:", err?.message || err);
+    return map;
+  }
+  const jsonFiles = entries
+    .filter((entry) => entry.isFile() && !entry.name.startsWith(".") && entry.name.endsWith(".json"))
+    .map((entry) => entry.name)
+    .sort();
+  for (const filename of jsonFiles) {
+    const filePath = path.join(dir, filename);
+    const fallbackId = filename.replace(/\.json$/i, "");
+    try {
+      const raw = JSON.parse(fs.readFileSync(filePath, "utf8"));
+      const item = sanitizeGitEditorialItem(raw, { gitInboxDir: dir, fallbackId });
+      map.set(item.id, item);
+    } catch (err) {
+      if (strict) {
+        throw new Error(`Invalid git editorial inbox file ${filename}: ${err?.message || err}`);
+      }
+      console.warn(`Skipping invalid git editorial inbox file ${filename}:`, err?.message || err);
+    }
+  }
+  if (isDefaultDir && useCache && !strict) {
+    cachedDefaultGitItems = map;
+  }
+  return map;
+}
+
+async function selectActiveEditorialItem(store, safeId, blobItem, gitItem) {
+  if (blobItem && gitItem) {
+    const gitTs = String(gitItem.updatedAt || gitItem.createdAt || "");
+    const blobTs = String(blobItem.updatedAt || blobItem.createdAt || "");
+    if (gitTs > blobTs) return gitItem;
+    if (await isDeletedRevision(store, safeId, blobItem.revisionId)) {
+      return gitItem;
+    }
+    return blobItem;
+  }
+  return blobItem || gitItem || null;
+}
+
+async function resolveEditorialItem(store, safeId, { gitInboxDir, gitItems } = {}) {
+  const blobItem = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
+  const gitMap = loadGitEditorialInboxItems({ gitInboxDir, gitItems });
+  return selectActiveEditorialItem(store, safeId, blobItem, gitMap.get(safeId) || null);
+}
+
 async function isDeletedRevision(store, id, revisionId) {
   if (!id || !revisionId) return false;
   const marker = await store
@@ -717,12 +912,20 @@ function mergeEditorialReview(item, review) {
   };
 }
 
-export async function listEditorialInboxItems({ status = "all", store: overrideStore } = {}) {
+export async function listEditorialInboxItems({
+  status = "all",
+  store: overrideStore,
+  gitInboxDir,
+  gitItems,
+} = {}) {
   const store = getEditorialStore(overrideStore);
-  const ids = await listItemIds(store);
+  const gitMap = loadGitEditorialInboxItems({ gitInboxDir, gitItems });
+  const blobIds = await listItemIds(store).catch(() => []);
+  const ids = [...new Set([...gitMap.keys(), ...blobIds])];
   const loaded = await Promise.all(
     ids.map(async (id) => {
-      const item = await store.get(`item/${id}`, { type: "json" }).catch(() => null);
+      const blobItem = await store.get(`item/${id}`, { type: "json" }).catch(() => null);
+      const item = await selectActiveEditorialItem(store, id, blobItem, gitMap.get(id) || null);
       const deleted = item?.revisionId
         ? await store
             .get(`deletion/${id}/${item.revisionId}`, { type: "json" })
@@ -753,12 +956,12 @@ export async function listEditorialInboxItems({ status = "all", store: overrideS
 
 export async function getEditorialInboxThumbnail(
   id,
-  { revisionId = "", store: overrideStore } = {}
+  { revisionId = "", store: overrideStore, gitInboxDir, gitItems } = {}
 ) {
   const safeId = sanitizeEditorialId(id);
   if (!safeId) return null;
   const store = getEditorialStore(overrideStore);
-  const item = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
+  const item = await resolveEditorialItem(store, safeId, { gitInboxDir, gitItems });
   if (!item || (await isDeletedRevision(store, safeId, item.revisionId))) return null;
   if (revisionId && item.revisionId !== revisionId) return null;
   const dataUrl = typeof item?.thumbnailDataUrl === "string" ? item.thumbnailDataUrl : "";
@@ -770,11 +973,14 @@ export async function getEditorialInboxThumbnail(
   };
 }
 
-export async function getEditorialFeedback(id, { store: overrideStore } = {}) {
+export async function getEditorialFeedback(
+  id,
+  { store: overrideStore, gitInboxDir, gitItems } = {}
+) {
   const safeId = sanitizeEditorialId(id);
   if (!safeId) return null;
   const store = getEditorialStore(overrideStore);
-  const item = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
+  const item = await resolveEditorialItem(store, safeId, { gitInboxDir, gitItems });
   if (!item) return null;
   if (await isDeletedRevision(store, safeId, item.revisionId)) return null;
   const review = item.revisionId
@@ -793,18 +999,48 @@ export async function getEditorialFeedback(id, { store: overrideStore } = {}) {
   };
 }
 
-export async function upsertEditorialInboxItem(payload, { store: overrideStore } = {}) {
+export async function upsertEditorialInboxItem(
+  payload,
+  { store: overrideStore, gitInboxDir, gitItems } = {}
+) {
   const store = getEditorialStore(overrideStore);
   const requestedId = sanitizeEditorialId(payload?.id || "");
-  const existing = requestedId
+  const blobExisting = requestedId
     ? await store.get(`item/${requestedId}`, { type: "json" }).catch(() => null)
     : null;
+  const existing = requestedId
+    ? await resolveEditorialItem(store, requestedId, { gitInboxDir, gitItems })
+    : null;
+  if (blobExisting && existing && existing.gitBacked) {
+    const candidateFromBlob = sanitizeEditorialSubmission(payload, blobExisting);
+    const sameSubmission =
+      Boolean(candidateFromBlob.submissionId) &&
+      candidateFromBlob.submissionId === blobExisting.submissionId;
+    const sameContent =
+      Boolean(candidateFromBlob.contentDigest) &&
+      candidateFromBlob.contentDigest === blobExisting.contentDigest;
+    if (sameSubmission || sameContent) {
+      const { counts } = await listEditorialInboxItems({ store, gitInboxDir, gitItems });
+      const review = await store
+        .get(`review/${existing.id}/${existing.revisionId}`, { type: "json" })
+        .catch(() => null);
+      return {
+        item: mergeEditorialReview(existing, review),
+        counts,
+        created: false,
+      };
+    }
+  }
   const existingIsDeleted = existing
     ? await isDeletedRevision(store, requestedId, existing.revisionId)
     : false;
   const item = sanitizeEditorialSubmission(payload, existing);
   let ids = await listItemIds(store);
-  const { total: visibleTotal } = await listEditorialInboxItems({ store });
+  const { total: visibleTotal } = await listEditorialInboxItems({
+    store,
+    gitInboxDir,
+    gitItems,
+  });
   if ((!existing || existingIsDeleted) && visibleTotal >= MAX_INBOX_ITEMS) {
     throw new Error(
       `Editorial Inbox is full (${MAX_INBOX_ITEMS} items). Remove an archived delivery before adding another.`
@@ -814,7 +1050,7 @@ export async function upsertEditorialInboxItem(payload, { store: overrideStore }
   if (typeof store.list !== "function") {
     await writeIndex(store, [item.id, ...ids]);
   }
-  const { counts } = await listEditorialInboxItems({ store });
+  const { counts } = await listEditorialInboxItems({ store, gitInboxDir, gitItems });
   const review = await store
     .get(`review/${item.id}/${item.revisionId}`, { type: "json" })
     .catch(() => null);
@@ -825,11 +1061,15 @@ export async function upsertEditorialInboxItem(payload, { store: overrideStore }
   };
 }
 
-export async function updateEditorialInboxItem(id, patch, { store: overrideStore } = {}) {
+export async function updateEditorialInboxItem(
+  id,
+  patch,
+  { store: overrideStore, gitInboxDir, gitItems } = {}
+) {
   const safeId = sanitizeEditorialId(id);
   if (!safeId) throw new Error("A valid editorial item id is required.");
   const store = getEditorialStore(overrideStore);
-  const item = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
+  const item = await resolveEditorialItem(store, safeId, { gitInboxDir, gitItems });
   if (!item) return null;
   if (await isDeletedRevision(store, safeId, item.revisionId)) return null;
   if (!patch?.revisionId || patch.revisionId !== item.revisionId) {
@@ -890,18 +1130,18 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
     editorialOverrides: updatedReview.editorialOverrides,
   };
   await store.setJSON(reviewKey, reviewRecord);
-  const { counts } = await listEditorialInboxItems({ store });
+  const { counts } = await listEditorialInboxItems({ store, gitInboxDir, gitItems });
   return { item: mergeEditorialReview(item, reviewRecord), counts };
 }
 
 export async function deleteEditorialInboxItem(
   id,
-  { revisionId = "", store: overrideStore } = {}
+  { revisionId = "", store: overrideStore, gitInboxDir, gitItems } = {}
 ) {
   const safeId = sanitizeEditorialId(id);
   if (!safeId) throw new Error("A valid editorial item id is required.");
   const store = getEditorialStore(overrideStore);
-  const existing = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
+  const existing = await resolveEditorialItem(store, safeId, { gitInboxDir, gitItems });
   if (!existing) return null;
   if (!revisionId || revisionId !== existing.revisionId) {
     const error = new Error(
@@ -921,6 +1161,6 @@ export async function deleteEditorialInboxItem(
     revisionId: existing.revisionId,
     deletedAt: new Date().toISOString(),
   });
-  const { counts } = await listEditorialInboxItems({ store });
+  const { counts } = await listEditorialInboxItems({ store, gitInboxDir, gitItems });
   return { deleted: safeId, counts };
 }

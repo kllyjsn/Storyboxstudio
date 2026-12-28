@@ -77,8 +77,13 @@ export function toPublicLearnItem(item) {
   };
 }
 
-export async function getPublicLearnCatalog({ store } = {}) {
-  const { items } = await listEditorialInboxItems({ status: "published", store });
+export async function getPublicLearnCatalog({ store, gitInboxDir, gitItems } = {}) {
+  const { items } = await listEditorialInboxItems({
+    status: "published",
+    store,
+    gitInboxDir,
+    gitItems,
+  });
   const publicItems = items
     .map(toPublicLearnItem)
     .filter(Boolean)
@@ -93,9 +98,19 @@ export async function getPublicLearnCatalog({ store } = {}) {
   };
 }
 
-export async function getPublicLearnThumbnail(id, { store } = {}) {
-  const { items } = await listEditorialInboxItems({ status: "published", store });
+export async function getPublicLearnThumbnail(id, { store, gitInboxDir, gitItems } = {}) {
+  const { items } = await listEditorialInboxItems({
+    status: "published",
+    store,
+    gitInboxDir,
+    gitItems,
+  });
   const matched = items.find((item) => item.id === id && toPublicLearnItem(item));
   if (!matched?.revisionId) return null;
-  return getEditorialInboxThumbnail(id, { revisionId: matched.revisionId, store });
+  return getEditorialInboxThumbnail(id, {
+    revisionId: matched.revisionId,
+    store,
+    gitInboxDir,
+    gitItems,
+  });
 }

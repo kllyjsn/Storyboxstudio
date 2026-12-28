@@ -210,11 +210,11 @@ test("editorial thumbnails require provenance and stay out of list responses", a
     },
     { store }
   );
-  const listed = await listEditorialInboxItems({ store });
+  const listed = await listEditorialInboxItems({ store, gitItems: [] });
   assert.equal(listed.items.length, 1);
   assert.equal("thumbnailDataUrl" in listed.items[0], false);
   assert.equal(listed.items[0].thumbnailUrl, "/api/editorial-inbox?thumbnail=pattern-film");
-  const thumbnail = await getEditorialInboxThumbnail("pattern-film", { store });
+  const thumbnail = await getEditorialInboxThumbnail("pattern-film", { store, gitItems: [] });
   assert.equal(thumbnail.contentType, "image/png");
   assert.equal(thumbnail.body.toString(), "thumbnail");
 
@@ -227,7 +227,7 @@ test("editorial thumbnails require provenance and stay out of list responses", a
       editorNote: "Ship it.",
       trustClearances: { moderation: true, rights: true, provider: true },
     },
-    { store }
+    { store, gitItems: [] }
   );
   assert.equal(reviewed.item.status, "approved");
   assert.equal(reviewed.item.rating, 5);
@@ -237,9 +237,9 @@ test("editorial thumbnails require provenance and stay out of list responses", a
       title: "Pattern Film, revised",
       hook: "A clearer opening.",
     },
-    { store }
+    { store, gitItems: [] }
   );
-  const afterRevision = await listEditorialInboxItems({ store });
+  const afterRevision = await listEditorialInboxItems({ store, gitItems: [] });
   assert.equal(afterRevision.items[0].title, "Pattern Film, revised");
   assert.equal(afterRevision.items[0].status, "inbox");
   assert.equal(afterRevision.items[0].editorNote, "");
@@ -258,8 +258,8 @@ test("editorial thumbnails require provenance and stay out of list responses", a
     revisionId: afterRevision.items[0].revisionId,
     deletedAt: new Date().toISOString(),
   });
-  assert.equal(await getEditorialInboxThumbnail("pattern-film", { store }), null);
-  assert.equal(await getEditorialFeedback("pattern-film", { store }), null);
+  assert.equal(await getEditorialInboxThumbnail("pattern-film", { store, gitItems: [] }), null);
+  assert.equal(await getEditorialFeedback("pattern-film", { store, gitItems: [] }), null);
   assert.equal(
     await updateEditorialInboxItem(
       "pattern-film",
@@ -267,7 +267,7 @@ test("editorial thumbnails require provenance and stay out of list responses", a
         revisionId: afterRevision.items[0].revisionId,
         status: "revisions",
       },
-      { store }
+      { store, gitItems: [] }
     ),
     null
   );
@@ -284,15 +284,15 @@ test("editorial thumbnails require provenance and stay out of list responses", a
     });
   });
   await assert.rejects(
-    () => upsertEditorialInboxItem({ id: "overflow", title: "Overflow", ageBand: "6-7" }, { store }),
+    () => upsertEditorialInboxItem({ id: "overflow", title: "Overflow", ageBand: "6-7" }, { store, gitItems: [] }),
     /Inbox is full/
   );
   await assert.rejects(
-    () => upsertEditorialInboxItem({ id: "invalid", title: "" }, { store }),
+    () => upsertEditorialInboxItem({ id: "invalid", title: "" }, { store, gitItems: [] }),
     /title is required/
   );
   await assert.rejects(
-    () => upsertEditorialInboxItem({ id: "replacement", title: "Replacement", ageBand: "6-7" }, { store }),
+    () => upsertEditorialInboxItem({ id: "replacement", title: "Replacement", ageBand: "6-7" }, { store, gitItems: [] }),
     /Remove an archived/
   );
   records.set("review/existing-0/revision-0", {
@@ -304,20 +304,22 @@ test("editorial thumbnails require provenance and stay out of list responses", a
       deleteEditorialInboxItem("existing-0", {
         revisionId: "stale-revision",
         store,
+        gitItems: [],
       }),
     /newer Director revision/
   );
   await deleteEditorialInboxItem("existing-0", {
     revisionId: "revision-0",
     store,
+    gitItems: [],
   });
   assert.equal(records.has("item/existing-0"), true);
   assert.equal(records.has("deletion/existing-0/revision-0"), true);
   await assert.doesNotReject(() =>
-    upsertEditorialInboxItem({ id: "replacement", title: "Replacement", ageBand: "6-7" }, { store })
+    upsertEditorialInboxItem({ id: "replacement", title: "Replacement", ageBand: "6-7" }, { store, gitItems: [] })
   );
   await assert.rejects(
-    () => upsertEditorialInboxItem({ id: "existing-0", title: "Reactivated", ageBand: "6-7" }, { store }),
+    () => upsertEditorialInboxItem({ id: "existing-0", title: "Reactivated", ageBand: "6-7" }, { store, gitItems: [] }),
     /Inbox is full/
   );
 });
@@ -3420,4 +3422,394 @@ test("Storybox Learn enforces quality review, Take it offline companion, privacy
   assert.match(htmlSource, /id="learn-detail-modal"/);
   assert.match(appSource, /function printLearnOfflineCompanion/);
   assert.match(appSource, /function renderEditorialLearnStudio/);
+});
+
+test("Git-backed Editorial Inbox loads Day 1 in inbox state and layers Netlify Blobs review state", async () => {
+  const {
+    clearGitEditorialInboxCache,
+    getEditorialInboxThumbnail,
+    listEditorialInboxItems,
+    loadGitEditorialInboxItems,
+    sanitizeGitEditorialItem,
+    upsertEditorialInboxItem,
+  } = await import("../netlify/lib/editorial-inbox.mjs");
+  const { handleEditorialInboxRequest } = await import(
+    "../netlify/functions/editorial-inbox.mjs"
+  );
+  const { handleLearnRequest } = await import("../netlify/functions/learn.mjs");
+
+  clearGitEditorialInboxCache();
+
+  // Strict load verifies every committed JSON in data/editorial-inbox/
+  const gitMap = loadGitEditorialInboxItems({ strict: true, useCache: false });
+  assert.equal(gitMap.has("ep01-red-paper-boat"), true);
+  const seeded = gitMap.get("ep01-red-paper-boat");
+  assert.equal(seeded.title, "Pippa & Bramble | The Red Paper Boat of Willow Creek");
+  assert.equal(seeded.status, "inbox");
+  assert.equal(seeded.gitBacked, true);
+  assert.match(seeded.revisionId, /^git-[a-f0-9]{16}$/);
+  assert.equal(seeded.topic, "math");
+  assert.equal(seeded.ageBand, "4-5");
+  assert.ok(seeded.learningGoal.length > 20);
+  assert.match(seeded.transcript, /cherry-red paper/i);
+  assert.match(seeded.transcript, /five smooth stepping stones/i);
+  assert.ok(seeded.parentGuide?.talkAbout?.length >= 3);
+  assert.ok(seeded.offlineCompanion?.materials?.length >= 3);
+  assert.ok(seeded.standardsAlignments?.length >= 2);
+  assert.ok(seeded.sourceNotes?.length >= 2);
+  assert.equal("qualityReview" in seeded, false);
+  assert.ok(seeded.qualityRubric.includes("Accuracy & source integrity"));
+
+  // Deterministic revisionId across repeated loads
+  const reloaded = loadGitEditorialInboxItems({ strict: true, useCache: false });
+  assert.equal(reloaded.get("ep01-red-paper-boat").revisionId, seeded.revisionId);
+
+  // Git items can never auto-publish or pre-approve editorial qualityReview even if JSON tries
+  const forcedInbox = sanitizeGitEditorialItem({
+    id: "no-auto-publish",
+    title: "Never Auto-Publish",
+    ageBand: "4-5",
+    status: "published",
+    rating: 5,
+    editorNote: "Should be ignored",
+    qualityReview: {
+      scores: {
+        accuracy: 5,
+        developmentalFit: 5,
+        learningDesign: 5,
+        craft: 5,
+        safety: 5,
+        accessibility: 5,
+        culturalCare: 5,
+      },
+      notes: "Producer self-score must never satisfy editorial review",
+    },
+  });
+  assert.equal(forcedInbox.status, "inbox");
+  assert.equal(forcedInbox.rating, null);
+  assert.equal(forcedInbox.editorNote, "");
+  assert.equal(forcedInbox.reviewedAt, null);
+  assert.equal("qualityReview" in forcedInbox, false);
+
+  // Thumbnail file path traversal is rejected
+  assert.throws(
+    () =>
+      sanitizeGitEditorialItem(
+        {
+          id: "traversal-test",
+          title: "Traversal Test",
+          ageBand: "4-5",
+          thumbnailFile: "../../package.json",
+        },
+        {
+          gitInboxDir: new URL("../data/editorial-inbox", import.meta.url).pathname,
+        }
+      ),
+    /stay inside the editorial inbox directory/
+  );
+
+  // In-memory Netlify Blobs mock store (empty — no Director POST, no bearer token)
+  const records = new Map();
+  const store = {
+    async get(key) {
+      return records.has(key) ? structuredClone(records.get(key)) : null;
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async list({ prefix = "" } = {}) {
+      return {
+        blobs: [...records.keys()]
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key })),
+      };
+    },
+  };
+  const adminAuthorize = async () => ({ ok: true, mode: "admin", auth: null });
+
+  // Day 1 appears in Jason's Editorial Inbox automatically with no bearer token
+  const inboxRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox?status=inbox"),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(inboxRes.status, 200);
+  const inboxData = await inboxRes.json();
+  const day1 = inboxData.items.find((entry) => entry.id === "ep01-red-paper-boat");
+  assert.ok(day1);
+  assert.equal(day1.status, "inbox");
+  assert.equal("thumbnailDataUrl" in day1, false);
+  assert.equal(day1.thumbnailUrl, "/api/editorial-inbox?thumbnail=ep01-red-paper-boat");
+  assert.equal(day1.qualityReview, null);
+
+  // Thumbnail endpoint serves the committed JPEG artwork
+  const thumbRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox?thumbnail=ep01-red-paper-boat"),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(thumbRes.status, 200);
+  assert.equal(thumbRes.headers.get("content-type"), "image/jpeg");
+  assert.ok((await thumbRes.arrayBuffer()).byteLength > 10000);
+
+  // Unpublished Git-backed item never leaks into public /api/learn
+  const publicBeforeRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn"),
+    { store }
+  );
+  const publicBefore = await publicBeforeRes.json();
+  assert.equal(publicBefore.items.some((entry) => entry.id === "ep01-red-paper-boat"), false);
+
+  // Admin layers rating, revision notes, and editorial override in Blobs while preserving qualityReview
+  const ratedRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "ep01-red-paper-boat",
+        revisionId: day1.revisionId,
+        rating: 5,
+        editorNote: "Beautiful calm pacing — ready for Learn.",
+        editorialOverrides: {
+          learningGoal: "Fold a square into triangles and count five stepping stones together.",
+        },
+      }),
+    }),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(ratedRes.status, 200);
+  const ratedJson = await ratedRes.json();
+  assert.equal(ratedJson.item.rating, 5);
+  assert.equal(ratedJson.item.editorNote, "Beautiful calm pacing — ready for Learn.");
+  assert.equal(
+    ratedJson.item.learningGoal,
+    "Fold a square into triangles and count five stepping stones together."
+  );
+  assert.equal(ratedJson.item.qualityReview, null);
+  assert.equal(records.has("item/ep01-red-paper-boat"), false);
+
+  // Publishing without an independent admin qualityReview never exposes Day 1 in public /api/learn
+  const publishWithoutQualityRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "ep01-red-paper-boat",
+        revisionId: day1.revisionId,
+        status: "published",
+        trustClearances: { moderation: true, rights: true, provider: true },
+      }),
+    }),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(publishWithoutQualityRes.status, 200);
+  const publicWithoutQuality = await (
+    await handleLearnRequest(
+      new Request("https://storybox-studio.netlify.app/api/learn"),
+      { store }
+    )
+  ).json();
+  assert.equal(
+    publicWithoutQuality.items.some((entry) => entry.id === "ep01-red-paper-boat"),
+    false
+  );
+
+  // Admin publishes Day 1 only after providing an explicit 7-part editorial qualityReview + trust clearances
+  const publishRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "ep01-red-paper-boat",
+        revisionId: day1.revisionId,
+        status: "published",
+        trustClearances: { moderation: true, rights: true, provider: true },
+        qualityReview: {
+          scores: {
+            accuracy: 5,
+            developmentalFit: 5,
+            learningDesign: 4,
+            craft: 5,
+            safety: 5,
+            accessibility: 5,
+            culturalCare: 4,
+          },
+          notes: "Independently reviewed by editorial.",
+        },
+      }),
+    }),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(publishRes.status, 200);
+  const publishedJson = await publishRes.json();
+  assert.equal(publishedJson.item.status, "published");
+
+  // Published Day 1 now appears in public /api/learn with editorial override and thumbnail
+  const publicAfterRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn"),
+    { store }
+  );
+  const publicAfter = await publicAfterRes.json();
+  const publicDay1 = publicAfter.items.find((entry) => entry.id === "ep01-red-paper-boat");
+  assert.ok(publicDay1);
+  assert.equal(
+    publicDay1.learningGoal,
+    "Fold a square into triangles and count five stepping stones together."
+  );
+  assert.equal("editorNote" in publicDay1, false);
+  assert.equal("directorNote" in publicDay1, false);
+
+  const publicThumbRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?thumbnail=ep01-red-paper-boat"),
+    { store }
+  );
+  assert.equal(publicThumbRes.status, 200);
+  assert.equal(publicThumbRes.headers.get("content-type"), "image/jpeg");
+
+  // Archiving and deleting hides the Git-backed revision via Blobs deletion marker
+  const archiveRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "ep01-red-paper-boat",
+        revisionId: day1.revisionId,
+        status: "archived",
+      }),
+    }),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(archiveRes.status, 200);
+
+  const deleteRes = await handleEditorialInboxRequest(
+    new Request(
+      `https://storybox-studio.netlify.app/api/editorial-inbox?id=ep01-red-paper-boat&revision=${encodeURIComponent(
+        day1.revisionId
+      )}`,
+      { method: "DELETE" }
+    ),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(deleteRes.status, 200);
+
+  const afterDelete = await listEditorialInboxItems({ store });
+  assert.equal(afterDelete.items.some((entry) => entry.id === "ep01-red-paper-boat"), false);
+  assert.equal(await getEditorialInboxThumbnail("ep01-red-paper-boat", { store }), null);
+
+  // A new Git revision (changed content) gets a new deterministic revisionId and re-enters inbox
+  const revisedGit = await listEditorialInboxItems({
+    store,
+    gitItems: [
+      {
+        id: "ep01-red-paper-boat",
+        title: "Pippa & Bramble | The Red Paper Boat of Willow Creek (Cut 2)",
+        ageBand: "4-5",
+      },
+    ],
+  });
+  const revisedItem = revisedGit.items.find((entry) => entry.id === "ep01-red-paper-boat");
+  assert.ok(revisedItem);
+  assert.notEqual(revisedItem.revisionId, day1.revisionId);
+  assert.equal(revisedItem.status, "inbox");
+  assert.equal(revisedItem.rating, null);
+
+  // Newer Git revision overrides an older Director Blob submission, and deleting a Blob submission unmasks Git
+  const collisionRecords = new Map();
+  const collisionStore = {
+    async get(key) {
+      return collisionRecords.has(key) ? structuredClone(collisionRecords.get(key)) : null;
+    },
+    async setJSON(key, value) {
+      collisionRecords.set(key, structuredClone(value));
+    },
+    async list({ prefix = "" } = {}) {
+      return {
+        blobs: [...collisionRecords.keys()]
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key })),
+      };
+    },
+  };
+  await collisionStore.setJSON("item/ep02-collision", {
+    id: "ep02-collision",
+    revisionId: "blob-old-rev",
+    title: "Director Older Blob Cut",
+    ageBand: "4-5",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const newerGitList = await listEditorialInboxItems({
+    store: collisionStore,
+    gitItems: [
+      {
+        id: "ep02-collision",
+        title: "Newer Git Cut",
+        ageBand: "4-5",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+    ],
+  });
+  assert.equal(newerGitList.items.length, 1);
+  assert.equal(newerGitList.items[0].title, "Newer Git Cut");
+
+  // Retrying the superseded Director Blob delivery does not overwrite or hide the newer Git revision
+  await collisionStore.setJSON("item/ep02-collision", {
+    id: "ep02-collision",
+    submissionId: "dir-sub-old-1",
+    revisionId: "blob-old-rev",
+    title: "Director Older Blob Cut",
+    ageBand: "4-5",
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const retryResult = await upsertEditorialInboxItem(
+    {
+      id: "ep02-collision",
+      submissionId: "dir-sub-old-1",
+      title: "Director Older Blob Cut",
+      ageBand: "4-5",
+    },
+    {
+      store: collisionStore,
+      gitItems: [
+        {
+          id: "ep02-collision",
+          title: "Newer Git Cut",
+          ageBand: "4-5",
+          updatedAt: "2026-01-02T00:00:00.000Z",
+        },
+      ],
+    }
+  );
+  assert.equal(retryResult.item.title, "Newer Git Cut");
+  assert.equal(retryResult.created, false);
+
+  // If the Blob submission is newer but deleted, the non-deleted Git revision is surfaced
+  await collisionStore.setJSON("item/ep02-collision", {
+    id: "ep02-collision",
+    revisionId: "blob-newer-rev",
+    title: "Director Newer Blob Cut",
+    ageBand: "4-5",
+    createdAt: "2026-01-03T00:00:00.000Z",
+    updatedAt: "2026-01-03T00:00:00.000Z",
+  });
+  await collisionStore.setJSON("deletion/ep02-collision/blob-newer-rev", {
+    revisionId: "blob-newer-rev",
+    deletedAt: "2026-01-04T00:00:00.000Z",
+  });
+  const unmaskedGitList = await listEditorialInboxItems({
+    store: collisionStore,
+    gitItems: [
+      {
+        id: "ep02-collision",
+        title: "Committed Git Cut",
+        ageBand: "4-5",
+        updatedAt: "2026-01-02T00:00:00.000Z",
+      },
+    ],
+  });
+  assert.equal(unmaskedGitList.items.length, 1);
+  assert.equal(unmaskedGitList.items[0].title, "Committed Git Cut");
+
+  // netlify.toml bundles data/editorial-inbox/** for Netlify Functions
+  const netlifyToml = fs.readFileSync(new URL("../netlify.toml", import.meta.url), "utf8");
+  assert.match(netlifyToml, /included_files\s*=\s*\["data\/editorial-inbox\/\*\*"\]/);
 });

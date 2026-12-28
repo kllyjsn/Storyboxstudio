@@ -66,10 +66,15 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
   }
 
   const store = deps.store;
+  const repoOptions = {
+    store,
+    ...(deps.gitInboxDir !== undefined ? { gitInboxDir: deps.gitInboxDir } : {}),
+    ...(deps.gitItems !== undefined ? { gitItems: deps.gitItems } : {}),
+  };
 
   if (method === "GET") {
     if (access.mode === "director") {
-      const feedback = await getEditorialFeedback(feedbackId, { store }).catch(() => null);
+      const feedback = await getEditorialFeedback(feedbackId, repoOptions).catch(() => null);
       return feedback
         ? jsonResponse({ feedback })
         : jsonResponse({ error: "Editorial feedback not found." }, 404);
@@ -78,7 +83,7 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
     const thumbnailId = sanitizeEditorialId(url.searchParams.get("thumbnail") || "");
     if (thumbnailId) {
       try {
-        const thumbnail = await getEditorialInboxThumbnail(thumbnailId, { store });
+        const thumbnail = await getEditorialInboxThumbnail(thumbnailId, repoOptions);
         if (!thumbnail) {
           return finalize(jsonResponse({ error: "Editorial thumbnail not found." }, 404), access.auth);
         }
@@ -102,7 +107,7 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
     }
     const status = url.searchParams.get("status") || "all";
     try {
-      const data = await listEditorialInboxItems({ status, store });
+      const data = await listEditorialInboxItems({ status, ...repoOptions });
       return finalize(jsonResponse(data), access.auth);
     } catch (err) {
       return finalize(jsonResponse({ error: err.message || "Unable to load Editorial Inbox." }, 500), access.auth);
@@ -117,7 +122,7 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
       return finalize(jsonResponse({ error: "A valid editorial item id is required." }, 400), access.auth);
     }
     try {
-      const result = await deleteEditorialInboxItem(id, { revisionId, store });
+      const result = await deleteEditorialInboxItem(id, { revisionId, ...repoOptions });
       if (!result) {
         return finalize(jsonResponse({ error: "Editorial inbox item not found." }, 404), access.auth);
       }
@@ -142,7 +147,7 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
 
   if (method === "POST") {
     try {
-      const result = await upsertEditorialInboxItem(body, { store });
+      const result = await upsertEditorialInboxItem(body, repoOptions);
       return finalize(
         jsonResponse({ item: result.item, counts: result.counts }, result.created ? 201 : 200),
         access.auth
@@ -158,7 +163,7 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
       return finalize(jsonResponse({ error: "A valid editorial item id is required." }, 400), access.auth);
     }
     try {
-      const result = await updateEditorialInboxItem(id, body, { store });
+      const result = await updateEditorialInboxItem(id, body, repoOptions);
       if (!result) {
         return finalize(jsonResponse({ error: "Editorial inbox item not found." }, 404), access.auth);
       }
