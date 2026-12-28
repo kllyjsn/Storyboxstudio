@@ -454,7 +454,7 @@ async function deleteLocalStoryMovieClips(storyId) {
 }
 
 const MOVIE_VISUAL_MOTION_CUE_RE =
-  /\b(lantern|glow|glowing|shimmer|ripple|river|stream|breeze|wind|leaves|flutter|sail|boat|stars|firefl|snow|rain|climb|bridge|garden|meadow|discover|wonder|smile|laugh|hug|sparkle|waves|clouds|bird|owl)\b/gi;
+  /\b(lanterns?|glow(?:s|ed|ing)?|shimmer(?:s|ed|ing)?|rippl(?:e|es|ed|ing)|river|stream|breeze|wind|leaves|flutter(?:s|ed|ing)?|sail(?:s|ed|ing)?|drift(?:s|ed|ing)?|swirl(?:s|ed|ing)?|danc(?:e|es|ed|ing)|stars?|firefl(?:y|ies)|snow(?:ing|flakes?)?|rain(?:ing|drops?)?|sparkl(?:e|es|ed|ing)|waves?|clouds?)\b/gi;
 
 function defaultMovieHeroShots(spreads) {
   if (!Array.isArray(spreads) || !spreads.length) return [];

@@ -1433,9 +1433,9 @@ test("Swiss and Massachusetts learning engine calibrates prompts, bounds learnin
 
 test("Cinema and video quality upgrades pick dynamic hero shots, enforce anti-artifact watercolor prompts, and expose film grade + chapter banners", async () => {
   const spreads = [
-    { index: 0, chapterIndex: 0, chapterTitle: "Arrival", text: "Milo sat inside the quiet room." },
-    { index: 1, chapterIndex: 0, chapterTitle: "Arrival", text: "Outside, the lantern began to glow as leaves fluttered over the river ripples." },
-    { index: 2, chapterIndex: 1, chapterTitle: "Home", text: "A warm breeze carried starlight across the garden." },
+    { index: 0, chapterIndex: 0, chapterTitle: "Arrival", text: "Milo sat inside the quiet garden." },
+    { index: 1, chapterIndex: 0, chapterTitle: "Arrival", text: "Fireflies fluttered above the water ripples." },
+    { index: 2, chapterIndex: 1, chapterTitle: "Home", text: "A warm breeze carried starlight across the leaves." },
     { index: 3, chapterIndex: 1, chapterTitle: "Home", text: "Then everyone went to sleep." },
   ];
   const selected = selectHybridMovieShots(spreads);
