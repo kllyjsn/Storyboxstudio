@@ -248,10 +248,12 @@ function canonicalJson(value) {
   return `{${keys.map((key) => `${JSON.stringify(key)}:${canonicalJson(value[key])}`).join(",")}}`;
 }
 
-export function storyDigest(title, chapters, visualBible = "") {
+export function storyDigest(title, chapters, visualBible = "", learningGuide = null) {
   const approvedArtifact = { title, chapters };
   const boundedVisualBible = cleanText(visualBible, 600);
   if (boundedVisualBible) approvedArtifact.visual_bible = boundedVisualBible;
+  const boundedGuide = sanitizeLearningGuide(learningGuide);
+  if (boundedGuide) approvedArtifact.learning_guide = boundedGuide;
   const canonical = canonicalJson(approvedArtifact);
   return crypto.createHash("sha256").update(canonical, "utf8").digest("hex");
 }

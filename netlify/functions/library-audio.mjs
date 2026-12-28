@@ -29,7 +29,7 @@ export default async (req) => {
       const approvalToken = req.headers.get("x-storybox-approval");
       if (!verifyApprovalToken(
         approvalToken,
-        storyDigest(normalized.title, normalized.chapters, story.visual_bible)
+        storyDigest(normalized.title, normalized.chapters, story.visual_bible, story.learning_guide)
       )) {
         return jsonResponse({ error: "Story approval is invalid or expired." }, 403);
       }
