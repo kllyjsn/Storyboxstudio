@@ -808,11 +808,30 @@
       <div class="library-header">
         <div>
           <p class="eyebrow">Admin Only · kllyjsn@gmail.com</p>
-          <h1>Storybox YouTube Episode Factory</h1>
-          <p id="factory-series-lede">Original 10-minute 1080p watercolor episodes for the Storybox Studio YouTube channel. Never uses private family stories.</p>
+          <h1>Storybox Educational Studio</h1>
+          <p id="factory-series-lede">A private editorial desk for original educational media from birth onward. Never uses private family stories.</p>
         </div>
         <div class="factory-meta-badges" id="factory-meta-badges"></div>
       </div>
+      <section class="editorial-inbox-panel" aria-labelledby="editorial-inbox-title">
+        <div class="editorial-inbox-header">
+          <div>
+            <p class="eyebrow">Director deliveries</p>
+            <h2 id="editorial-inbox-title">Editorial Inbox</h2>
+            <p>Review every story, lesson, song, and complete video before it ships.</p>
+          </div>
+          <button type="button" class="secondary-button compact" id="editorial-refresh-btn">Refresh inbox</button>
+        </div>
+        <div class="editorial-inbox-tabs" id="editorial-inbox-tabs" role="tablist" aria-label="Editorial status">
+          <button type="button" class="editorial-tab active" data-editorial-filter="inbox" role="tab" aria-selected="true">Inbox <span id="editorial-count-inbox">0</span></button>
+          <button type="button" class="editorial-tab" data-editorial-filter="approved" role="tab" aria-selected="false">Approved <span id="editorial-count-approved">0</span></button>
+          <button type="button" class="editorial-tab" data-editorial-filter="revisions" role="tab" aria-selected="false">Revisions <span id="editorial-count-revisions">0</span></button>
+          <button type="button" class="editorial-tab" data-editorial-filter="published" role="tab" aria-selected="false">Published <span id="editorial-count-published">0</span></button>
+          <button type="button" class="editorial-tab" data-editorial-filter="all" role="tab" aria-selected="false">All <span id="editorial-count-all">0</span></button>
+        </div>
+        <div class="editorial-inbox-status" id="editorial-inbox-status" role="status" aria-live="polite"></div>
+        <div class="editorial-inbox-list" id="editorial-inbox-list"></div>
+      </section>
       <section class="admin-funnel-panel" aria-labelledby="admin-funnel-title">
         <div class="admin-funnel-header">
           <p class="eyebrow">Private pilot analytics</p>

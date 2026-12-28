@@ -1,0 +1,128 @@
+import { authEnabled, requireUser, withRefreshedSession } from "../lib/auth.mjs";
+import { jsonResponse } from "../lib/storybox.mjs";
+import { isYouTubeFactoryAdmin } from "../lib/youtube-factory.mjs";
+import {
+  deleteEditorialInboxItem,
+  listEditorialInboxItems,
+  sanitizeEditorialId,
+  updateEditorialInboxItem,
+  upsertEditorialInboxItem,
+  verifyDirectorBearerToken,
+} from "../lib/editorial-inbox.mjs";
+
+async function authorizeRequest(req, { allowDirectorToken = false } = {}) {
+  if (allowDirectorToken && verifyDirectorBearerToken(req)) {
+    return { ok: true, mode: "director", auth: null };
+  }
+  if (!authEnabled()) {
+    return {
+      ok: false,
+      response: jsonResponse({ error: "Parent authentication is required for the Editorial Inbox." }, 503),
+    };
+  }
+  const auth = await requireUser(req);
+  if (auth.error) {
+    return {
+      ok: false,
+      response: jsonResponse({ error: "Sign in as the Storybox admin to access the Editorial Inbox." }, 401),
+    };
+  }
+  if (!isYouTubeFactoryAdmin(auth.user)) {
+    return {
+      ok: false,
+      response: withRefreshedSession(
+        jsonResponse({ error: "Editorial Inbox access is restricted to the Storybox admin account." }, 403),
+        auth
+      ),
+    };
+  }
+  return { ok: true, mode: "admin", auth };
+}
+
+function finalize(res, auth) {
+  return auth ? withRefreshedSession(res, auth) : res;
+}
+
+export async function handleEditorialInboxRequest(req, deps = {}) {
+  const method = req.method;
+  if (!["GET", "POST", "PATCH", "DELETE"].includes(method)) {
+    return jsonResponse({ error: "Method not allowed." }, 405);
+  }
+
+  const allowDirectorToken = method === "GET" || method === "POST";
+  const access = deps.authorize
+    ? await deps.authorize(req, { allowDirectorToken })
+    : await authorizeRequest(req, { allowDirectorToken });
+  if (!access.ok) return access.response;
+
+  const store = deps.store;
+
+  if (method === "GET") {
+    const url = new URL(req.url);
+    const status = url.searchParams.get("status") || "all";
+    try {
+      const data = await listEditorialInboxItems({ status, store });
+      return finalize(jsonResponse(data), access.auth);
+    } catch (err) {
+      return finalize(jsonResponse({ error: err.message || "Unable to load Editorial Inbox." }, 500), access.auth);
+    }
+  }
+
+  if (method === "DELETE") {
+    const url = new URL(req.url);
+    const id = sanitizeEditorialId(url.searchParams.get("id") || "");
+    if (!id) {
+      return finalize(jsonResponse({ error: "A valid editorial item id is required." }, 400), access.auth);
+    }
+    try {
+      const result = await deleteEditorialInboxItem(id, { store });
+      if (!result) {
+        return finalize(jsonResponse({ error: "Editorial inbox item not found." }, 404), access.auth);
+      }
+      return finalize(jsonResponse(result), access.auth);
+    } catch (err) {
+      return finalize(jsonResponse({ error: err.message || "Unable to delete editorial item." }, 400), access.auth);
+    }
+  }
+
+  let body;
+  try {
+    body = await req.json();
+  } catch {
+    return finalize(jsonResponse({ error: "Invalid JSON request body." }, 400), access.auth);
+  }
+
+  if (method === "POST") {
+    try {
+      const result = await upsertEditorialInboxItem(body, { store });
+      return finalize(
+        jsonResponse({ item: result.item, counts: result.counts }, result.created ? 201 : 200),
+        access.auth
+      );
+    } catch (err) {
+      return finalize(jsonResponse({ error: err.message || "Invalid editorial submission." }, 400), access.auth);
+    }
+  }
+
+  if (method === "PATCH") {
+    const id = sanitizeEditorialId(body?.id || "");
+    if (!id) {
+      return finalize(jsonResponse({ error: "A valid editorial item id is required." }, 400), access.auth);
+    }
+    try {
+      const result = await updateEditorialInboxItem(id, body, { store });
+      if (!result) {
+        return finalize(jsonResponse({ error: "Editorial inbox item not found." }, 404), access.auth);
+      }
+      return finalize(jsonResponse(result), access.auth);
+    } catch (err) {
+      return finalize(jsonResponse({ error: err.message || "Invalid editorial update." }, 400), access.auth);
+    }
+  }
+
+  return finalize(jsonResponse({ error: "Method not allowed." }, 405), access.auth);
+}
+
+export default async (req) => handleEditorialInboxRequest(req);
+
+export const config = { path: "/api/editorial-inbox" };

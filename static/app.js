@@ -13,6 +13,8 @@ const state = {
   moviePilot: null,
   youtubeFactoryAdmin: false,
   youtubeFactoryCatalog: null,
+  editorialInbox: null,
+  editorialInboxFilter: "inbox",
   pendingFactoryVisualBible: "",
   pendingFactoryPresetSignature: "",
   pendingSequel: null,
@@ -6020,6 +6022,7 @@ async function loadYouTubeFactoryCatalog() {
   const statusEl = $("#factory-status");
   const gridEl = $("#factory-episodes-grid");
   if (!state.youtubeFactoryAdmin || !statusEl || !gridEl) return;
+  loadEditorialInbox();
   loadAdminFunnelDashboard();
   if (state.youtubeFactoryCatalog) {
     renderYouTubeFactory(state.youtubeFactoryCatalog);
@@ -6039,6 +6042,235 @@ async function loadYouTubeFactoryCatalog() {
     statusEl.textContent = err.message || "Unable to load YouTube Factory.";
   }
 }
+
+const EDITORIAL_STATUS_LABELS = {
+  inbox: "Inbox",
+  approved: "Approved",
+  revisions: "Revisions requested",
+  published: "Published",
+  archived: "Archived",
+};
+
+const EDITORIAL_CONTENT_LABELS = {
+  "story-film": "Story film",
+  "science-film": "Science film",
+  "language-play": "Language play",
+  "math-adventure": "Math adventure",
+  "nature-film": "Nature film",
+  song: "Song",
+  "parent-guide": "Parent guide",
+  lesson: "Lesson",
+  other: "Educational media",
+};
+
+const EDITORIAL_AGE_LABELS = {
+  "0-12m": "Birth–12 months",
+  "1-2": "1–2 years",
+  "2-3": "2–3 years",
+  "4-5": "4–5 years",
+  "6-7": "6–7 years",
+  "8-10": "8–10 years",
+  "11-13": "11–13 years",
+  "14-18": "14–18 years",
+  adult: "Adults",
+  "all-ages": "All ages",
+};
+
+function formatEditorialDate(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" });
+}
+
+function renderEditorialInbox(data) {
+  const list = $("#editorial-inbox-list");
+  if (!list) return;
+  const counts = data?.counts || {};
+  ["inbox", "approved", "revisions", "published", "all"].forEach((status) => {
+    const count = $(`#editorial-count-${status}`);
+    if (count) count.textContent = String(Number(counts[status] || 0));
+  });
+  document.querySelectorAll("[data-editorial-filter]").forEach((tab) => {
+    const active = tab.dataset.editorialFilter === state.editorialInboxFilter;
+    tab.classList.toggle("active", active);
+    tab.setAttribute("aria-selected", active ? "true" : "false");
+  });
+
+  const items = Array.isArray(data?.items) ? data.items : [];
+  if (!items.length) {
+    list.innerHTML = `<div class="editorial-inbox-empty">
+      <h3>${state.editorialInboxFilter === "inbox" ? "Inbox zero" : `No ${escapeHtml(EDITORIAL_STATUS_LABELS[state.editorialInboxFilter] || state.editorialInboxFilter).toLowerCase()} work`}</h3>
+      <p>The Storybox Director’s next finished educational piece will arrive here with its video, learning goal, thumbnail, captions, and launch copy.</p>
+    </div>`;
+    return;
+  }
+
+  list.innerHTML = items
+    .map((item) => {
+      const qualityScore =
+        Number.isInteger(item.qualityScore) && item.qualityScore >= 0
+          ? `<span class="editorial-quality-score">${escapeHtml(String(item.qualityScore))}/100 quality</span>`
+          : "";
+      const thumbnail = item.thumbnailDataUrl
+        ? `<img class="editorial-card-thumbnail" src="${escapeHtml(item.thumbnailDataUrl)}" alt="" loading="lazy">`
+        : `<div class="editorial-card-thumbnail editorial-card-fallback" aria-hidden="true"><span>${escapeHtml(
+            (item.title || "S").slice(0, 1).toUpperCase()
+          )}</span></div>`;
+      const reviewUrl = item.videoUrl || item.sessionUrl || "";
+      const contentLabel = EDITORIAL_CONTENT_LABELS[item.contentType] || "Educational media";
+      const ageLabel = EDITORIAL_AGE_LABELS[item.ageBand] || item.ageBand || "Age not set";
+      const rating = Number.isInteger(item.rating) ? item.rating : 0;
+      return `<article class="editorial-inbox-card" data-editorial-id="${escapeHtml(item.id)}">
+        ${thumbnail}
+        <div class="editorial-card-body">
+          <div class="editorial-card-meta">
+            <span class="editorial-status-pill ${escapeHtml(item.status || "inbox")}">${escapeHtml(
+              EDITORIAL_STATUS_LABELS[item.status] || "Inbox"
+            )}</span>
+            <span>${escapeHtml(contentLabel)} · ${escapeHtml(ageLabel)}</span>
+            ${qualityScore}
+          </div>
+          <p class="eyebrow">${escapeHtml(item.seriesTitle || "Storybox Originals")}${
+            item.episodeCode ? ` · ${escapeHtml(item.episodeCode)}` : ""
+          }</p>
+          <h3>${escapeHtml(item.title || "Untitled")}</h3>
+          ${item.hook ? `<p class="editorial-card-hook">${escapeHtml(item.hook)}</p>` : ""}
+          ${
+            item.learningGoal
+              ? `<div class="editorial-learning-goal"><strong>Learning goal</strong><span>${escapeHtml(item.learningGoal)}</span></div>`
+              : ""
+          }
+          <div class="editorial-card-facts">
+            ${item.runtimeLabel ? `<span>${escapeHtml(item.runtimeLabel)}</span>` : ""}
+            ${item.estimatedCostUsd ? `<span>${escapeHtml(item.estimatedCostUsd)}</span>` : ""}
+            ${item.updatedAt ? `<time>${escapeHtml(formatEditorialDate(item.updatedAt))}</time>` : ""}
+          </div>
+          ${
+            item.synopsis || item.directorNote || item.youtubeDescription || item.chaptersText
+              ? `<details class="editorial-details">
+                  <summary>Director’s brief</summary>
+                  ${item.synopsis ? `<p>${escapeHtml(item.synopsis)}</p>` : ""}
+                  ${item.directorNote ? `<p><strong>Director note:</strong> ${escapeHtml(item.directorNote)}</p>` : ""}
+                  ${item.youtubeTitle ? `<p><strong>Launch title:</strong> ${escapeHtml(item.youtubeTitle)}</p>` : ""}
+                  ${item.youtubeDescription ? `<p class="editorial-preserve-lines">${escapeHtml(item.youtubeDescription)}</p>` : ""}
+                  ${item.chaptersText ? `<pre>${escapeHtml(item.chaptersText)}</pre>` : ""}
+                </details>`
+              : ""
+          }
+          <div class="editorial-review-row">
+            <span>Editorial rating</span>
+            <div class="editorial-rating" role="group" aria-label="Rate ${escapeHtml(item.title || "this piece")}">
+              ${[1, 2, 3, 4, 5]
+                .map(
+                  (score) =>
+                    `<button type="button" data-editorial-rating="${score}" class="${score <= rating ? "selected" : ""}" aria-label="${score} out of 5">${score}</button>`
+                )
+                .join("")}
+            </div>
+          </div>
+          <label class="editorial-note-field">
+            <span>Revision notes</span>
+            <textarea rows="2" maxlength="1200" placeholder="What would make this exceptional?">${escapeHtml(
+              item.editorNote || ""
+            )}</textarea>
+          </label>
+          <div class="editorial-card-actions">
+            ${
+              reviewUrl
+                ? `<a class="primary-button compact editorial-review-link" href="${escapeHtml(reviewUrl)}" target="_blank" rel="noopener">Review ${item.videoUrl ? "video" : "director run"}</a>`
+                : ""
+            }
+            <button type="button" class="primary-button compact" data-editorial-action="approved">Approve</button>
+            <button type="button" class="secondary-button compact" data-editorial-action="revisions">Request revisions</button>
+            <button type="button" class="secondary-button compact" data-editorial-action="published">Mark published</button>
+            <button type="button" class="quiet-button compact" data-editorial-action="archived">Archive</button>
+          </div>
+          <div class="editorial-item-status" role="status" aria-live="polite"></div>
+        </div>
+      </article>`;
+    })
+    .join("");
+
+  list.querySelectorAll("[data-editorial-rating]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
+      updateEditorialItem(card, { rating: Number(button.dataset.editorialRating) });
+    });
+  });
+  list.querySelectorAll("[data-editorial-action]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
+      const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
+      updateEditorialItem(card, { status: button.dataset.editorialAction, editorNote: note });
+    });
+  });
+}
+
+async function loadEditorialInbox({ force = false } = {}) {
+  const status = $("#editorial-inbox-status");
+  const list = $("#editorial-inbox-list");
+  if (!state.youtubeFactoryAdmin || !status || !list) return;
+  if (state.editorialInbox && !force) {
+    renderEditorialInbox(state.editorialInbox);
+    return;
+  }
+  status.textContent = "Loading editorial inbox…";
+  list.setAttribute("aria-busy", "true");
+  try {
+    const response = await fetch(`/api/editorial-inbox?status=${encodeURIComponent(state.editorialInboxFilter)}`);
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Unable to load Editorial Inbox.");
+    state.editorialInbox = data;
+    status.textContent = data.total
+      ? `${data.total} educational piece${data.total === 1 ? "" : "s"} in the studio.`
+      : "The Director is working. Finished educational pieces will arrive here.";
+    renderEditorialInbox(data);
+  } catch (err) {
+    status.textContent = err.message || "Unable to load Editorial Inbox.";
+    list.innerHTML = "";
+  } finally {
+    list.removeAttribute("aria-busy");
+  }
+}
+
+async function updateEditorialItem(card, patch) {
+  if (!card?.dataset.editorialId) return;
+  const status = card.querySelector(".editorial-item-status");
+  if (status) status.textContent = "Saving…";
+  card.querySelectorAll("button").forEach((button) => {
+    button.disabled = true;
+  });
+  try {
+    const response = await fetch("/api/editorial-inbox", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: card.dataset.editorialId, ...patch }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Could not save editorial review.");
+    state.editorialInbox = null;
+    await loadEditorialInbox({ force: true });
+  } catch (err) {
+    if (status) status.textContent = err.message || "Could not save editorial review.";
+    card.querySelectorAll("button").forEach((button) => {
+      button.disabled = false;
+    });
+  }
+}
+
+$("#editorial-refresh-btn")?.addEventListener("click", () => {
+  state.editorialInbox = null;
+  loadEditorialInbox({ force: true });
+});
+
+document.querySelectorAll("[data-editorial-filter]").forEach((tab) => {
+  tab.addEventListener("click", () => {
+    state.editorialInboxFilter = tab.dataset.editorialFilter || "inbox";
+    state.editorialInbox = null;
+    loadEditorialInbox({ force: true });
+  });
+});
 
 async function loadAdminFunnelDashboard() {
   const grid = $("#admin-funnel-grid");

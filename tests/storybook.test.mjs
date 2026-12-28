@@ -20,6 +20,13 @@ import {
 } from "../netlify/lib/storybox.mjs";
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
 import {
+  computeEditorialCounts,
+  sanitizeEditorialPatch,
+  sanitizeEditorialSubmission,
+  sanitizeHttpsUrl,
+  verifyDirectorBearerToken,
+} from "../netlify/lib/editorial-inbox.mjs";
+import {
   MOVIE_CLIP_DURATION_SECONDS,
   MOVIE_MODEL,
   buildMovieClipPrompt,
@@ -66,6 +73,76 @@ test("one-to-two-year-old stories use toddler-safe rhythm and simple language gu
   assert.match(prompt, /simple concrete words and sentences under 10 words/);
   assert.match(prompt, /Repeat one warm refrain/);
   assert.match(prompt, /Avoid suspense, separation, villains/);
+});
+
+test("editorial inbox accepts broad educational content from birth onward and sanitizes delivery metadata", () => {
+  const item = sanitizeEditorialSubmission({
+    id: "math-patterns-001",
+    title: "  The   Pattern Parade\u0000 ",
+    contentType: "math-adventure",
+    ageBand: "0-12m",
+    learningGoal: "Notice repeating sound and color patterns.",
+    qualityScore: 94,
+    hook: "A calm first pattern film for babies and parents.",
+    videoUrl: "https://cdn.example.com/pattern-parade.mp4",
+    sessionUrl: "https://app.devin.ai/sessions/director-run",
+  });
+  assert.equal(item.id, "math-patterns-001");
+  assert.equal(item.title, "The Pattern Parade");
+  assert.equal(item.contentType, "math-adventure");
+  assert.equal(item.ageBand, "0-12m");
+  assert.equal(item.qualityScore, 94);
+  assert.equal(item.status, "inbox");
+  assert.equal(sanitizeHttpsUrl("javascript:alert(1)"), "");
+  assert.throws(
+    () => sanitizeEditorialSubmission({ title: "Unsafe", videoUrl: "http://example.com/video.mp4" }),
+    /https/
+  );
+
+  const revised = sanitizeEditorialPatch(
+    { status: "revisions", rating: 3, editorNote: "Slow down the middle section." },
+    item
+  );
+  assert.equal(revised.status, "revisions");
+  assert.equal(revised.rating, 3);
+  assert.equal(revised.editorNote, "Slow down the middle section.");
+  assert.throws(() => sanitizeEditorialPatch({ rating: 6 }, item), /between 1 and 5/);
+  assert.deepEqual(computeEditorialCounts([item, revised]), {
+    all: 2,
+    inbox: 1,
+    approved: 0,
+    revisions: 1,
+    published: 0,
+    archived: 0,
+  });
+});
+
+test("director Editorial Inbox submissions require an exact bearer secret", () => {
+  const request = (token) => ({
+    headers: new Headers(token ? { Authorization: `Bearer ${token}` } : {}),
+  });
+  assert.equal(verifyDirectorBearerToken(request("correct-director-token"), "correct-director-token"), true);
+  assert.equal(verifyDirectorBearerToken(request("wrong-director-token"), "correct-director-token"), false);
+  assert.equal(verifyDirectorBearerToken(request("correct-director-token"), "short"), false);
+});
+
+test("admin Educational Studio exposes a reviewable Editorial Inbox without public publishing", () => {
+  const htmlSource = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const appSource = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const endpointSource = fs.readFileSync(
+    new URL("../netlify/functions/editorial-inbox.mjs", import.meta.url),
+    "utf8"
+  );
+  assert.match(htmlSource, /id="editorial-inbox-list"/);
+  assert.match(htmlSource, /data-editorial-filter="inbox"/);
+  assert.match(htmlSource, /educational media from birth onward/);
+  assert.match(appSource, /Math adventure/);
+  assert.match(appSource, /What would make this exceptional\?/);
+  assert.match(appSource, /data-editorial-action="approved"/);
+  assert.match(appSource, /data-editorial-action="revisions"/);
+  assert.doesNotMatch(appSource, /data-editorial-action="publish-now"/);
+  assert.match(endpointSource, /verifyDirectorBearerToken/);
+  assert.match(endpointSource, /isYouTubeFactoryAdmin/);
 });
 
 test("approval starts missing media automatically and generation uses branded book art", () => {

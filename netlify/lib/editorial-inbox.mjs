@@ -1,0 +1,336 @@
+import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
+import { getStore } from "@netlify/blobs";
+
+const EDITORIAL_STORE = "storybox-editorial-inbox";
+const INDEX_KEY = "items-index";
+const MAX_INBOX_ITEMS = 120;
+const MAX_THUMBNAIL_DATA_URL_LEN = 450000;
+
+export const EDITORIAL_STATUSES = ["inbox", "approved", "revisions", "published", "archived"];
+export const ALLOWED_EDITORIAL_STATUSES = new Set(EDITORIAL_STATUSES);
+export const ALLOWED_EDITORIAL_AGE_BANDS = new Set([
+  "0-12m",
+  "1-2",
+  "2-3",
+  "4-5",
+  "6-7",
+  "8-10",
+  "11-13",
+  "14-18",
+  "adult",
+  "all-ages",
+]);
+export const ALLOWED_EDITORIAL_CONTENT_TYPES = new Set([
+  "story-film",
+  "science-film",
+  "language-play",
+  "math-adventure",
+  "nature-film",
+  "song",
+  "parent-guide",
+  "lesson",
+  "other",
+]);
+
+function cleanSingleLine(value, maxLength) {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u001F\u007F]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, maxLength);
+}
+
+function cleanMultiLine(value, maxLength) {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/\r\n?/g, "\n")
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]+/g, "")
+    .trim()
+    .slice(0, maxLength);
+}
+
+export function sanitizeEditorialId(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  return /^[a-zA-Z0-9_-]{1,80}$/.test(trimmed) ? trimmed : "";
+}
+
+export function sanitizeHttpsUrl(value, maxLength = 600) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > maxLength) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return "";
+    if (parsed.username || parsed.password) return "";
+    return parsed.toString().slice(0, maxLength);
+  } catch {
+    return "";
+  }
+}
+
+export function sanitizeThumbnailDataUrl(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed || trimmed.length > MAX_THUMBNAIL_DATA_URL_LEN) return "";
+  if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) return "";
+  return trimmed;
+}
+
+export function verifyDirectorBearerToken(req, configuredToken = process.env.STORYBOX_DIRECTOR_INBOX_TOKEN) {
+  const secret = typeof configuredToken === "string" ? configuredToken.trim() : "";
+  if (secret.length < 16) return false;
+  const authHeader = req?.headers?.get?.("authorization") || req?.headers?.authorization || "";
+  if (typeof authHeader !== "string" || !authHeader.startsWith("Bearer ")) return false;
+  const presented = authHeader.slice(7).trim();
+  if (!presented) return false;
+  const a = createHash("sha256").update(secret).digest();
+  const b = createHash("sha256").update(presented).digest();
+  return timingSafeEqual(a, b);
+}
+
+export function computeEditorialCounts(items = []) {
+  const counts = {
+    all: 0,
+    inbox: 0,
+    approved: 0,
+    revisions: 0,
+    published: 0,
+    archived: 0,
+  };
+  for (const item of items) {
+    const status = ALLOWED_EDITORIAL_STATUSES.has(item?.status) ? item.status : "inbox";
+    counts.all += 1;
+    counts[status] += 1;
+  }
+  return counts;
+}
+
+export function sanitizeEditorialSubmission(input, existing = null) {
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("A JSON episode payload is required.");
+  }
+  const title = cleanSingleLine(input.title, 160);
+  if (!title) {
+    throw new Error("Episode title is required.");
+  }
+  const requestedId = sanitizeEditorialId(input.id);
+  if (input.id !== undefined && input.id !== null && String(input.id).trim() && !requestedId) {
+    throw new Error("Episode id must use letters, numbers, hyphens, or underscores only.");
+  }
+
+  for (const [field, label] of [
+    ["videoUrl", "Video URL"],
+    ["captionsUrl", "Captions URL"],
+    ["sessionUrl", "Director run URL"],
+  ]) {
+    const raw = input[field];
+    if (raw !== undefined && raw !== null && String(raw).trim() !== "" && !sanitizeHttpsUrl(String(raw))) {
+      throw new Error(`${label} must be a valid https:// URL.`);
+    }
+  }
+
+  if (
+    input.thumbnailDataUrl !== undefined &&
+    input.thumbnailDataUrl !== null &&
+    String(input.thumbnailDataUrl).trim() !== "" &&
+    !sanitizeThumbnailDataUrl(String(input.thumbnailDataUrl))
+  ) {
+    throw new Error("Thumbnail must be a PNG, JPEG, or WebP base64 data URL under 450KB.");
+  }
+
+  const now = new Date().toISOString();
+  const rawAge = cleanSingleLine(input.ageBand || existing?.ageBand || "0-12m", 20).toLowerCase();
+  const ageBand = ALLOWED_EDITORIAL_AGE_BANDS.has(rawAge) ? rawAge : "0-12m";
+  const rawContentType = cleanSingleLine(
+    input.contentType || existing?.contentType || "story-film",
+    40
+  ).toLowerCase();
+  const contentType = ALLOWED_EDITORIAL_CONTENT_TYPES.has(rawContentType)
+    ? rawContentType
+    : "other";
+  const rawQualityScore = Number(input.qualityScore ?? existing?.qualityScore);
+  const qualityScore =
+    Number.isInteger(rawQualityScore) && rawQualityScore >= 0 && rawQualityScore <= 100
+      ? rawQualityScore
+      : null;
+  const rawStatus = cleanSingleLine(input.status || "", 24).toLowerCase();
+  const status = ALLOWED_EDITORIAL_STATUSES.has(rawStatus)
+    ? rawStatus
+    : existing?.status && ALLOWED_EDITORIAL_STATUSES.has(existing.status)
+      ? existing.status
+      : "inbox";
+
+  const thumbnailDataUrl =
+    input.thumbnailDataUrl !== undefined
+      ? sanitizeThumbnailDataUrl(String(input.thumbnailDataUrl || ""))
+      : existing?.thumbnailDataUrl || "";
+
+  return {
+    id: requestedId || existing?.id || `ed-${randomUUID().slice(0, 12)}`,
+    title,
+    seriesTitle: cleanSingleLine(input.seriesTitle ?? existing?.seriesTitle ?? "Storybox Originals", 100) || "Storybox Originals",
+    episodeCode: cleanSingleLine(input.episodeCode ?? existing?.episodeCode ?? "", 40),
+    hook: cleanSingleLine(input.hook ?? existing?.hook ?? "", 280),
+    synopsis: cleanMultiLine(input.synopsis ?? existing?.synopsis ?? "", 2400),
+    contentType,
+    ageBand,
+    learningGoal: cleanSingleLine(input.learningGoal ?? existing?.learningGoal ?? "", 240),
+    qualityScore,
+    runtimeLabel: cleanSingleLine(input.runtimeLabel ?? existing?.runtimeLabel ?? "", 32),
+    estimatedCostUsd: cleanSingleLine(input.estimatedCostUsd ?? existing?.estimatedCostUsd ?? "", 32),
+    directorNote: cleanMultiLine(input.directorNote ?? existing?.directorNote ?? "", 1200),
+    thumbnailDataUrl,
+    videoUrl:
+      input.videoUrl !== undefined
+        ? sanitizeHttpsUrl(String(input.videoUrl || ""))
+        : existing?.videoUrl || "",
+    captionsUrl:
+      input.captionsUrl !== undefined
+        ? sanitizeHttpsUrl(String(input.captionsUrl || ""))
+        : existing?.captionsUrl || "",
+    sessionUrl:
+      input.sessionUrl !== undefined
+        ? sanitizeHttpsUrl(String(input.sessionUrl || ""))
+        : existing?.sessionUrl || "",
+    youtubeTitle: cleanSingleLine(input.youtubeTitle ?? existing?.youtubeTitle ?? "", 120),
+    youtubeDescription: cleanMultiLine(input.youtubeDescription ?? existing?.youtubeDescription ?? "", 2000),
+    chaptersText: cleanMultiLine(input.chaptersText ?? existing?.chaptersText ?? "", 1200),
+    source: cleanSingleLine(input.source ?? existing?.source ?? "Storybox Director", 80) || "Storybox Director",
+    status,
+    rating: existing?.rating ?? null,
+    editorNote: existing?.editorNote || "",
+    createdAt: existing?.createdAt || now,
+    updatedAt: now,
+    reviewedAt: existing?.reviewedAt || null,
+  };
+}
+
+export function sanitizeEditorialPatch(input, existing) {
+  if (!existing || typeof existing !== "object") {
+    throw new Error("Editorial inbox item not found.");
+  }
+  if (!input || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error("A JSON update payload is required.");
+  }
+  let status = existing.status;
+  if (input.status !== undefined) {
+    const candidate = cleanSingleLine(String(input.status), 24).toLowerCase();
+    if (!ALLOWED_EDITORIAL_STATUSES.has(candidate)) {
+      throw new Error("Invalid editorial status.");
+    }
+    status = candidate;
+  }
+
+  let rating = existing.rating ?? null;
+  if (input.rating !== undefined) {
+    if (input.rating === null || input.rating === "") {
+      rating = null;
+    } else {
+      const parsed = Number(input.rating);
+      if (!Number.isInteger(parsed) || parsed < 1 || parsed > 5) {
+        throw new Error("Rating must be an integer between 1 and 5.");
+      }
+      rating = parsed;
+    }
+  }
+
+  const editorNote =
+    input.editorNote !== undefined
+      ? cleanMultiLine(String(input.editorNote || ""), 1200)
+      : existing.editorNote || "";
+
+  const now = new Date().toISOString();
+  return {
+    ...existing,
+    status,
+    rating,
+    editorNote,
+    updatedAt: now,
+    reviewedAt: now,
+  };
+}
+
+function getEditorialStore(overrideStore) {
+  return overrideStore || getStore(EDITORIAL_STORE);
+}
+
+async function readIndex(store) {
+  const raw = await store.get(INDEX_KEY, { type: "json" }).catch(() => null);
+  return Array.isArray(raw) ? raw.filter((id) => typeof id === "string" && sanitizeEditorialId(id)) : [];
+}
+
+async function writeIndex(store, ids) {
+  const unique = [];
+  const seen = new Set();
+  for (const id of ids) {
+    const safe = sanitizeEditorialId(id);
+    if (safe && !seen.has(safe)) {
+      seen.add(safe);
+      unique.push(safe);
+    }
+    if (unique.length >= MAX_INBOX_ITEMS) break;
+  }
+  await store.setJSON(INDEX_KEY, unique);
+  return unique;
+}
+
+export async function listEditorialInboxItems({ status = "all", store: overrideStore } = {}) {
+  const store = getEditorialStore(overrideStore);
+  const ids = await readIndex(store);
+  const loaded = await Promise.all(
+    ids.map((id) => store.get(`item/${id}`, { type: "json" }).catch(() => null))
+  );
+  const allItems = loaded
+    .filter((item) => item && typeof item === "object" && sanitizeEditorialId(item.id))
+    .sort((a, b) => String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || "")));
+
+  const counts = computeEditorialCounts(allItems);
+  const normalizedFilter = cleanSingleLine(String(status || "all"), 24).toLowerCase();
+  const items =
+    normalizedFilter && normalizedFilter !== "all" && ALLOWED_EDITORIAL_STATUSES.has(normalizedFilter)
+      ? allItems.filter((item) => item.status === normalizedFilter)
+      : allItems;
+
+  return { items, counts, total: allItems.length };
+}
+
+export async function upsertEditorialInboxItem(payload, { store: overrideStore } = {}) {
+  const store = getEditorialStore(overrideStore);
+  const requestedId = sanitizeEditorialId(payload?.id || "");
+  const existing = requestedId
+    ? await store.get(`item/${requestedId}`, { type: "json" }).catch(() => null)
+    : null;
+  const item = sanitizeEditorialSubmission(payload, existing);
+  await store.setJSON(`item/${item.id}`, item);
+  const ids = await readIndex(store);
+  await writeIndex(store, [item.id, ...ids]);
+  const { counts } = await listEditorialInboxItems({ store });
+  return { item, counts, created: !existing };
+}
+
+export async function updateEditorialInboxItem(id, patch, { store: overrideStore } = {}) {
+  const safeId = sanitizeEditorialId(id);
+  if (!safeId) throw new Error("A valid editorial item id is required.");
+  const store = getEditorialStore(overrideStore);
+  const existing = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
+  if (!existing) return null;
+  const updated = sanitizeEditorialPatch(patch, existing);
+  await store.setJSON(`item/${safeId}`, updated);
+  const { counts } = await listEditorialInboxItems({ store });
+  return { item: updated, counts };
+}
+
+export async function deleteEditorialInboxItem(id, { store: overrideStore } = {}) {
+  const safeId = sanitizeEditorialId(id);
+  if (!safeId) throw new Error("A valid editorial item id is required.");
+  const store = getEditorialStore(overrideStore);
+  const existing = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
+  if (!existing) return null;
+  await store.delete(`item/${safeId}`);
+  const ids = await readIndex(store);
+  await writeIndex(store, ids.filter((entry) => entry !== safeId));
+  const { counts } = await listEditorialInboxItems({ store });
+  return { deleted: safeId, counts };
+}

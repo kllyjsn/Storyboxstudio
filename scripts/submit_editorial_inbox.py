@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Submit a finished Storybox Director episode package to the Admin Editorial Inbox.
+
+Usage:
+  STORYBOX_DIRECTOR_INBOX_TOKEN=... python3 scripts/submit_editorial_inbox.py \
+    --title "The Red Paper Boat of Willow Creek" \
+    --series "Pippa & Bramble" \
+    --episode-code "S01E01" \
+    --hook "Pippa folds a bright red paper boat and guides a lost hedgehog family home." \
+    --runtime "10:12" \
+    --thumbnail ./factory/output/ep01/thumbnail.jpg \
+    --video-url "https://..."
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+DEFAULT_ENDPOINT = "https://storybox-studio.netlify.app/api/editorial-inbox"
+MAX_THUMBNAIL_BYTES = 320_000
+
+
+def load_thumbnail_data_url(path_str: str) -> str:
+    if not path_str:
+        return ""
+    path = Path(path_str)
+    if not path.is_file():
+        raise FileNotFoundError(f"Thumbnail file not found: {path}")
+    raw = path.read_bytes()
+    ext = path.suffix.lower()
+    mime = {
+        ".jpg": "image/jpeg",
+        ".jpeg": "image/jpeg",
+        ".png": "image/png",
+        ".webp": "image/webp",
+    }.get(ext)
+    if not mime:
+        raise ValueError("Thumbnail must be .jpg, .jpeg, .png, or .webp")
+    if len(raw) > MAX_THUMBNAIL_BYTES:
+        raise ValueError(
+            f"Thumbnail is {len(raw)} bytes (max {MAX_THUMBNAIL_BYTES} bytes). "
+            "Compress to a <=320KB JPEG/WebP before submitting."
+        )
+    encoded = base64.b64encode(raw).decode("ascii")
+    return f"data:{mime};base64,{encoded}"
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Submit a Storybox Director episode to the Editorial Inbox.")
+    parser.add_argument("--endpoint", default=os.environ.get("STORYBOX_EDITORIAL_INBOX_URL", DEFAULT_ENDPOINT))
+    parser.add_argument("--id", default="", help="Optional stable episode id for upsert (e.g. ep01-red-paper-boat)")
+    parser.add_argument("--title", required=True)
+    parser.add_argument("--series", default="Storybox Originals")
+    parser.add_argument("--episode-code", default="")
+    parser.add_argument("--hook", default="")
+    parser.add_argument("--synopsis", default="")
+    parser.add_argument("--age-band", default="6-7")
+    parser.add_argument("--runtime", default="")
+    parser.add_argument("--cost", default="")
+    parser.add_argument("--director-note", default="")
+    parser.add_argument("--thumbnail", default="", help="Local JPEG/PNG/WebP thumbnail path (<=320KB)")
+    parser.add_argument("--video-url", default="")
+    parser.add_argument("--captions-url", default="")
+    parser.add_argument("--session-url", default="")
+    parser.add_argument("--youtube-title", default="")
+    parser.add_argument("--youtube-description", default="")
+    parser.add_argument("--chapters-file", default="", help="Optional text file with YouTube chapter timestamps")
+    args = parser.parse_args()
+
+    token = os.environ.get("STORYBOX_DIRECTOR_INBOX_TOKEN", "").strip()
+    if not token:
+        print("Error: STORYBOX_DIRECTOR_INBOX_TOKEN environment variable is required.", file=sys.stderr)
+        return 1
+
+    chapters_text = ""
+    if args.chapters_file:
+        chapters_text = Path(args.chapters_file).read_text(encoding="utf-8")
+
+    payload = {
+        "title": args.title,
+        "seriesTitle": args.series,
+        "episodeCode": args.episode_code,
+        "hook": args.hook,
+        "synopsis": args.synopsis,
+        "ageBand": args.age_band,
+        "runtimeLabel": args.runtime,
+        "estimatedCostUsd": args.cost,
+        "directorNote": args.director_note,
+        "thumbnailDataUrl": load_thumbnail_data_url(args.thumbnail) if args.thumbnail else "",
+        "videoUrl": args.video_url,
+        "captionsUrl": args.captions_url,
+        "sessionUrl": args.session_url,
+        "youtubeTitle": args.youtube_title,
+        "youtubeDescription": args.youtube_description,
+        "chaptersText": chapters_text,
+        "source": "Storybox Director",
+    }
+    if args.id:
+        payload["id"] = args.id
+
+    req = urllib.request.Request(
+        args.endpoint,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = resp.read().decode("utf-8")
+            print(body)
+            return 0
+    except urllib.error.HTTPError as err:
+        detail = err.read().decode("utf-8", errors="replace")
+        print(f"HTTP {err.code}: {detail}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
