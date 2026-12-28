@@ -1221,6 +1221,7 @@ function saveStory(story) {
       state.cloudStories.has(evictedStory.id) ||
       state.cloudStoryIds.has(evictedStory.id);
     if (!isSyncedCloudStory) {
+      saveLocalPdfDedication(evictedStory.id, "");
       const familyApi = getFamilyVoiceApi();
       if (familyApi) {
         familyApi.deleteFamilyVoice(evictedStory.id).catch(() => {});
@@ -4427,9 +4428,143 @@ function stopReadAlongNoAudioTimer() {
   }
 }
 
+const PDF_DEDICATION_STORAGE_PREFIX = "storybox-pdf-dedication-v1:";
 let pdfReadyState = null;
+let pdfDedicationDebounceTimer = null;
+let pdfRenderSeq = 0;
+
+function loadLocalPdfDedication(storyId) {
+  if (!storyId) return "";
+  try {
+    return localStorage.getItem(`${PDF_DEDICATION_STORAGE_PREFIX}${storyId}`) || "";
+  } catch {
+    return "";
+  }
+}
+
+function saveLocalPdfDedication(storyId, value) {
+  if (!storyId) return;
+  try {
+    const key = `${PDF_DEDICATION_STORAGE_PREFIX}${storyId}`;
+    if (value) localStorage.setItem(key, value);
+    else localStorage.removeItem(key);
+  } catch {
+    // Ignore storage errors (private browsing / quota).
+  }
+}
+
+function updatePdfFormatUi(format, dedication) {
+  const reader = globalThis.StoryboxBookReader;
+  const spec = reader?.getPdfFormatSpec ? reader.getPdfFormatSpec(format) : { id: "letter" };
+  const cleanDedication = reader?.sanitizePdfDedication ? reader.sanitizePdfDedication(dedication) : String(dedication || "").trim();
+  const letterBtn = $("#pdf-format-letter");
+  const squareBtn = $("#pdf-format-square");
+  const noteEl = $("#pdf-format-note");
+  if (letterBtn) letterBtn.setAttribute("aria-pressed", String(spec.id === "letter"));
+  if (squareBtn) squareBtn.setAttribute("aria-pressed", String(spec.id === "keepsake-square"));
+  if (noteEl) {
+    if (spec.id === "keepsake-square") {
+      noteEl.textContent =
+        '8.25×8.25" print-ready PDF (8×8" trim + 0.125" bleed, 2475×2475 px page canvas) with a Dedication page right after the cover.';
+    } else if (cleanDedication) {
+      noteEl.textContent = '8.5×11" Letter PDF with your Dedication page right after the cover.';
+    } else {
+      noteEl.textContent = '8.5×11" Letter PDF for home printing or AirPrint.';
+    }
+  }
+}
+
+function setPdfReadyActionsBusy(busy) {
+  const downloadLink = $("#pdf-ready-download");
+  const shareBtn = $("#pdf-ready-share");
+  const printBtn = $("#pdf-ready-print");
+  if (downloadLink) {
+    downloadLink.classList.toggle("is-busy", busy);
+    downloadLink.setAttribute("aria-disabled", String(Boolean(busy)));
+  }
+  if (shareBtn) shareBtn.disabled = Boolean(busy);
+  if (printBtn) printBtn.disabled = Boolean(busy);
+}
+
+function applyReadyPdfBlob(pdfBlob, { filename, format }) {
+  if (!pdfReadyState) return false;
+  const oldUrl = pdfReadyState.url;
+  const pdfUrl = URL.createObjectURL(pdfBlob);
+  const pdfFile = typeof File === "function" ? new File([pdfBlob], filename, { type: "application/pdf" }) : null;
+  pdfReadyState.url = pdfUrl;
+  pdfReadyState.file = pdfFile;
+  pdfReadyState.filename = filename;
+  pdfReadyState.format = format;
+  if (oldUrl) URL.revokeObjectURL(oldUrl);
+
+  const downloadLink = $("#pdf-ready-download");
+  const shareBtn = $("#pdf-ready-share");
+  if (downloadLink) {
+    downloadLink.href = pdfUrl;
+    downloadLink.download = filename;
+  }
+  const canShareFile =
+    Boolean(pdfFile) &&
+    typeof navigator !== "undefined" &&
+    typeof navigator.share === "function" &&
+    (typeof navigator.canShare !== "function" || navigator.canShare({ files: [pdfFile] }));
+  if (shareBtn) shareBtn.classList.toggle("hidden", !canShareFile);
+  return canShareFile;
+}
+
+async function regenerateReadyPdf({ format, dedication } = {}) {
+  const reader = globalThis.StoryboxBookReader;
+  if (!pdfReadyState || !reader) return;
+  const stateRef = pdfReadyState;
+  const prevFormat = stateRef.format;
+  const prevDedication = stateRef.dedication;
+  const spec = reader.getPdfFormatSpec(format ?? stateRef.pendingFormat ?? stateRef.format);
+  const cleanDedication = reader.sanitizePdfDedication(dedication ?? stateRef.dedication);
+  stateRef.pendingFormat = spec.id;
+  saveLocalPdfDedication(stateRef.story?.id, cleanDedication);
+  updatePdfFormatUi(spec.id, cleanDedication);
+
+  const token = ++pdfRenderSeq;
+  stateRef.renderToken = token;
+  const statusEl = $("#pdf-ready-status");
+  setPdfReadyActionsBusy(true);
+  setStatus(statusEl, `Updating ${spec.shortLabel} PDF…`, true);
+  try {
+    const pdfBlob = await reader.renderStorybookPdfBlob(
+      stateRef.story,
+      stateRef.spreads,
+      stateRef.dataUrls,
+      { format: spec.id, dedication: cleanDedication }
+    );
+    if (pdfReadyState !== stateRef || stateRef.renderToken !== token) return;
+    stateRef.format = spec.id;
+    stateRef.pendingFormat = spec.id;
+    stateRef.dedication = cleanDedication;
+    const filename = `${stateRef.slug}-${spec.filenameSuffix}.pdf`;
+    applyReadyPdfBlob(pdfBlob, { filename, format: spec.id });
+    setPdfReadyActionsBusy(false);
+    setStatus(statusEl, `Ready: ${spec.label} PDF updated.`);
+  } catch (err) {
+    if (pdfReadyState !== stateRef || stateRef.renderToken !== token) return;
+    stateRef.pendingFormat = prevFormat;
+    const prevSpec = reader.getPdfFormatSpec(prevFormat);
+    const dedicationInput = $("#pdf-dedication-input");
+    if (dedicationInput) dedicationInput.value = prevDedication;
+    saveLocalPdfDedication(stateRef.story?.id, prevDedication);
+    updatePdfFormatUi(prevFormat, prevDedication);
+    setPdfReadyActionsBusy(false);
+    setStatus(
+      statusEl,
+      `${err?.message || "Could not update PDF."} Kept your ready ${prevSpec.shortLabel} PDF.`
+    );
+  }
+}
 
 function closePdfReadyModal() {
+  if (pdfDedicationDebounceTimer) {
+    window.clearTimeout(pdfDedicationDebounceTimer);
+    pdfDedicationDebounceTimer = null;
+  }
   const modal = $("#pdf-ready-modal");
   if (modal) modal.classList.add("hidden");
   if (pdfReadyState?.url) {
@@ -4437,6 +4572,7 @@ function closePdfReadyModal() {
   }
   const trigger = pdfReadyState?.trigger || null;
   pdfReadyState = null;
+  setPdfReadyActionsBusy(false);
   trigger?.focus?.();
 }
 
@@ -4453,7 +4589,7 @@ document.addEventListener("keydown", (event) => {
   }
   if (event.key === "Tab") {
     const focusable = [
-      ...$$("#pdf-ready-modal button, #pdf-ready-modal a[href]"),
+      ...$$("#pdf-ready-modal button, #pdf-ready-modal a[href], #pdf-ready-modal input"),
     ].filter((el) => !el.disabled && !el.classList.contains("hidden") && el.offsetParent !== null);
     if (!focusable.length) return;
     const first = focusable[0];
@@ -4467,6 +4603,50 @@ document.addEventListener("keydown", (event) => {
       event.stopImmediatePropagation();
       first.focus();
     }
+  }
+});
+$$("#pdf-ready-modal [data-pdf-format]").forEach((btn) => {
+  btn.addEventListener("click", () => {
+    if (!pdfReadyState) return;
+    if (pdfDedicationDebounceTimer) {
+      window.clearTimeout(pdfDedicationDebounceTimer);
+      pdfDedicationDebounceTimer = null;
+    }
+    const nextFormat = btn.dataset.pdfFormat || "letter";
+    const dedicationVal = $("#pdf-dedication-input")?.value ?? pdfReadyState.dedication;
+    const activeFormat = pdfReadyState.pendingFormat ?? pdfReadyState.format;
+    if (nextFormat === activeFormat && dedicationVal === pdfReadyState.dedication) return;
+    regenerateReadyPdf({ format: nextFormat, dedication: dedicationVal });
+  });
+});
+$("#pdf-dedication-input")?.addEventListener("input", (event) => {
+  if (!pdfReadyState) return;
+  const raw = event.currentTarget.value;
+  const reader = globalThis.StoryboxBookReader;
+  const clean = reader?.sanitizePdfDedication ? reader.sanitizePdfDedication(raw) : String(raw || "").trim();
+  saveLocalPdfDedication(pdfReadyState.story?.id, clean);
+  updatePdfFormatUi(pdfReadyState.pendingFormat ?? pdfReadyState.format, clean);
+  pdfReadyState.renderToken = ++pdfRenderSeq;
+  setPdfReadyActionsBusy(true);
+  setStatus($("#pdf-ready-status"), "Updating PDF with your dedication…", true);
+  if (pdfDedicationDebounceTimer) window.clearTimeout(pdfDedicationDebounceTimer);
+  pdfDedicationDebounceTimer = window.setTimeout(() => {
+    pdfDedicationDebounceTimer = null;
+    regenerateReadyPdf({ dedication: raw });
+  }, 320);
+});
+$("#pdf-dedication-input")?.addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || !pdfReadyState) return;
+  event.preventDefault();
+  if (pdfDedicationDebounceTimer) {
+    window.clearTimeout(pdfDedicationDebounceTimer);
+    pdfDedicationDebounceTimer = null;
+  }
+  regenerateReadyPdf({ dedication: event.currentTarget.value });
+});
+$("#pdf-ready-download")?.addEventListener("click", (event) => {
+  if (event.currentTarget.getAttribute("aria-disabled") === "true") {
+    event.preventDefault();
   }
 });
 $("#pdf-ready-print")?.addEventListener("click", () => {
@@ -4551,39 +4731,50 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
     }
 
     const slug = (story.title || "storybox-book").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "storybox-book";
-    const filename = `${slug}-picture-book.pdf`;
-    const pdfBlob = await reader.renderStorybookPdfBlob(story, spreads, dataUrls);
-    const pdfUrl = URL.createObjectURL(pdfBlob);
-    const pdfFile = typeof File === "function" ? new File([pdfBlob], filename, { type: "application/pdf" }) : null;
+    const initialFormat = "letter";
+    const initialSpec = reader.getPdfFormatSpec(initialFormat);
+    const initialDedication = reader.sanitizePdfDedication(loadLocalPdfDedication(story.id));
+    const filename = `${slug}-${initialSpec.filenameSuffix}.pdf`;
+    const pdfBlob = await reader.renderStorybookPdfBlob(story, spreads, dataUrls, {
+      format: initialFormat,
+      dedication: initialDedication,
+    });
 
+    if (pdfDedicationDebounceTimer) {
+      window.clearTimeout(pdfDedicationDebounceTimer);
+      pdfDedicationDebounceTimer = null;
+    }
     if (pdfReadyState?.url) URL.revokeObjectURL(pdfReadyState.url);
     pdfReadyState = {
-      url: pdfUrl,
-      file: pdfFile,
+      url: "",
+      file: null,
       filename,
+      slug,
+      format: initialFormat,
+      pendingFormat: initialFormat,
+      dedication: initialDedication,
+      story,
+      spreads,
+      dataUrls,
+      renderToken: ++pdfRenderSeq,
       title: `${story.title || "Storybox Story"} — Picture Book`,
       trigger: buttonEl || document.activeElement,
     };
+    const canShareFile = applyReadyPdfBlob(pdfBlob, { filename, format: initialFormat });
 
     const modal = $("#pdf-ready-modal");
     const downloadLink = $("#pdf-ready-download");
     const shareBtn = $("#pdf-ready-share");
     const detailEl = $("#pdf-ready-detail");
     const modalTitle = $("#pdf-ready-title");
+    const dedicationInput = $("#pdf-dedication-input");
     if (modalTitle) modalTitle.textContent = `${story.title || "Your picture book"} (PDF)`;
     if (detailEl) {
       detailEl.textContent = `Your keepsake picture book PDF is ready.${missingArtNote}`;
     }
-    if (downloadLink) {
-      downloadLink.href = pdfUrl;
-      downloadLink.download = filename;
-    }
-    const canShareFile =
-      Boolean(pdfFile) &&
-      typeof navigator !== "undefined" &&
-      typeof navigator.share === "function" &&
-      (typeof navigator.canShare !== "function" || navigator.canShare({ files: [pdfFile] }));
-    if (shareBtn) shareBtn.classList.toggle("hidden", !canShareFile);
+    if (dedicationInput) dedicationInput.value = initialDedication;
+    updatePdfFormatUi(initialFormat, initialDedication);
+    setPdfReadyActionsBusy(false);
     setStatus($("#pdf-ready-status"), "");
     if (modal) {
       modal.classList.remove("hidden");
@@ -5253,7 +5444,7 @@ $("#storybook-modal").addEventListener("click", (event) => {
   if (event.target === event.currentTarget) closeStorybookModal();
 });
 document.addEventListener("keydown", (event) => {
-  if (!modalState) return;
+  if (!modalState || pdfReadyState) return;
   if (event.key === "Escape") {
     closeStorybookModal();
     return;
@@ -5672,6 +5863,7 @@ async function renderLibrary() {
     deleteLocalStoryAudio(button.dataset.deleteStory).catch(() => {});
     deleteLocalStoryIllustrations(button.dataset.deleteStory).catch(() => {});
     deleteLocalStoryMovieClips(button.dataset.deleteStory).catch(() => {});
+    saveLocalPdfDedication(button.dataset.deleteStory, "");
     const familyApi = getFamilyVoiceApi();
     if (familyApi) {
       familyApi.deleteFamilyVoice(button.dataset.deleteStory).catch(() => {});

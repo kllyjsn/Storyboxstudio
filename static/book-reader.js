@@ -2,6 +2,76 @@
   "use strict";
 
   const ABBREVIATIONS = /\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Mt|vs|etc)\.$/i;
+  const MAX_PDF_DEDICATION_LENGTH = 120;
+  const PDF_FORMATS = Object.freeze({
+    letter: Object.freeze({
+      id: "letter",
+      label: "Home Booklet (Letter)",
+      shortLabel: 'Letter 8.5×11"',
+      ptWidth: 612,
+      ptHeight: 792,
+      bleedPt: 0,
+      trimBox: null,
+      pageW: 1275,
+      pageH: 1650,
+      dpi: 150,
+      bleedPx: 0,
+      frameInset: 42,
+      margin: 104,
+      filenameSuffix: "picture-book",
+    }),
+    "keepsake-square": Object.freeze({
+      id: "keepsake-square",
+      label: '8×8" Keepsake Square (Print-shop bleed)',
+      shortLabel: '8×8" Keepsake Square',
+      ptWidth: 594,
+      ptHeight: 594,
+      bleedPt: 9,
+      trimBox: Object.freeze([9, 9, 585, 585]),
+      pageW: 2475,
+      pageH: 2475,
+      dpi: 300,
+      bleedPx: 38,
+      frameInset: 112,
+      margin: 210,
+      filenameSuffix: "keepsake-8x8-book",
+    }),
+  });
+
+  function getPdfFormatSpec(format) {
+    return format === "keepsake-square" ? PDF_FORMATS["keepsake-square"] : PDF_FORMATS.letter;
+  }
+
+  function sanitizePdfDedication(value) {
+    return String(value ?? "")
+      .replace(/<[^>]*>/g, "")
+      .replace(/[\u0000-\u001f\u007f]/g, " ")
+      .replace(/\s+/g, " ")
+      .trim()
+      .slice(0, MAX_PDF_DEDICATION_LENGTH);
+  }
+
+  function shouldIncludeDedicationPage({ format = "letter", dedication = "" } = {}) {
+    const spec = getPdfFormatSpec(format);
+    return spec.id === "keepsake-square" || Boolean(sanitizePdfDedication(dedication));
+  }
+
+  function computePdfPageCounts({ storyPageCount = 0, guidePageCount = 0, hasDedicationPage = false } = {}) {
+    const coverPages = 1;
+    const dedicationPages = hasDedicationPage ? 1 : 0;
+    const interiorPages = Math.max(0, Math.floor(Number(storyPageCount) || 0));
+    const backPages = Math.max(1, Math.floor(Number(guidePageCount) || 0));
+    const totalPages = coverPages + dedicationPages + interiorPages + backPages;
+    const firstStoryPageNumber = coverPages + dedicationPages + 1;
+    return {
+      coverPages,
+      dedicationPages,
+      interiorPages,
+      backPages,
+      totalPages,
+      firstStoryPageNumber,
+    };
+  }
 
   function escapeHtml(value) {
     return String(value ?? "")
@@ -252,9 +322,13 @@
       const pxH = Number(page.height) || 1650;
       const jpegBytes = page.bytes instanceof Uint8Array ? page.bytes : new Uint8Array(page.bytes || []);
 
+      const trimBoxStr =
+        Array.isArray(page.trimBox) && page.trimBox.length === 4
+          ? ` /BleedBox [0 0 ${ptW} ${ptH}] /TrimBox [${page.trimBox.map((n) => Number(n) || 0).join(" ")}]`
+          : "";
       offsets[pageObj] = offset;
       pushStr(
-        `${pageObj} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] /Resources << /XObject << /Im0 ${imageObj} 0 R >> /Font << /F1 ${fontObj} 0 R >> >> /Contents ${contentObj} 0 R >>\nendobj\n`
+        `${pageObj} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}]${trimBoxStr} /Resources << /XObject << /Im0 ${imageObj} 0 R >> /Font << /F1 ${fontObj} 0 R >> >> /Contents ${contentObj} 0 R >>\nendobj\n`
       );
 
       const textRuns = Array.isArray(page.textRuns) ? page.textRuns : [];
@@ -341,13 +415,31 @@
     paragraphs.forEach((paragraph, pIdx) => {
       const words = paragraph.split(/\s+/).filter(Boolean);
       let line = "";
+      const pushLongToken = (token) => {
+        for (const ch of Array.from(token)) {
+          const next = line + ch;
+          if (line && ctx.measureText(next).width > maxWidth) {
+            lines.push(line);
+            line = ch;
+          } else {
+            line = next;
+          }
+        }
+      };
       for (const word of words) {
         const candidate = line ? `${line} ${word}` : word;
-        if (line && ctx.measureText(candidate).width > maxWidth) {
-          lines.push(line);
-          line = word;
-        } else {
+        if (ctx.measureText(candidate).width <= maxWidth) {
           line = candidate;
+        } else {
+          if (line) {
+            lines.push(line);
+            line = "";
+          }
+          if (ctx.measureText(word).width > maxWidth) {
+            pushLongToken(word);
+          } else {
+            line = word;
+          }
         }
       }
       if (line) lines.push(line);
@@ -426,10 +518,14 @@
     });
   }
 
-  async function renderStorybookPdfBlob(story, spreads, imageSources = []) {
+  async function renderStorybookPdfBlob(story, spreads, imageSources = [], options = {}) {
     if (typeof document === "undefined") {
       throw new Error("PDF rendering requires a browser canvas.");
     }
+    const spec = getPdfFormatSpec(options?.format);
+    const isSquare = spec.id === "keepsake-square";
+    const dedication = sanitizePdfDedication(options?.dedication);
+    const hasDedicationPage = shouldIncludeDedicationPage({ format: spec.id, dedication });
     const title = String(story?.title || "Storybox Storybook");
     const summary = String(story?.summary || "");
     const minutes = Number(story?.estimated_minutes) || 5;
@@ -459,10 +555,195 @@
       });
     });
 
-    const pageW = 1275;
-    const pageH = 1650;
-    const margin = 104;
+    const pageW = spec.pageW;
+    const pageH = spec.pageH;
+    const margin = spec.margin;
     const contentW = pageW - margin * 2;
+    const L = isSquare
+      ? {
+          borderWidth: 5,
+          ruleWidth: 3,
+          eyebrowFont: "700 32px -apple-system, BlinkMacSystemFont, sans-serif",
+          eyebrowSize: 32,
+          coverEyebrowY: 300,
+          coverTitleFont: "600 88px Georgia, serif",
+          coverTitleSize: 88,
+          coverTitleY: 420,
+          coverTitleLineH: 102,
+          coverArtRatio: 0.52,
+          coverArtRadius: 36,
+          coverArtTopPad: 28,
+          coverArtBottomPad: 96,
+          coverNoArtPad: 110,
+          coverSummaryFont: "italic 42px Georgia, serif",
+          coverSummarySize: 42,
+          coverSummaryLineH: 60,
+          coverSummaryMaxY: pageH - 290,
+          coverMetaFont: "500 34px -apple-system, BlinkMacSystemFont, sans-serif",
+          coverMetaSize: 34,
+          coverMetaY: pageH - 210,
+          dedicationOrnamentFont: "400 72px Georgia, serif",
+          dedicationEyebrowFont: "700 30px -apple-system, BlinkMacSystemFont, sans-serif",
+          dedicationEyebrowSize: 30,
+          dedicationBodyFont: "italic 62px Georgia, serif",
+          dedicationBodySize: 62,
+          dedicationBodyLineH: 88,
+          dedicationSubFont: "500 30px -apple-system, BlinkMacSystemFont, sans-serif",
+          dedicationSubSize: 30,
+          chapterEyebrowY: 270,
+          chapterEyebrowFont: "700 32px -apple-system, BlinkMacSystemFont, sans-serif",
+          chapterEyebrowSize: 32,
+          headingFont: "600 62px Georgia, serif",
+          headingSize: 62,
+          headingY: 350,
+          headingLineH: 76,
+          spreadArtRatio: 0.52,
+          spreadArtRadius: 30,
+          spreadArtTopPad: 20,
+          spreadArtBottomPad: 92,
+          spreadNoArtPad: 46,
+          bodyImgSize: 46,
+          bodyImgLineH: 72,
+          bodyTextSize: 50,
+          bodyTextLineH: 78,
+          maxTextY: pageH - 290,
+          footerRuleY: pageH - 220,
+          footerTextY: pageH - 165,
+          footerFont: "500 32px -apple-system, BlinkMacSystemFont, sans-serif",
+          footerSize: 32,
+          backOrnamentFont: "400 84px Georgia, serif",
+          backOrnamentOffset: 170,
+          backTitleFont: "600 104px Georgia, serif",
+          backTitleSize: 104,
+          backTitleOffset: 30,
+          backCreditFont: "italic 44px Georgia, serif",
+          backCreditSize: 44,
+          backCreditOffset: 76,
+          guideOrnamentFont: "400 68px Georgia, serif",
+          guideOrnamentY: 270,
+          guideTitleFont: "600 90px Georgia, serif",
+          guideTitleSize: 90,
+          guideTitleY: 374,
+          guideContHeaderY: 260,
+          guideCardInset: 18,
+          guideCardTopFirst: 438,
+          guideCardTopCont: 300,
+          guideCardBottomPad: 230,
+          guideCardPadX: 68,
+          guideStartYFirst: 516,
+          guideStartYCont: 376,
+          guideMaxY: pageH - 280,
+          guideEyebrowFont: "700 30px system-ui, -apple-system, sans-serif",
+          guideEyebrowSize: 30,
+          guideEyebrowGap: 68,
+          guideSubheadFont: "600 44px Georgia, serif",
+          guideSubheadSize: 44,
+          guideSubheadGap: 60,
+          guideQFont: "400 38px Georgia, serif",
+          guideQSize: 38,
+          guideQGap: 54,
+          guideBodyFont: "400 36px Georgia, serif",
+          guideBodySize: 36,
+          guideBodyGap: 52,
+          guideSpacerSm: 12,
+          guideSpacerMd: 14,
+          guideSpacerLg: 26,
+          guideCreditFont: "italic 38px Georgia, serif",
+          guideCreditSize: 38,
+          guideCreditY: pageH - 165,
+        }
+      : {
+          borderWidth: 3,
+          ruleWidth: 2,
+          eyebrowFont: "700 22px -apple-system, BlinkMacSystemFont, sans-serif",
+          eyebrowSize: 22,
+          coverEyebrowY: 170,
+          coverTitleFont: "600 58px Georgia, serif",
+          coverTitleSize: 58,
+          coverTitleY: 260,
+          coverTitleLineH: 68,
+          coverArtRatio: 0.56,
+          coverArtRadius: 22,
+          coverArtTopPad: 20,
+          coverArtBottomPad: 80,
+          coverNoArtPad: 70,
+          coverSummaryFont: "italic 28px Georgia, serif",
+          coverSummarySize: 28,
+          coverSummaryLineH: 40,
+          coverSummaryMaxY: pageH - 170,
+          coverMetaFont: "500 24px -apple-system, BlinkMacSystemFont, sans-serif",
+          coverMetaSize: 24,
+          coverMetaY: pageH - 120,
+          dedicationOrnamentFont: "400 48px Georgia, serif",
+          dedicationEyebrowFont: "700 20px -apple-system, BlinkMacSystemFont, sans-serif",
+          dedicationEyebrowSize: 20,
+          dedicationBodyFont: "italic 40px Georgia, serif",
+          dedicationBodySize: 40,
+          dedicationBodyLineH: 58,
+          dedicationSubFont: "500 21px -apple-system, BlinkMacSystemFont, sans-serif",
+          dedicationSubSize: 21,
+          chapterEyebrowY: 136,
+          chapterEyebrowFont: "700 20px -apple-system, BlinkMacSystemFont, sans-serif",
+          chapterEyebrowSize: 20,
+          headingFont: "600 42px Georgia, serif",
+          headingSize: 42,
+          headingY: 190,
+          headingLineH: 50,
+          spreadArtRatio: 0.5625,
+          spreadArtRadius: 18,
+          spreadArtTopPad: 14,
+          spreadArtBottomPad: 74,
+          spreadNoArtPad: 28,
+          bodyImgSize: 29,
+          bodyImgLineH: 48,
+          bodyTextSize: 32,
+          bodyTextLineH: 52,
+          maxTextY: pageH - 148,
+          footerRuleY: pageH - 108,
+          footerTextY: pageH - 72,
+          footerFont: "500 21px -apple-system, BlinkMacSystemFont, sans-serif",
+          footerSize: 21,
+          backOrnamentFont: "400 54px Georgia, serif",
+          backOrnamentOffset: 120,
+          backTitleFont: "600 68px Georgia, serif",
+          backTitleSize: 68,
+          backTitleOffset: 20,
+          backCreditFont: "italic 30px Georgia, serif",
+          backCreditSize: 30,
+          backCreditOffset: 52,
+          guideOrnamentFont: "400 44px Georgia, serif",
+          guideOrnamentY: 165,
+          guideTitleFont: "600 60px Georgia, serif",
+          guideTitleSize: 60,
+          guideTitleY: 238,
+          guideContHeaderY: 130,
+          guideCardInset: 12,
+          guideCardTopFirst: 286,
+          guideCardTopCont: 152,
+          guideCardBottomPad: 134,
+          guideCardPadX: 42,
+          guideStartYFirst: 336,
+          guideStartYCont: 200,
+          guideMaxY: pageH - 165,
+          guideEyebrowFont: "700 20px system-ui, -apple-system, sans-serif",
+          guideEyebrowSize: 20,
+          guideEyebrowGap: 44,
+          guideSubheadFont: "600 28px Georgia, serif",
+          guideSubheadSize: 28,
+          guideSubheadGap: 38,
+          guideQFont: "400 24px Georgia, serif",
+          guideQSize: 24,
+          guideQGap: 34,
+          guideBodyFont: "400 23px Georgia, serif",
+          guideBodySize: 23,
+          guideBodyGap: 33,
+          guideSpacerSm: 6,
+          guideSpacerMd: 8,
+          guideSpacerLg: 16,
+          guideCreditFont: "italic 25px Georgia, serif",
+          guideCreditSize: 25,
+          guideCreditY: pageH - 86,
+        };
     const canvas = document.createElement("canvas");
     canvas.width = pageW;
     canvas.height = pageH;
@@ -473,19 +754,20 @@
     const finalInteriorPages = [];
     for (const page of interiorPages) {
       const hasImg = Boolean(page.imgSrc);
-      ctx.font = "600 42px Georgia, serif";
+      ctx.font = L.headingFont;
       const headingLines = wrapCanvasText(ctx, page.heading, contentW);
-      const headingHeight = headingLines.length * 50;
-      const artHeight = hasImg ? Math.round(contentW * 0.5625) + 88 : 28;
-      const fontSize = hasImg ? 29 : 32;
-      const lineHeight = hasImg ? 48 : 52;
+      const headingHeight = headingLines.length * L.headingLineH;
+      const artHeight = hasImg
+        ? Math.round(contentW * L.spreadArtRatio) + L.spreadArtTopPad + L.spreadArtBottomPad
+        : L.spreadNoArtPad;
+      const fontSize = hasImg ? L.bodyImgSize : L.bodyTextSize;
+      const lineHeight = hasImg ? L.bodyImgLineH : L.bodyTextLineH;
       ctx.font = `400 ${fontSize}px Georgia, serif`;
       const allLines = wrapCanvasText(ctx, page.text, contentW);
-      const maxTextY = pageH - 148;
-      const firstStartY = 190 + headingHeight + artHeight;
-      const firstCapacity = Math.max(2, Math.floor((maxTextY - firstStartY) / lineHeight));
-      const contStartY = 190 + 50 + 28;
-      const contCapacity = Math.max(4, Math.floor((maxTextY - contStartY) / 52));
+      const firstStartY = L.headingY + headingHeight + artHeight;
+      const firstCapacity = Math.max(2, Math.floor((L.maxTextY - firstStartY) / lineHeight));
+      const contStartY = L.headingY + L.headingLineH + L.spreadNoArtPad;
+      const contCapacity = Math.max(4, Math.floor((L.maxTextY - contStartY) / L.bodyTextLineH));
       let offset = 0;
       let part = 0;
       while (offset < allLines.length || part === 0) {
@@ -519,81 +801,81 @@
     const handsOn = typeof lg?.hands_on_activity === "string" ? lg.hands_on_activity.trim() : "";
     const hasGuide = wonderQuestions.length > 0 || storyWords.length > 0 || Boolean(handsOn);
 
-    const cardX = margin + 12;
-    const cardW = pageW - (margin + 12) * 2;
-    const textX = cardX + 42;
-    const textW = cardW - 84;
+    const cardX = margin + L.guideCardInset;
+    const cardW = pageW - (margin + L.guideCardInset) * 2;
+    const textX = cardX + L.guideCardPadX;
+    const textW = cardW - L.guideCardPadX * 2;
     const guideItems = [];
     if (hasGuide) {
       guideItems.push({
         text: "AFTER THE STORY · TALK & WONDER TOGETHER",
-        font: "700 20px system-ui, -apple-system, sans-serif",
+        font: L.guideEyebrowFont,
         color: "#a85a3b",
-        fontSize: 20,
-        lineGap: 44,
+        fontSize: L.guideEyebrowSize,
+        lineGap: L.guideEyebrowGap,
       });
       if (wonderQuestions.length) {
         guideItems.push({
           text: "See, Think & Wonder",
-          font: "600 28px Georgia, serif",
+          font: L.guideSubheadFont,
           color: "#2d251e",
-          fontSize: 28,
-          lineGap: 38,
+          fontSize: L.guideSubheadSize,
+          lineGap: L.guideSubheadGap,
         });
         wonderQuestions.forEach((q) => {
-          ctx.font = "400 24px Georgia, serif";
+          ctx.font = L.guideQFont;
           wrapCanvasText(ctx, `• ${q}`, textW).forEach((line) => {
             guideItems.push({
               text: line,
-              font: "400 24px Georgia, serif",
+              font: L.guideQFont,
               color: "#3d332a",
-              fontSize: 24,
-              lineGap: 34,
+              fontSize: L.guideQSize,
+              lineGap: L.guideQGap,
             });
           });
-          guideItems.push({ spacer: 8 });
+          guideItems.push({ spacer: L.guideSpacerMd });
         });
-        guideItems.push({ spacer: 16 });
+        guideItems.push({ spacer: L.guideSpacerLg });
       }
       if (storyWords.length) {
         guideItems.push({
           text: "Story Words to Notice",
-          font: "600 28px Georgia, serif",
+          font: L.guideSubheadFont,
           color: "#2d251e",
-          fontSize: 28,
-          lineGap: 38,
+          fontSize: L.guideSubheadSize,
+          lineGap: L.guideSubheadGap,
         });
         storyWords.forEach(({ word, meaning }) => {
-          ctx.font = "400 23px Georgia, serif";
+          ctx.font = L.guideBodyFont;
           wrapCanvasText(ctx, `${word} — ${meaning}`, textW).forEach((line) => {
             guideItems.push({
               text: line,
-              font: "400 23px Georgia, serif",
+              font: L.guideBodyFont,
               color: "#3d332a",
-              fontSize: 23,
-              lineGap: 33,
+              fontSize: L.guideBodySize,
+              lineGap: L.guideBodyGap,
             });
           });
-          guideItems.push({ spacer: 6 });
+          guideItems.push({ spacer: L.guideSpacerSm });
         });
-        guideItems.push({ spacer: 16 });
+        guideItems.push({ spacer: L.guideSpacerLg });
       }
       if (handsOn) {
         guideItems.push({
           text: "2-Minute Hands-On Moment",
-          font: "600 28px Georgia, serif",
+          font: L.guideSubheadFont,
           color: "#2d251e",
-          fontSize: 28,
-          lineGap: 38,
+          fontSize: L.guideSubheadSize,
+          lineGap: L.guideSubheadGap,
         });
-        ctx.font = "400 23px Georgia, serif";
+        ctx.font = L.guideBodyFont;
         wrapCanvasText(ctx, handsOn, textW).forEach((line) => {
           guideItems.push({
             text: line,
-            font: "400 23px Georgia, serif",
+            font: L.guideBodyFont,
             color: "#3d332a",
-            fontSize: 23,
-            lineGap: 33,
+            fontSize: L.guideBodySize,
+            lineGap: L.guideBodyGap,
           });
         });
       }
@@ -602,19 +884,18 @@
     const guidePages = [];
     if (hasGuide) {
       let pageIdx = 0;
-      let cursorY = 336;
+      let cursorY = L.guideStartYFirst;
       let currentLines = [];
-      const maxY = pageH - 165;
       for (const item of guideItems) {
         if (item.spacer) {
           cursorY += item.spacer;
           continue;
         }
-        if (cursorY + item.lineGap > maxY && currentLines.length > 0) {
+        if (cursorY + item.lineGap > L.guideMaxY && currentLines.length > 0) {
           guidePages.push(currentLines);
           pageIdx += 1;
           currentLines = [];
-          cursorY = 200;
+          cursorY = L.guideStartYCont;
         }
         currentLines.push({ ...item, y: cursorY });
         cursorY += item.lineGap;
@@ -624,17 +905,33 @@
       }
     }
 
-    const totalPages = finalInteriorPages.length + 1 + (hasGuide ? guidePages.length : 1);
+    const { totalPages, firstStoryPageNumber } = computePdfPageCounts({
+      storyPageCount: finalInteriorPages.length,
+      guidePageCount: hasGuide ? guidePages.length : 1,
+      hasDedicationPage,
+    });
 
     const paintPageBase = () => {
       ctx.fillStyle = "#fbf7ef";
       ctx.fillRect(0, 0, pageW, pageH);
       ctx.strokeStyle = "#e6dccb";
-      ctx.lineWidth = 3;
-      ctx.strokeRect(42, 42, pageW - 84, pageH - 84);
+      ctx.lineWidth = L.borderWidth;
+      ctx.strokeRect(spec.frameInset, spec.frameInset, pageW - spec.frameInset * 2, pageH - spec.frameInset * 2);
     };
 
     const jpegPages = [];
+    const pushPage = async (textRuns, accessibleText) => {
+      jpegPages.push({
+        bytes: await canvasToJpegBytes(canvas),
+        width: pageW,
+        height: pageH,
+        ptWidth: spec.ptWidth,
+        ptHeight: spec.ptHeight,
+        trimBox: spec.trimBox,
+        textRuns,
+        accessibleText,
+      });
+    };
     const centeredTextRun = (text, y, fontSize) => ({
       text,
       x: pageW / 2 - ctx.measureText(text).width / 2,
@@ -647,58 +944,112 @@
     const coverTextRuns = [];
     ctx.textAlign = "center";
     ctx.fillStyle = "#a85a3b";
-    ctx.font = "700 22px -apple-system, BlinkMacSystemFont, sans-serif";
-    ctx.fillText("STORYBOX STUDIO KEEPSAKE BOOK", pageW / 2, 170);
-    coverTextRuns.push(centeredTextRun("STORYBOX STUDIO KEEPSAKE BOOK", 170, 22));
+    ctx.font = L.eyebrowFont;
+    ctx.fillText("STORYBOX STUDIO KEEPSAKE BOOK", pageW / 2, L.coverEyebrowY);
+    coverTextRuns.push(centeredTextRun("STORYBOX STUDIO KEEPSAKE BOOK", L.coverEyebrowY, L.eyebrowSize));
 
     ctx.fillStyle = "#2d251e";
-    ctx.font = "600 58px Georgia, serif";
-    const coverTitleLines = wrapCanvasText(ctx, title, contentW - 40);
-    let y = 260;
+    ctx.font = L.coverTitleFont;
+    const coverTitleLines = wrapCanvasText(ctx, title, contentW - (isSquare ? 80 : 40));
+    let y = L.coverTitleY;
     for (const line of coverTitleLines) {
       ctx.fillText(line, pageW / 2, y);
-      coverTextRuns.push(centeredTextRun(line, y, 58));
-      y += 68;
+      coverTextRuns.push(centeredTextRun(line, y, L.coverTitleSize));
+      y += L.coverTitleLineH;
     }
 
     const coverImg = await loadImageForCanvas(coverImageSrc);
     if (coverImg) {
       const artW = contentW;
-      const artH = Math.round(artW * 0.56);
-      drawRoundedImage(ctx, coverImg, margin, y + 20, artW, artH, 22);
-      y += artH + 80;
+      const artH = Math.round(artW * L.coverArtRatio);
+      drawRoundedImage(ctx, coverImg, margin, y + L.coverArtTopPad, artW, artH, L.coverArtRadius);
+      y += artH + L.coverArtBottomPad;
     } else {
-      y += 70;
+      y += L.coverNoArtPad;
     }
 
     if (summary) {
       ctx.fillStyle = "#5c5146";
-      ctx.font = "italic 28px Georgia, serif";
-      const summaryLines = wrapCanvasText(ctx, summary, contentW - 80);
+      ctx.font = L.coverSummaryFont;
+      const summaryLines = wrapCanvasText(ctx, summary, contentW - (isSquare ? 140 : 80));
       for (const line of summaryLines) {
-        if (y > pageH - 170) break;
+        if (y > L.coverSummaryMaxY) break;
         if (line) {
           ctx.fillText(line, pageW / 2, y);
-          coverTextRuns.push(centeredTextRun(line, y, 28));
+          coverTextRuns.push(centeredTextRun(line, y, L.coverSummarySize));
         }
-        y += 40;
+        y += L.coverSummaryLineH;
       }
     }
 
     ctx.fillStyle = "#7a6d60";
-    ctx.font = "500 24px -apple-system, BlinkMacSystemFont, sans-serif";
+    ctx.font = L.coverMetaFont;
     const coverMeta = `${minutes}-minute family picture book · ${finalInteriorPages.length} story ${finalInteriorPages.length === 1 ? "page" : "pages"} · ${totalPages} pages total`;
-    ctx.fillText(coverMeta, pageW / 2, pageH - 120);
-    coverTextRuns.push(centeredTextRun(coverMeta, pageH - 120, 24));
-    jpegPages.push({
-      bytes: await canvasToJpegBytes(canvas),
-      width: pageW,
-      height: pageH,
-      textRuns: coverTextRuns,
-      accessibleText: [title, summary, `${minutes}-minute family picture book`, `${totalPages} pages total`]
-        .filter(Boolean)
-        .join("\n"),
-    });
+    ctx.fillText(coverMeta, pageW / 2, L.coverMetaY);
+    coverTextRuns.push(centeredTextRun(coverMeta, L.coverMetaY, L.coverMetaSize));
+    await pushPage(
+      coverTextRuns,
+      [title, summary, `${minutes}-minute family picture book`, `${totalPages} pages total`].filter(Boolean).join("\n")
+    );
+
+    // 1b. Optional Dedication page (right after Cover, before Story Page 1)
+    if (hasDedicationPage) {
+      paintPageBase();
+      const dedTextRuns = [];
+      const dedEyebrow = dedication ? "DEDICATION" : "KEEPSAKE EDITION";
+      const dedBody = dedication || "Made with love for our family";
+      const dedSubtitle = title.slice(0, 64);
+
+      ctx.textAlign = "center";
+      ctx.font = L.dedicationBodyFont;
+      const dedLines = wrapCanvasText(ctx, dedBody, contentW - (isSquare ? 260 : 140));
+      const blockHeight = dedLines.length * L.dedicationBodyLineH;
+      const centerY = Math.round(pageH * 0.48);
+      const startBodyY = Math.round(centerY - blockHeight / 2 + L.dedicationBodySize * 0.7);
+      const ruleHalfW = isSquare ? 240 : 130;
+
+      ctx.fillStyle = "#a85a3b";
+      ctx.font = L.dedicationOrnamentFont;
+      ctx.fillText("✦", pageW / 2, startBodyY - (isSquare ? 210 : 136));
+
+      ctx.font = L.dedicationEyebrowFont;
+      const eyebrowY = startBodyY - (isSquare ? 120 : 78);
+      ctx.fillText(dedEyebrow, pageW / 2, eyebrowY);
+      dedTextRuns.push(centeredTextRun(dedEyebrow, eyebrowY, L.dedicationEyebrowSize));
+
+      ctx.strokeStyle = "#dfd4c3";
+      ctx.lineWidth = L.ruleWidth;
+      ctx.beginPath();
+      ctx.moveTo(pageW / 2 - ruleHalfW, startBodyY - (isSquare ? 72 : 46));
+      ctx.lineTo(pageW / 2 + ruleHalfW, startBodyY - (isSquare ? 72 : 46));
+      ctx.stroke();
+
+      ctx.fillStyle = "#2d251e";
+      ctx.font = L.dedicationBodyFont;
+      let dedY = startBodyY;
+      for (const line of dedLines) {
+        if (line) {
+          ctx.fillText(line, pageW / 2, dedY);
+          dedTextRuns.push(centeredTextRun(line, dedY, L.dedicationBodySize));
+        }
+        dedY += L.dedicationBodyLineH;
+      }
+
+      const bottomRuleY = dedY + (isSquare ? 24 : 16);
+      ctx.strokeStyle = "#dfd4c3";
+      ctx.lineWidth = L.ruleWidth;
+      ctx.beginPath();
+      ctx.moveTo(pageW / 2 - ruleHalfW, bottomRuleY);
+      ctx.lineTo(pageW / 2 + ruleHalfW, bottomRuleY);
+      ctx.stroke();
+
+      ctx.fillStyle = "#7a6d60";
+      ctx.font = L.dedicationSubFont;
+      ctx.fillText(dedSubtitle, pageW / 2, L.footerTextY);
+      dedTextRuns.push(centeredTextRun(dedSubtitle, L.footerTextY, L.dedicationSubSize));
+
+      await pushPage(dedTextRuns, [dedEyebrow, dedBody, dedSubtitle].filter(Boolean).join("\n"));
+    }
 
     // 2. Interior spread pages
     for (let idx = 0; idx < finalInteriorPages.length; idx += 1) {
@@ -707,33 +1058,38 @@
       const pageTextRuns = [];
       ctx.textAlign = "left";
       ctx.fillStyle = "#a85a3b";
-      ctx.font = "700 20px -apple-system, BlinkMacSystemFont, sans-serif";
-      ctx.fillText(`CHAPTER ${page.chapterNum}`, margin, 136);
-      pageTextRuns.push({ text: `CHAPTER ${page.chapterNum}`, x: margin, y: 136, fontSize: 20 });
+      ctx.font = L.chapterEyebrowFont;
+      ctx.fillText(`CHAPTER ${page.chapterNum}`, margin, L.chapterEyebrowY);
+      pageTextRuns.push({
+        text: `CHAPTER ${page.chapterNum}`,
+        x: margin,
+        y: L.chapterEyebrowY,
+        fontSize: L.chapterEyebrowSize,
+      });
 
       ctx.fillStyle = "#2d251e";
-      ctx.font = "600 42px Georgia, serif";
+      ctx.font = L.headingFont;
       const headingLines = wrapCanvasText(ctx, page.heading, contentW);
-      let cursorY = 190;
+      let cursorY = L.headingY;
       for (const line of headingLines) {
         ctx.fillText(line, margin, cursorY);
-        pageTextRuns.push({ text: line, x: margin, y: cursorY, fontSize: 42 });
-        cursorY += 50;
+        pageTextRuns.push({ text: line, x: margin, y: cursorY, fontSize: L.headingSize });
+        cursorY += L.headingLineH;
       }
 
       const spreadImg = page.imgSrc ? await loadImageForCanvas(page.imgSrc) : null;
       if (spreadImg) {
         const artW = contentW;
-        const artH = Math.round(artW * 0.5625);
-        drawRoundedImage(ctx, spreadImg, margin, cursorY + 14, artW, artH, 18);
-        cursorY += artH + 74;
+        const artH = Math.round(artW * L.spreadArtRatio);
+        drawRoundedImage(ctx, spreadImg, margin, cursorY + L.spreadArtTopPad, artW, artH, L.spreadArtRadius);
+        cursorY += artH + L.spreadArtBottomPad;
       } else {
-        cursorY += 28;
+        cursorY += L.spreadNoArtPad;
       }
 
       ctx.fillStyle = "#2d251e";
-      const fontSize = spreadImg ? 29 : 32;
-      const lineHeight = spreadImg ? 48 : 52;
+      const fontSize = spreadImg ? L.bodyImgSize : L.bodyTextSize;
+      const lineHeight = spreadImg ? L.bodyImgLineH : L.bodyTextLineH;
       ctx.font = `400 ${fontSize}px Georgia, serif`;
       for (const line of page.lines) {
         if (line) {
@@ -746,35 +1102,32 @@
       }
 
       ctx.strokeStyle = "#e6dccb";
-      ctx.lineWidth = 2;
+      ctx.lineWidth = L.ruleWidth;
       ctx.beginPath();
-      ctx.moveTo(margin, pageH - 108);
-      ctx.lineTo(pageW - margin, pageH - 108);
+      ctx.moveTo(margin, L.footerRuleY);
+      ctx.lineTo(pageW - margin, L.footerRuleY);
       ctx.stroke();
 
       ctx.fillStyle = "#7a6d60";
-      ctx.font = "500 21px -apple-system, BlinkMacSystemFont, sans-serif";
+      ctx.font = L.footerFont;
       ctx.textAlign = "left";
       const footerTitle = title.slice(0, 52);
-      ctx.fillText(footerTitle, margin, pageH - 72);
-      pageTextRuns.push({ text: footerTitle, x: margin, y: pageH - 72, fontSize: 21 });
+      ctx.fillText(footerTitle, margin, L.footerTextY);
+      pageTextRuns.push({ text: footerTitle, x: margin, y: L.footerTextY, fontSize: L.footerSize });
       ctx.textAlign = "right";
-      const pageNumber = `Page ${idx + 2} of ${totalPages}`;
-      ctx.fillText(pageNumber, pageW - margin, pageH - 72);
+      const pageNumber = `Page ${idx + firstStoryPageNumber} of ${totalPages}`;
+      ctx.fillText(pageNumber, pageW - margin, L.footerTextY);
       pageTextRuns.push({
         text: pageNumber,
         x: pageW - margin - ctx.measureText(pageNumber).width,
-        y: pageH - 72,
-        fontSize: 21,
+        y: L.footerTextY,
+        fontSize: L.footerSize,
       });
 
-      jpegPages.push({
-        bytes: await canvasToJpegBytes(canvas),
-        width: pageW,
-        height: pageH,
-        textRuns: pageTextRuns,
-        accessibleText: [`Chapter ${page.chapterNum}`, page.heading, ...page.lines].filter(Boolean).join("\n"),
-      });
+      await pushPage(
+        pageTextRuns,
+        [`Chapter ${page.chapterNum}`, page.heading, ...page.lines].filter(Boolean).join("\n")
+      );
     }
 
     // 3. Back page(s) ("The End" + optional After-the-Story Wonder Guide with overflow continuation)
@@ -783,25 +1136,23 @@
       const backTextRuns = [];
       ctx.textAlign = "center";
       ctx.fillStyle = "#a85a3b";
-      ctx.font = "400 54px Georgia, serif";
-      ctx.fillText("✦", pageW / 2, pageH / 2 - 120);
+      ctx.font = L.backOrnamentFont;
+      ctx.fillText("✦", pageW / 2, pageH / 2 - L.backOrnamentOffset);
       ctx.fillStyle = "#2d251e";
-      ctx.font = "600 68px Georgia, serif";
-      ctx.fillText("The End", pageW / 2, pageH / 2 - 20);
-      backTextRuns.push(centeredTextRun("The End", pageH / 2 - 20, 68));
+      ctx.font = L.backTitleFont;
+      ctx.fillText("The End", pageW / 2, pageH / 2 - L.backTitleOffset);
+      backTextRuns.push(centeredTextRun("The End", pageH / 2 - L.backTitleOffset, L.backTitleSize));
       ctx.fillStyle = "#6e6154";
-      ctx.font = "italic 30px Georgia, serif";
-      ctx.fillText("Made privately for our family with Storybox Studio", pageW / 2, pageH / 2 + 52);
+      ctx.font = L.backCreditFont;
+      ctx.fillText("Made privately for our family with Storybox Studio", pageW / 2, pageH / 2 + L.backCreditOffset);
       backTextRuns.push(
-        centeredTextRun("Made privately for our family with Storybox Studio", pageH / 2 + 52, 30)
+        centeredTextRun(
+          "Made privately for our family with Storybox Studio",
+          pageH / 2 + L.backCreditOffset,
+          L.backCreditSize
+        )
       );
-      jpegPages.push({
-        bytes: await canvasToJpegBytes(canvas),
-        width: pageW,
-        height: pageH,
-        textRuns: backTextRuns,
-        accessibleText: "The End\nMade privately for our family with Storybox Studio",
-      });
+      await pushPage(backTextRuns, "The End\nMade privately for our family with Storybox Studio");
     } else {
       for (let gpIdx = 0; gpIdx < guidePages.length; gpIdx += 1) {
         paintPageBase();
@@ -810,28 +1161,28 @@
         if (gpIdx === 0) {
           ctx.textAlign = "center";
           ctx.fillStyle = "#a85a3b";
-          ctx.font = "400 44px Georgia, serif";
-          ctx.fillText("✦", pageW / 2, 165);
+          ctx.font = L.guideOrnamentFont;
+          ctx.fillText("✦", pageW / 2, L.guideOrnamentY);
           ctx.fillStyle = "#2d251e";
-          ctx.font = "600 60px Georgia, serif";
-          ctx.fillText("The End", pageW / 2, 238);
-          backTextRuns.push(centeredTextRun("The End", 238, 60));
+          ctx.font = L.guideTitleFont;
+          ctx.fillText("The End", pageW / 2, L.guideTitleY);
+          backTextRuns.push(centeredTextRun("The End", L.guideTitleY, L.guideTitleSize));
           backLinesForA11y.push("The End");
         } else {
           ctx.textAlign = "left";
           ctx.fillStyle = "#a85a3b";
-          ctx.font = "700 20px system-ui, -apple-system, sans-serif";
+          ctx.font = L.guideEyebrowFont;
           const contHeader = "TALK & WONDER TOGETHER (CONTINUED)";
-          ctx.fillText(contHeader, cardX, 130);
-          backTextRuns.push({ text: contHeader, x: cardX, y: 130, fontSize: 20 });
+          ctx.fillText(contHeader, cardX, L.guideContHeaderY);
+          backTextRuns.push({ text: contHeader, x: cardX, y: L.guideContHeaderY, fontSize: L.guideEyebrowSize });
           backLinesForA11y.push(contHeader);
         }
 
-        const cardTop = gpIdx === 0 ? 286 : 152;
-        const cardH = pageH - cardTop - 134;
+        const cardTop = gpIdx === 0 ? L.guideCardTopFirst : L.guideCardTopCont;
+        const cardH = pageH - cardTop - L.guideCardBottomPad;
         ctx.fillStyle = "rgba(255, 250, 241, 0.92)";
         ctx.strokeStyle = "rgba(168, 90, 59, 0.25)";
-        ctx.lineWidth = 2;
+        ctx.lineWidth = L.ruleWidth;
         ctx.fillRect(cardX, cardTop, cardW, cardH);
         ctx.strokeRect(cardX, cardTop, cardW, cardH);
 
@@ -846,20 +1197,14 @@
 
         ctx.textAlign = "center";
         ctx.fillStyle = "#6e6154";
-        ctx.font = "italic 25px Georgia, serif";
-        ctx.fillText("Made privately for our family with Storybox Studio", pageW / 2, pageH - 86);
+        ctx.font = L.guideCreditFont;
+        ctx.fillText("Made privately for our family with Storybox Studio", pageW / 2, L.guideCreditY);
         backTextRuns.push(
-          centeredTextRun("Made privately for our family with Storybox Studio", pageH - 86, 25)
+          centeredTextRun("Made privately for our family with Storybox Studio", L.guideCreditY, L.guideCreditSize)
         );
         backLinesForA11y.push("Made privately for our family with Storybox Studio");
 
-        jpegPages.push({
-          bytes: await canvasToJpegBytes(canvas),
-          width: pageW,
-          height: pageH,
-          textRuns: backTextRuns,
-          accessibleText: backLinesForA11y.join("\n"),
-        });
+        await pushPage(backTextRuns, backLinesForA11y.join("\n"));
       }
     }
 
@@ -868,6 +1213,12 @@
   }
 
   const api = {
+    MAX_PDF_DEDICATION_LENGTH,
+    PDF_FORMATS,
+    getPdfFormatSpec,
+    sanitizePdfDedication,
+    shouldIncludeDedicationPage,
+    computePdfPageCounts,
     splitReadAlongSentences,
     computeSentenceTimings,
     activeSentenceIndexAtTime,
