@@ -6216,15 +6216,22 @@ function renderEditorialInbox(data) {
       const deliverableArtBound =
         Boolean(item.deliverableArtProvenance && deliverableHash) &&
         item.deliverableArtProvenance.contentHash === deliverableHash;
+      const hasLearningCriteria = Boolean(
+        String(item.learningGoal || "").trim() &&
+          String(item.qualityRubric || "").trim()
+      );
+      const requiresVideoChecks =
+        videoTypes.has(item.contentType) || Boolean(item.videoUrl);
+      const missingVideoAssets =
+        requiresVideoChecks &&
+        (!videoBound || !captionsBound || !sceneSourceBound);
+      const missingDeliverableAssets =
+        (!requiresVideoChecks && !item.deliverableUrl) ||
+        Boolean(
+          item.deliverableUrl && (!deliverableBound || !deliverableArtBound)
+        );
       const missingReviewAsset =
-        videoTypes.has(item.contentType)
-          ? !videoBound || !captionsBound || !sceneSourceBound
-          : (!item.videoUrl && !item.deliverableUrl) ||
-            Boolean(item.videoUrl && !videoBound) ||
-            Boolean(
-              item.deliverableUrl &&
-                (!deliverableBound || !deliverableArtBound)
-            );
+        !hasLearningCriteria || missingVideoAssets || missingDeliverableAssets;
       const clearances = item.trustClearances || {};
       const missingTrustClearance =
         clearances.moderation !== true ||
@@ -6400,9 +6407,11 @@ function renderEditorialInbox(data) {
           ${
             missingReviewAsset
               ? `<p class="editorial-deliverable-warning">${
-                  videoTypes.has(item.contentType)
-                    ? "Video and captions must be reviewable before approval."
-                    : "A reviewable deliverable must be attached before approval."
+                  !hasLearningCriteria
+                    ? "A learning goal and quality rubric are required before approval."
+                    : missingVideoAssets
+                      ? "Video, captions, and scene provenance must be reviewable before approval."
+                      : "A reviewable deliverable with visual provenance must be attached before approval."
                 }</p>`
               : ""
           }

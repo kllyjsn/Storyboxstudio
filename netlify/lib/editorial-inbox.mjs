@@ -434,8 +434,18 @@ export function validateEditorialApproval(item, status, trustClearances = {}) {
       "Moderation, rights, and provider clearances are required before approval."
     );
   }
+  if (
+    !String(item?.learningGoal || "").trim() ||
+    !String(item?.qualityRubric || "").trim()
+  ) {
+    throw new Error(
+      "A stated learning goal and quality rubric are required before approval."
+    );
+  }
   const videoTypes = new Set(["story-film", "science-film", "nature-film"]);
-  if (videoTypes.has(item?.contentType)) {
+  const requiresVideoChecks =
+    videoTypes.has(item?.contentType) || Boolean(item?.videoUrl);
+  if (requiresVideoChecks) {
     if (!item.videoUrl) {
       throw new Error("A reviewable video is required before approving this film.");
     }
@@ -464,31 +474,29 @@ export function validateEditorialApproval(item, status, trustClearances = {}) {
         "Scene provenance must use a content-addressed source manifest before approval."
       );
     }
-    return;
-  }
-  if (!item?.videoUrl && !item?.deliverableUrl) {
+  } else if (!item?.deliverableUrl) {
     throw new Error("A reviewable deliverable is required before approval.");
   }
-  if (
-    (item.videoUrl &&
-      !urlBindsHash(item.videoUrl, item.mediaIntegrity?.videoSha256)) ||
-    (item.deliverableUrl &&
+  if (item?.deliverableUrl) {
+    if (
       !urlBindsHash(
         item.deliverableUrl,
         item.mediaIntegrity?.deliverableSha256
-      ))
-  ) {
-    throw new Error("A content-addressed deliverable hash is required before approval.");
-  }
-  if (
-    item.deliverableUrl &&
-    (!item.deliverableArtProvenance ||
+      )
+    ) {
+      throw new Error(
+        "A content-addressed deliverable hash is required before approval."
+      );
+    }
+    if (
+      !item.deliverableArtProvenance ||
       item.deliverableArtProvenance.contentHash !==
-        item.mediaIntegrity?.deliverableSha256)
-  ) {
-    throw new Error(
-      "Visual provenance bound to the finished deliverable is required before approval."
-    );
+        item.mediaIntegrity?.deliverableSha256
+    ) {
+      throw new Error(
+        "Visual provenance bound to the finished deliverable is required before approval."
+      );
+    }
   }
 }
 

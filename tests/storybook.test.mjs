@@ -174,6 +174,8 @@ test("editorial thumbnails require provenance and stay out of list responses", a
       title: "Pattern Film",
       contentType: "story-film",
       ageBand: "6-7",
+      learningGoal: "Notice repeating sound and visual patterns.",
+      qualityRubric: "Developmental fit 25/25; craft 25/25; safety 25/25; accessibility 25/25.",
       thumbnailDataUrl: tinyPng,
       artProvenance: {
         model: "google/gemini-image",
@@ -349,14 +351,33 @@ test("editorial approval requires inspectable deliverables and captions for film
     livingArtistImitation: false,
     thirdPartyFranchise: false,
   };
+  const learningCriteria = {
+    learningGoal: "Compare quantities and describe repeating patterns aloud.",
+    qualityRubric: "Accuracy 25/25; developmental fit 25/25; craft 25/25; accessibility 25/25.",
+  };
   assert.throws(
-    () => validateEditorialApproval({ contentType: "story-film" }, "approved", cleared),
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "story-film",
+          videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+          captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+          mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+          sceneProvenance,
+        },
+        "approved",
+        cleared
+      ),
+    /learning goal and quality rubric/
+  );
+  assert.throws(
+    () => validateEditorialApproval({ contentType: "story-film", ...learningCriteria }, "approved", cleared),
     /video is required/
   );
   assert.throws(
     () =>
       validateEditorialApproval(
-        { contentType: "story-film", videoUrl: "https://cdn.example.com/video.mp4" },
+        { contentType: "story-film", ...learningCriteria, videoUrl: "https://cdn.example.com/video.mp4" },
         "published",
         cleared
       ),
@@ -366,6 +387,7 @@ test("editorial approval requires inspectable deliverables and captions for film
     validateEditorialApproval(
       {
         contentType: "story-film",
+        ...learningCriteria,
         videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
         captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
         mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
@@ -380,6 +402,7 @@ test("editorial approval requires inspectable deliverables and captions for film
       validateEditorialApproval(
         {
           contentType: "story-film",
+          ...learningCriteria,
           videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
           captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
           mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
@@ -394,13 +417,13 @@ test("editorial approval requires inspectable deliverables and captions for film
     /content-addressed source manifest/
   );
   assert.throws(
-    () => validateEditorialApproval({ contentType: "lesson" }, "approved", cleared),
+    () => validateEditorialApproval({ contentType: "lesson", ...learningCriteria }, "approved", cleared),
     /reviewable deliverable/
   );
   assert.throws(
     () =>
       validateEditorialApproval(
-        { contentType: "lesson", deliverableUrl: "https://cdn.example.com/lesson.pdf" },
+        { contentType: "lesson", ...learningCriteria, deliverableUrl: "https://cdn.example.com/lesson.pdf" },
         "approved",
         cleared
       ),
@@ -410,6 +433,7 @@ test("editorial approval requires inspectable deliverables and captions for film
     validateEditorialApproval(
       {
         contentType: "lesson",
+        ...learningCriteria,
         deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
         mediaIntegrity: { deliverableSha256: deliverableHash },
         deliverableArtProvenance,
@@ -423,6 +447,7 @@ test("editorial approval requires inspectable deliverables and captions for film
       validateEditorialApproval(
         {
           contentType: "lesson",
+          ...learningCriteria,
           deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
           mediaIntegrity: { deliverableSha256: deliverableHash },
         },
@@ -436,12 +461,30 @@ test("editorial approval requires inspectable deliverables and captions for film
       validateEditorialApproval(
         {
           contentType: "lesson",
+          ...learningCriteria,
           videoUrl: `https://cdn.example.com/lesson-${videoHash.slice(0, 16)}.mp4`,
+          mediaIntegrity: { videoSha256: videoHash },
+        },
+        "approved",
+        cleared
+      ),
+    /Captions are required/
+  );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        {
+          contentType: "lesson",
+          ...learningCriteria,
+          videoUrl: `https://cdn.example.com/lesson-${videoHash.slice(0, 16)}.mp4`,
+          captionsUrl: `https://cdn.example.com/lesson-${captionsHash.slice(0, 16)}.srt`,
           deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
           mediaIntegrity: {
             videoSha256: videoHash,
+            captionsSha256: captionsHash,
             deliverableSha256: deliverableHash,
           },
+          sceneProvenance,
         },
         "approved",
         cleared
@@ -453,6 +496,7 @@ test("editorial approval requires inspectable deliverables and captions for film
       validateEditorialApproval(
         {
           contentType: "story-film",
+          ...learningCriteria,
           videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
           captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
           mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
