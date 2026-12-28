@@ -3312,6 +3312,46 @@ test("Storybox Learn enforces quality review, Take it offline companion, privacy
     "Notice and continue an AB repeating pattern using everyday objects."
   );
 
+  // Saving unchanged inherited Learn fields on a published item preserves published status
+  const unchangedSave = await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      editorialOverrides: {
+        learningGoal: "Notice and continue an AB repeating pattern using everyday objects.",
+        topic: "math",
+      },
+    },
+    { store }
+  );
+  assert.equal(unchangedSave.item.status, "published");
+  assert.equal((await getPublicLearnCatalog({ store })).items.length, 1);
+
+  // Explicitly clearing an override field clears it instead of reviving prior content
+  const clearedTranscript = await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      editorialOverrides: { transcript: "" },
+    },
+    { store }
+  );
+  assert.equal(clearedTranscript.item.transcript, "");
+  assert.equal(clearedTranscript.item.status, "inbox");
+
+  // Restore Director's untouched original cut and reconfirm publish for HTTP handler checks
+  await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      editorialOverrides: null,
+      status: "published",
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: { scores: passingScores },
+    },
+    { store }
+  );
+
   // Clearing qualityReview removes passing score and hides item from public Learn
   const clearedReview = await updateEditorialInboxItem(
     "math-pattern-boat",

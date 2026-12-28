@@ -6459,6 +6459,7 @@ function renderEditorialInbox(data) {
   list.querySelectorAll("[data-editorial-action]").forEach((button) => {
     button.addEventListener("click", () => {
       const card = button.closest("[data-editorial-id]");
+      const action = button.dataset.editorialAction;
       const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
       const trustClearances = Object.fromEntries(
         [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
@@ -6466,14 +6467,17 @@ function renderEditorialInbox(data) {
           input.checked,
         ])
       );
-      const learnPayload = collectEditorialLearnReviewPayload(card);
+      const includeLearn = action === "approved" || action === "published";
+      const learnPayload = includeLearn
+        ? collectEditorialLearnReviewPayload(card)
+        : {};
       if (learnPayload.error) {
         const status = card?.querySelector(".editorial-item-status");
         if (status) status.textContent = learnPayload.error;
         return;
       }
       updateEditorialItem(card, {
-        status: button.dataset.editorialAction,
+        status: action,
         editorNote: note,
         trustClearances,
         ...learnPayload,
@@ -6490,7 +6494,7 @@ function renderEditorialInbox(data) {
           input.checked,
         ])
       );
-      const learnPayload = collectEditorialLearnReviewPayload(card);
+      const learnPayload = collectEditorialLearnReviewPayload(card, { force: true });
       if (learnPayload.error) {
         const status = card?.querySelector(".editorial-item-status");
         if (status) status.textContent = learnPayload.error;
@@ -6521,12 +6525,15 @@ function renderEditorialInbox(data) {
     });
   });
   list.querySelectorAll(".editorial-learn-studio").forEach((studio) => {
-    const syncPreview = () => updateEditorialLearnPreview(studio);
+    const markDirtyAndSync = () => {
+      studio.dataset.learnDirty = "true";
+      updateEditorialLearnPreview(studio);
+    };
     studio.querySelectorAll("input, select, textarea").forEach((field) => {
-      field.addEventListener("input", syncPreview);
-      field.addEventListener("change", syncPreview);
+      field.addEventListener("input", markDirtyAndSync);
+      field.addEventListener("change", markDirtyAndSync);
     });
-    syncPreview();
+    updateEditorialLearnPreview(studio);
   });
   list.querySelectorAll("[data-editorial-clearance]").forEach((input) => {
     input.addEventListener("change", () => {
@@ -6812,9 +6819,19 @@ function renderEditorialLearnStudio(item) {
   </details>`;
 }
 
-function collectEditorialLearnReviewPayload(card) {
+const LEARN_ALLOWED_FRAMEWORK_IDS = new Set([
+  "ma-infant-toddler",
+  "ma-math-2017",
+  "head-start-elof",
+  "nctm",
+  "lehrplan-21",
+  "naeyc-dap",
+]);
+
+function collectEditorialLearnReviewPayload(card, { force = false } = {}) {
   const studio = card?.querySelector(".editorial-learn-studio");
   if (!studio) return {};
+  if (!force && studio.dataset.learnDirty !== "true") return {};
   const val = (name) => studio.querySelector(`[data-learn-field="${name}"]`)?.value?.trim() || "";
   const lines = (name) =>
     val(name)
@@ -6838,7 +6855,7 @@ function collectEditorialLearnReviewPayload(card) {
         "Complete all three Parent guide fields (Why it matters, Talk about, and Try together) before saving.",
     };
   }
-  const parentGuide = anyParentGuide ? { whyItMatters, talkAbout, tryTogether } : undefined;
+  const parentGuide = anyParentGuide ? { whyItMatters, talkAbout, tryTogether } : null;
 
   const offlineTitle = val("offlineTitle");
   const offlineActivity = val("offlineActivity");
@@ -6865,59 +6882,62 @@ function collectEditorialLearnReviewPayload(card) {
         prompts: offlinePrompts,
         drawingPrompt: offlineDrawing,
       }
-    : undefined;
+    : null;
 
   const standardsLines = lines("standardsAlignments");
   const standardsAlignments = [];
   for (const line of standardsLines) {
     const parts = line.split("|").map((p) => p.trim());
-    if (parts.length < 2 || !parts[0] || !(parts[2] || parts[1])) {
+    const frameworkId = (parts[0] || "").toLowerCase();
+    const code = parts.length >= 3 ? parts[1] : "";
+    const description =
+      parts.length >= 3 ? parts.slice(2).join(" | ").trim() : (parts[1] || "").trim();
+    if (!LEARN_ALLOWED_FRAMEWORK_IDS.has(frameworkId) || !description) {
       return {
         error:
-          "Each standards alignment line must use: frameworkId | code | description.",
+          "Each standards alignment must start with a valid frameworkId (ma-infant-toddler, ma-math-2017, head-start-elof, nctm, lehrplan-21, naeyc-dap) and include a description.",
       };
     }
-    standardsAlignments.push({
-      frameworkId: parts[0],
-      code: parts.length >= 3 ? parts[1] : "",
-      description: parts.length >= 3 ? parts.slice(2).join(" | ") : parts[1],
-    });
+    standardsAlignments.push({ frameworkId, code, description });
   }
 
   const sourceLines = lines("sourceNotes");
   const sourceNotes = [];
   for (const line of sourceLines) {
     const parts = line.split("|").map((p) => p.trim());
-    if (parts.length < 3 || !parts[0] || !parts[1] || !sanitizeLearnHttpsUrl(parts[2])) {
+    const urlIndex = parts.findIndex((part) => Boolean(sanitizeLearnHttpsUrl(part)));
+    if (urlIndex < 2) {
       return {
         error:
           "Each source note line must use: title | organization | https://url | optional note.",
       };
     }
-    sourceNotes.push({
-      title: parts[0],
-      organization: parts[1],
-      url: parts[2],
-      note: parts.slice(3).join(" | "),
-    });
+    const organization = parts[urlIndex - 1];
+    const title = parts.slice(0, urlIndex - 1).join(" | ").trim();
+    const url = parts[urlIndex];
+    const note = parts.slice(urlIndex + 1).join(" | ").trim();
+    if (!title || !organization) {
+      return {
+        error:
+          "Each source note line must use: title | organization | https://url | optional note.",
+      };
+    }
+    sourceNotes.push({ title, organization, url, note });
   }
 
-  const overrides = {};
-  const topic = val("topic");
-  const learningGoal = val("learningGoal");
-  const transcript = val("transcript");
-  if (topic) overrides.topic = topic;
-  if (learningGoal) overrides.learningGoal = learningGoal;
-  if (transcript) overrides.transcript = transcript;
-  if (parentGuide) overrides.parentGuide = parentGuide;
-  if (offlineCompanion) overrides.offlineCompanion = offlineCompanion;
-  if (standardsAlignments.length) overrides.standardsAlignments = standardsAlignments;
-  if (sourceNotes.length) overrides.sourceNotes = sourceNotes;
-  const payload = {
-    qualityReview: hasAnyScore ? { scores } : null,
+  const overrides = {
+    topic: val("topic"),
+    learningGoal: val("learningGoal"),
+    transcript: val("transcript"),
+    parentGuide,
+    offlineCompanion,
+    standardsAlignments,
+    sourceNotes,
   };
-  if (Object.keys(overrides).length) payload.editorialOverrides = overrides;
-  return payload;
+  return {
+    qualityReview: hasAnyScore ? { scores } : null,
+    editorialOverrides: overrides,
+  };
 }
 
 function updateEditorialLearnPreview(studio) {
@@ -6982,8 +7002,10 @@ async function printLearnOfflineCompanion(item) {
   const contentWidth = pageWidth - margin * 2;
   const maxY = pageHeight - 140;
   const canvases = [];
+  const pageTexts = [];
   let canvas = null;
   let ctx = null;
+  let currentLines = [];
   let y = 130;
 
   const drawFooter = (pageCtx, pageNum) => {
@@ -7004,18 +7026,18 @@ async function printLearnOfflineCompanion(item) {
     ctx = canvas.getContext("2d");
     if (!ctx) return false;
     canvases.push(canvas);
+    currentLines = [];
+    pageTexts.push(currentLines);
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, pageWidth, pageHeight);
     y = 130;
     ctx.fillStyle = "#555555";
     ctx.font = "600 24px system-ui, -apple-system, sans-serif";
-    ctx.fillText(
-      isFirst
-        ? "STORYBOX LEARN · TAKE IT OFFLINE"
-        : `STORYBOX LEARN · ${String(companion.title || "").toUpperCase()} (CONTINUED)`,
-      margin,
-      y
-    );
+    const header = isFirst
+      ? "STORYBOX LEARN · TAKE IT OFFLINE"
+      : `STORYBOX LEARN · ${String(companion.title || "").toUpperCase()} (CONTINUED)`;
+    ctx.fillText(header, margin, y);
+    currentLines.push(header);
     y += 58;
     return true;
   };
@@ -7035,6 +7057,7 @@ async function printLearnOfflineCompanion(item) {
     ctx.fillStyle = "#1a1a1a";
     ctx.font = "700 52px Georgia, serif";
     ctx.fillText(line, margin, y);
+    currentLines.push(line);
     y += 62;
   }
 
@@ -7046,6 +7069,7 @@ async function printLearnOfflineCompanion(item) {
     ctx.fillStyle = "#444444";
     ctx.font = "400 26px system-ui, -apple-system, sans-serif";
     ctx.fillText(line, margin, y);
+    currentLines.push(line);
     y += 36;
   }
   y += 10;
@@ -7062,6 +7086,7 @@ async function printLearnOfflineCompanion(item) {
     ctx.fillStyle = "#1a1a1a";
     ctx.font = "700 26px system-ui, -apple-system, sans-serif";
     ctx.fillText(label.toUpperCase(), margin, y);
+    currentLines.push(label);
     y += 40;
   };
 
@@ -7072,6 +7097,7 @@ async function printLearnOfflineCompanion(item) {
       ctx.fillStyle = "#222222";
       ctx.font = font;
       ctx.fillText(line, margin, y);
+      currentLines.push(line);
       y += lineHeight;
     }
   };
@@ -7109,18 +7135,25 @@ async function printLearnOfflineCompanion(item) {
   for (const line of wrapLearnPdfLines(ctx, drawLabel, contentWidth - 48)) {
     if (drawY > y + boxHeight - 24) break;
     ctx.fillText(line, margin + 24, drawY);
+    currentLines.push(line);
     drawY += 36;
   }
   drawFooter(ctx, canvases.length);
 
   const pages = [];
-  for (const pageCanvas of canvases) {
+  for (let i = 0; i < canvases.length; i += 1) {
+    const pageCanvas = canvases[i];
     const blob = await new Promise((resolve) =>
       pageCanvas.toBlob(resolve, "image/jpeg", 0.9)
     );
     if (!blob) continue;
     const bytes = new Uint8Array(await blob.arrayBuffer());
-    pages.push({ bytes, width: pageWidth, height: pageHeight });
+    pages.push({
+      bytes,
+      width: pageWidth,
+      height: pageHeight,
+      accessibleText: (pageTexts[i] || []).join("\n"),
+    });
   }
   if (!pages.length) return;
   const pdfBytes = builder(pages);

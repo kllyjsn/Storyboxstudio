@@ -447,18 +447,40 @@ export function sanitizeEditorialPatch(input, existing) {
     typeof input.editorialOverrides === "object" &&
     !Array.isArray(input.editorialOverrides)
   ) {
+    const prevOverrides =
+      existing.editorialOverrides && typeof existing.editorialOverrides === "object"
+        ? existing.editorialOverrides
+        : {};
     const learnOverrides = sanitizeLearnFields(
       input.editorialOverrides,
-      existing.editorialOverrides || null
+      prevOverrides
     );
-    const learningGoalOverride =
-      input.editorialOverrides.learningGoal !== undefined
-        ? cleanSingleLine(String(input.editorialOverrides.learningGoal || ""), 240)
-        : existing.editorialOverrides?.learningGoal || "";
-    editorialOverrides = {
-      ...learnOverrides,
-      ...(learningGoalOverride ? { learningGoal: learningGoalOverride } : {}),
-    };
+    const nextOverrides = {};
+    for (const key of [
+      "topic",
+      "transcript",
+      "parentGuide",
+      "offlineCompanion",
+      "standardsAlignments",
+      "sourceNotes",
+    ]) {
+      if (
+        Object.prototype.hasOwnProperty.call(input.editorialOverrides, key) ||
+        Object.prototype.hasOwnProperty.call(prevOverrides, key)
+      ) {
+        nextOverrides[key] = learnOverrides[key];
+      }
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(input.editorialOverrides, "learningGoal") ||
+      Object.prototype.hasOwnProperty.call(prevOverrides, "learningGoal")
+    ) {
+      nextOverrides.learningGoal =
+        input.editorialOverrides.learningGoal !== undefined
+          ? cleanSingleLine(String(input.editorialOverrides.learningGoal || ""), 240)
+          : cleanSingleLine(String(prevOverrides.learningGoal || ""), 240);
+    }
+    editorialOverrides = Object.keys(nextOverrides).length ? nextOverrides : null;
   }
   const overridesChanged =
     input.editorialOverrides !== undefined &&
@@ -645,22 +667,46 @@ function mergeEditorialReview(item, review) {
         };
   const hasThumbnail = Boolean(item.thumbnailDataUrl);
   const { thumbnailDataUrl: _privateThumbnail, ...metadata } = item;
-  const overrides = safeReview.editorialOverrides || {};
-  const mergedLearnFields = {
-    learningGoal: overrides.learningGoal || metadata.learningGoal || "",
-    topic: overrides.topic || metadata.topic || "",
-    transcript: overrides.transcript || metadata.transcript || "",
-    parentGuide: overrides.parentGuide || metadata.parentGuide || null,
-    offlineCompanion: overrides.offlineCompanion || metadata.offlineCompanion || null,
-    standardsAlignments:
-      Array.isArray(overrides.standardsAlignments) && overrides.standardsAlignments.length
-        ? overrides.standardsAlignments
-        : metadata.standardsAlignments || [],
-    sourceNotes:
-      Array.isArray(overrides.sourceNotes) && overrides.sourceNotes.length
-        ? overrides.sourceNotes
-        : metadata.sourceNotes || [],
-  };
+  const overrides = safeReview.editorialOverrides;
+  const hasOverrides = Boolean(overrides && typeof overrides === "object");
+  const mergedLearnFields = hasOverrides
+    ? {
+        learningGoal:
+          overrides.learningGoal !== undefined
+            ? overrides.learningGoal
+            : metadata.learningGoal || "",
+        topic:
+          overrides.topic !== undefined ? overrides.topic : metadata.topic || "",
+        transcript:
+          overrides.transcript !== undefined
+            ? overrides.transcript
+            : metadata.transcript || "",
+        parentGuide:
+          overrides.parentGuide !== undefined
+            ? overrides.parentGuide
+            : metadata.parentGuide || null,
+        offlineCompanion:
+          overrides.offlineCompanion !== undefined
+            ? overrides.offlineCompanion
+            : metadata.offlineCompanion || null,
+        standardsAlignments:
+          overrides.standardsAlignments !== undefined
+            ? overrides.standardsAlignments
+            : metadata.standardsAlignments || [],
+        sourceNotes:
+          overrides.sourceNotes !== undefined
+            ? overrides.sourceNotes
+            : metadata.sourceNotes || [],
+      }
+    : {
+        learningGoal: metadata.learningGoal || "",
+        topic: metadata.topic || "",
+        transcript: metadata.transcript || "",
+        parentGuide: metadata.parentGuide || null,
+        offlineCompanion: metadata.offlineCompanion || null,
+        standardsAlignments: metadata.standardsAlignments || [],
+        sourceNotes: metadata.sourceNotes || [],
+      };
   return {
     ...metadata,
     ...mergedLearnFields,
@@ -802,13 +848,36 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
     reviewedAt: null,
     trustClearances: { moderation: false, rights: false, provider: false },
   };
+  const previousMerged = mergeEditorialReview(item, {
+    ...reviewBase,
+    revisionId: item.revisionId,
+  });
   const updatedReview = sanitizeEditorialPatch(patch, reviewBase);
-  const effectiveItem = updatedReview.editorialOverrides
-    ? mergeEditorialReview(item, {
-        ...updatedReview,
-        revisionId: item.revisionId,
-      })
-    : item;
+  const effectiveItem = mergeEditorialReview(item, {
+    ...updatedReview,
+    revisionId: item.revisionId,
+  });
+  const pickLearnSnapshot = (entry) => ({
+    learningGoal: entry.learningGoal || "",
+    topic: entry.topic || "",
+    transcript: entry.transcript || "",
+    parentGuide: entry.parentGuide || null,
+    offlineCompanion: entry.offlineCompanion || null,
+    standardsAlignments: entry.standardsAlignments || [],
+    sourceNotes: entry.sourceNotes || [],
+  });
+  const effectiveLearnChanged =
+    patch.editorialOverrides !== undefined &&
+    JSON.stringify(pickLearnSnapshot(effectiveItem)) !==
+      JSON.stringify(pickLearnSnapshot(previousMerged));
+  if (
+    !effectiveLearnChanged &&
+    reviewBase.status === "published" &&
+    patch.status === undefined &&
+    updatedReview.status === "inbox"
+  ) {
+    updatedReview.status = "published";
+  }
   validateEditorialApproval(effectiveItem, updatedReview.status, updatedReview.trustClearances);
   const reviewRecord = {
     revisionId: item.revisionId,
