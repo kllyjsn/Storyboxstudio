@@ -86,7 +86,20 @@ def require_content_addressed_url(url: str, digest: str, label: str) -> None:
         )
 
 
-def upload_editorial_media(endpoint, token, item_id, video_file, captions_file):
+def validate_media_files(video_file, captions_file):
+    video = Path(video_file) if video_file else None
+    captions = Path(captions_file) if captions_file else None
+    if video and (not video.is_file() or video.suffix.lower() != ".mp4" or not video.stat().st_size):
+        raise ValueError("--video-file must be a non-empty MP4 file.")
+    if captions and (
+        not captions.is_file() or captions.suffix.lower() != ".srt"
+        or not 0 < captions.stat().st_size <= MEDIA_CHUNK_SIZE
+    ):
+        raise ValueError("--captions-file must be a non-empty SRT file of at most 4 MiB.")
+    return video, captions
+
+
+def upload_editorial_media(endpoint, token, item_id, video, captions):
     def send(method, media, data, content_type, **params):
         query = urllib.parse.urlencode({"media": media, "id": item_id, **params})
         url = endpoint._replace(query=query, fragment="").geturl()
@@ -97,15 +110,6 @@ def upload_editorial_media(endpoint, token, item_id, video_file, captions_file):
         with urllib.request.urlopen(request, timeout=60) as response:
             response.read()
 
-    video = Path(video_file) if video_file else None
-    captions = Path(captions_file) if captions_file else None
-    if video and (not video.is_file() or video.suffix.lower() != ".mp4" or not video.stat().st_size):
-        raise ValueError("--video-file must be a non-empty MP4 file.")
-    if captions and (
-        not captions.is_file() or captions.suffix.lower() != ".srt"
-        or not 0 < captions.stat().st_size <= MEDIA_CHUNK_SIZE
-    ):
-        raise ValueError("--captions-file must be a non-empty SRT file of at most 4 MiB.")
     if video:
         digest = hashlib.sha256()
         total_bytes = chunk_count = 0
@@ -228,9 +232,14 @@ def main() -> int:
     if args.media_only or args.upload_media:
         if not args.id or not (args.video_file or args.captions_file) or args.check_feedback:
             parser.error("Media upload requires --id and --video-file and/or --captions-file, without --check-feedback.")
+        try:
+            video, captions = validate_media_files(args.video_file, args.captions_file)
+        except (OSError, ValueError) as err:
+            print(f"Media upload failed: {err}", file=sys.stderr)
+            return 1
     if args.media_only:
         try:
-            upload_editorial_media(endpoint, token, args.id, args.video_file, args.captions_file)
+            upload_editorial_media(endpoint, token, args.id, video, captions)
         except urllib.error.HTTPError as err:
             print(f"HTTP {err.code}: {err.read().decode('utf-8', errors='replace')}", file=sys.stderr)
             return 1
@@ -450,7 +459,7 @@ def main() -> int:
             body = resp.read().decode("utf-8")
             print(body)
         if args.upload_media:
-            upload_editorial_media(endpoint, token, args.id, args.video_file, args.captions_file)
+            upload_editorial_media(endpoint, token, args.id, video, captions)
         return 0
     except urllib.error.HTTPError as err:
         detail = err.read().decode("utf-8", errors="replace")
