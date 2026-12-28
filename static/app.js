@@ -2980,9 +2980,11 @@ $("#illustrate-button").addEventListener("click", async () => {
       !record?.blob ||
       (characterReferences.length > 0 && record.referenceSignature !== currentRefSignature) ||
       (state.config.moviePilotEnabled && state.moviePilot?.eligible && !record.illustrationToken);
-    let painted = existingRecords.filter((record) => !needsRefresh(record)).length;
+    const reanchorBook = needsRefresh(existingRecords[0]);
+    const shouldPaintSpread = (record, index) => (reanchorBook && index > 0) || needsRefresh(record);
+    let painted = existingRecords.filter((record, index) => !shouldPaintSpread(record, index)).length;
     const pending = existingRecords
-      .map((record, index) => (needsRefresh(record) ? index : null))
+      .map((record, index) => (shouldPaintSpread(record, index) ? index : null))
       .filter((index) => index !== null);
     let cursor = 0;
     let lockDowngradedCount = 0;

@@ -1939,4 +1939,6 @@ test("True Multi-Spread Art Consistency sanitizes style anchors, locks watercolo
   assert.match(appSource, /function buildStyleAnchorFromBlob/);
   assert.match(appSource, /if \(pending\.includes\(0\)\)/);
   assert.match(appSource, /style_anchor: activeStyleAnchor/);
+  assert.match(appSource, /styleAnchorDowngradedCount/);
+  assert.match(appSource, /const reanchorBook = needsRefresh\(existingRecords\[0\]\)/);
 });
