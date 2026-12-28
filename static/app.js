@@ -5862,9 +5862,15 @@ async function submitVideoInterest(interested) {
     setStatus($("#video-interest-status"), "Your vote was not counted. Please try again.");
     return;
   }
+  const data = await response.json().catch(() => ({}));
+  if (revision !== telemetryRevision || !hasTelemetryConsent()) return;
   try {
     localStorage.setItem(VIDEO_VOTE_STORAGE_KEY, "1");
   } catch {}
+  if (data?.alreadyCounted === true) {
+    setStatus($("#video-interest-status"), "Your pilot vote was already counted in this browser.");
+    return;
+  }
   setStatus(
     $("#video-interest-status"),
     interested

@@ -25,6 +25,9 @@ test("at 390px pilot telemetry stays off until keyboard opt-in and reset clears 
           for await (const chunk of req) chunks.push(chunk);
           const body = JSON.parse(Buffer.concat(chunks));
           posts.push(body);
+          if (body.event === "video_interest_no" && req.headers.cookie?.includes("storybox-video-vote=1")) {
+            return res.end(JSON.stringify({ ok: true, alreadyCounted: true }));
+          }
           if (body.event === "video_interest_yes") {
             res.setHeader("Set-Cookie", "storybox-video-vote=1; Path=/api/pilot-metrics; HttpOnly; Secure; SameSite=Lax");
           }
@@ -175,6 +178,11 @@ test("at 390px pilot telemetry stays off until keyboard opt-in and reset clears 
   assert.deepEqual(posts.find((body) => body.event === "video_interest_yes"),
     { event: "video_interest_yes", consent: true });
   assert.equal((await voteCookies())[0].httpOnly, true);
+  await evaluate(`localStorage.removeItem("storybox-video-vote");
+    renderVideoInterest();
+    submitVideoInterest(false)`);
+  assert.equal(await evaluate('$("#video-interest-status").textContent'),
+    "Your pilot vote was already counted in this browser.");
   await evaluate(`localStorage.setItem("storybox-feedback-story", "positive");
     localStorage.setItem("storybox-feedback-note-story", "1");
     localStorage.setItem("storybox-test-saved-story", "keep");
