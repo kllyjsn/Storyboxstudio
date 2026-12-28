@@ -58,7 +58,12 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Submit a Storybox Director episode to the Editorial Inbox.")
     parser.add_argument("--endpoint", default=os.environ.get("STORYBOX_EDITORIAL_INBOX_URL", DEFAULT_ENDPOINT))
     parser.add_argument("--id", default="", help="Optional stable episode id for upsert (e.g. ep01-red-paper-boat)")
-    parser.add_argument("--title", required=True)
+    parser.add_argument("--title", default="")
+    parser.add_argument(
+        "--check-feedback",
+        default="",
+        help="Read the latest status and revision note for one submitted id, then exit",
+    )
     parser.add_argument("--series", default="Storybox Originals")
     parser.add_argument("--episode-code", default="")
     parser.add_argument("--hook", default="")
@@ -105,6 +110,24 @@ def main() -> int:
     endpoint = urllib.parse.urlparse(args.endpoint)
     if endpoint.scheme != "https" or not endpoint.netloc or endpoint.username or endpoint.password:
         print("Error: --endpoint must be a credential-free https:// URL.", file=sys.stderr)
+        return 1
+    if args.check_feedback:
+        query = urllib.parse.urlencode({"feedback": args.check_feedback})
+        feedback_request = urllib.request.Request(
+            f"{args.endpoint}?{query}",
+            headers={"Authorization": f"Bearer {token}"},
+            method="GET",
+        )
+        try:
+            with urllib.request.urlopen(feedback_request, timeout=30) as resp:
+                print(resp.read().decode("utf-8"))
+                return 0
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode("utf-8", errors="replace")
+            print(f"HTTP {err.code}: {detail}", file=sys.stderr)
+            return 1
+    if not args.title.strip():
+        print("Error: --title is required when submitting a delivery.", file=sys.stderr)
         return 1
     if args.thumbnail and not (args.art_model and args.art_prompt and args.art_source_record):
         print(

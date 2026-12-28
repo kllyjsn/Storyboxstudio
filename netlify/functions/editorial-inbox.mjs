@@ -3,6 +3,7 @@ import { jsonResponse } from "../lib/storybox.mjs";
 import { isYouTubeFactoryAdmin } from "../lib/youtube-factory.mjs";
 import {
   deleteEditorialInboxItem,
+  getEditorialFeedback,
   getEditorialInboxThumbnail,
   listEditorialInboxItems,
   sanitizeEditorialId,
@@ -50,7 +51,9 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
     return jsonResponse({ error: "Method not allowed." }, 405);
   }
 
-  const allowDirectorToken = method === "POST";
+  const requestUrl = new URL(req.url);
+  const feedbackId = sanitizeEditorialId(requestUrl.searchParams.get("feedback") || "");
+  const allowDirectorToken = method === "POST" || (method === "GET" && Boolean(feedbackId));
   const access = deps.authorize
     ? await deps.authorize(req, { allowDirectorToken })
     : await authorizeRequest(req, { allowDirectorToken });
@@ -65,7 +68,13 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
   const store = deps.store;
 
   if (method === "GET") {
-    const url = new URL(req.url);
+    if (access.mode === "director") {
+      const feedback = await getEditorialFeedback(feedbackId, { store }).catch(() => null);
+      return feedback
+        ? jsonResponse({ feedback })
+        : jsonResponse({ error: "Editorial feedback not found." }, 404);
+    }
+    const url = requestUrl;
     const thumbnailId = sanitizeEditorialId(url.searchParams.get("thumbnail") || "");
     if (thumbnailId) {
       try {
@@ -148,7 +157,13 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
       }
       return finalize(jsonResponse(result), access.auth);
     } catch (err) {
-      return finalize(jsonResponse({ error: err.message || "Invalid editorial update." }, 400), access.auth);
+      return finalize(
+        jsonResponse(
+          { error: err.message || "Invalid editorial update." },
+          Number(err.statusCode) || 400
+        ),
+        access.auth
+      );
     }
   }
 

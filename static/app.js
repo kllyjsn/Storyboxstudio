@@ -6132,7 +6132,9 @@ function renderEditorialInbox(data) {
       const contentLabel = EDITORIAL_CONTENT_LABELS[item.contentType] || "Educational media";
       const ageLabel = EDITORIAL_AGE_LABELS[item.ageBand] || item.ageBand || "Age not set";
       const rating = Number.isInteger(item.rating) ? item.rating : 0;
-      return `<article class="editorial-inbox-card" data-editorial-id="${escapeHtml(item.id)}">
+      return `<article class="editorial-inbox-card" data-editorial-id="${escapeHtml(item.id)}" data-editorial-revision="${escapeHtml(
+        item.revisionId || ""
+      )}">
         ${thumbnail}
         <div class="editorial-card-body">
           <div class="editorial-card-meta">
@@ -6235,6 +6237,11 @@ function renderEditorialInbox(data) {
               missingReviewAsset || missingTrustClearance ? "disabled" : ""
             }>Mark published</button>
             <button type="button" class="quiet-button compact" data-editorial-action="archived">Archive</button>
+            ${
+              item.status === "archived"
+                ? '<button type="button" class="quiet-button compact editorial-delete-button" data-editorial-delete>Permanently delete</button>'
+                : ""
+            }
           </div>
           <div class="editorial-item-status" role="status" aria-live="polite"></div>
           ${
@@ -6260,9 +6267,19 @@ function renderEditorialInbox(data) {
     button.addEventListener("click", () => {
       const card = button.closest("[data-editorial-id]");
       const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
+      const trustClearances = Object.fromEntries(
+        [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+          input.dataset.editorialClearance,
+          input.checked,
+        ])
+      );
       updateEditorialItem(
         card,
-        { rating: Number(button.dataset.editorialRating), editorNote: note },
+        {
+          rating: Number(button.dataset.editorialRating),
+          editorNote: note,
+          trustClearances,
+        },
         `[data-editorial-rating="${button.dataset.editorialRating}"]`
       );
     });
@@ -6302,6 +6319,15 @@ function renderEditorialInbox(data) {
         .forEach((button) => {
           button.disabled = !allClear || assetWarning;
         });
+    });
+  });
+  list.querySelectorAll("[data-editorial-delete]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
+      if (!window.confirm("Permanently delete this archived delivery? This cannot be undone.")) {
+        return;
+      }
+      deleteEditorialItem(card);
     });
   });
 }
@@ -6353,7 +6379,11 @@ async function updateEditorialItem(card, patch, focusSelector = "") {
     const response = await fetch("/api/editorial-inbox", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: card.dataset.editorialId, ...patch }),
+      body: JSON.stringify({
+        id: card.dataset.editorialId,
+        revisionId: card.dataset.editorialRevision,
+        ...patch,
+      }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "Could not save editorial review.");
@@ -6371,6 +6401,25 @@ async function updateEditorialItem(card, patch, focusSelector = "") {
     disabledStates.forEach((disabled, button) => {
       button.disabled = disabled;
     });
+  }
+}
+
+async function deleteEditorialItem(card) {
+  if (!card?.dataset.editorialId) return;
+  const status = card.querySelector(".editorial-item-status");
+  if (status) status.textContent = "Deleting…";
+  try {
+    const response = await fetch(
+      `/api/editorial-inbox?id=${encodeURIComponent(card.dataset.editorialId)}`,
+      { method: "DELETE" }
+    );
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) throw new Error(data.error || "Could not delete editorial delivery.");
+    state.editorialInbox = null;
+    await loadEditorialInbox({ force: true });
+    document.querySelector('[data-editorial-filter][aria-selected="true"]')?.focus();
+  } catch (err) {
+    if (status) status.textContent = err.message || "Could not delete editorial delivery.";
   }
 }
 

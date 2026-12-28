@@ -1665,6 +1665,10 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   font-weight: 700;
 }
 
+.editorial-delete-button {
+  color: #8c311b;
+}
+
 @media (max-width: 720px) {
   .editorial-inbox-panel {
     padding: 16px;

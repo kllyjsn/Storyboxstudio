@@ -202,7 +202,7 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     throw new Error("Thumbnail provenance hash does not match the submitted image.");
   }
 
-  return {
+  const item = {
     id: requestedId || existing?.id || `ed-${randomUUID().slice(0, 12)}`,
     title,
     seriesTitle: cleanSingleLine(input.seriesTitle ?? existing?.seriesTitle ?? "Storybox Originals", 100) || "Storybox Originals",
@@ -245,6 +245,23 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     createdAt: existing?.createdAt || now,
     updatedAt: now,
     reviewedAt: null,
+  };
+  const {
+    createdAt: _createdAt,
+    updatedAt: _updatedAt,
+    status: _status,
+    rating: _rating,
+    editorNote: _editorNote,
+    reviewedAt: _reviewedAt,
+    revisionId: _revisionId,
+    ...revisionSource
+  } = item;
+  return {
+    ...item,
+    revisionId: createHash("sha256")
+      .update(JSON.stringify(revisionSource))
+      .digest("hex")
+      .slice(0, 20),
   };
 }
 
@@ -438,6 +455,26 @@ export async function getEditorialInboxThumbnail(id, { store: overrideStore } = 
   };
 }
 
+export async function getEditorialFeedback(id, { store: overrideStore } = {}) {
+  const safeId = sanitizeEditorialId(id);
+  if (!safeId) return null;
+  const store = getEditorialStore(overrideStore);
+  const [item, review] = await Promise.all([
+    store.get(`item/${safeId}`, { type: "json" }).catch(() => null),
+    store.get(`review/${safeId}`, { type: "json" }).catch(() => null),
+  ]);
+  if (!item) return null;
+  const merged = mergeEditorialReview(item, review);
+  return {
+    id: merged.id,
+    revisionId: merged.revisionId,
+    status: merged.status,
+    rating: merged.rating,
+    editorNote: merged.editorNote,
+    reviewedAt: merged.reviewedAt,
+  };
+}
+
 export async function upsertEditorialInboxItem(payload, { store: overrideStore } = {}) {
   const store = getEditorialStore(overrideStore);
   const requestedId = sanitizeEditorialId(payload?.id || "");
@@ -447,31 +484,9 @@ export async function upsertEditorialInboxItem(payload, { store: overrideStore }
   const item = sanitizeEditorialSubmission(payload, existing);
   let ids = await listItemIds(store);
   if (!existing && ids.length >= MAX_INBOX_ITEMS) {
-    const candidates = await Promise.all(
-      ids.map(async (id) => ({
-        id,
-        item: await store.get(`item/${id}`, { type: "json" }).catch(() => null),
-        review: await store.get(`review/${id}`, { type: "json" }).catch(() => null),
-      }))
+    throw new Error(
+      `Editorial Inbox is full (${MAX_INBOX_ITEMS} items). Permanently delete an archived delivery before adding another.`
     );
-    const archived = candidates
-      .filter((entry) => entry.review?.status === "archived")
-      .sort((a, b) =>
-        String(a.item?.updatedAt || a.item?.createdAt || "").localeCompare(
-          String(b.item?.updatedAt || b.item?.createdAt || "")
-        )
-      );
-    const oldestArchived = archived[0];
-    if (!oldestArchived) {
-      throw new Error(
-        `Editorial Inbox is full (${MAX_INBOX_ITEMS} active items). Archive an old delivery before adding another.`
-      );
-    }
-    await Promise.all([
-      store.delete(`item/${oldestArchived.id}`),
-      store.delete(`review/${oldestArchived.id}`),
-    ]);
-    ids = ids.filter((id) => id !== oldestArchived.id);
   }
   await store.setJSON(`item/${item.id}`, item);
   if (typeof store.list !== "function") {
@@ -493,6 +508,13 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
     store.get(`review/${safeId}`, { type: "json" }).catch(() => null),
   ]);
   if (!item) return null;
+  if (!patch?.revisionId || patch.revisionId !== item.revisionId) {
+    const error = new Error(
+      "A newer Director revision arrived. Refresh the inbox and review that version."
+    );
+    error.statusCode = 409;
+    throw error;
+  }
   const reviewBase = existingReview || {
     status: "inbox",
     rating: null,

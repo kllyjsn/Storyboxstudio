@@ -22,6 +22,8 @@ import {
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
 import {
   computeEditorialCounts,
+  deleteEditorialInboxItem,
+  getEditorialFeedback,
   getEditorialInboxThumbnail,
   listEditorialInboxItems,
   sanitizeArtProvenance,
@@ -188,6 +190,7 @@ test("editorial thumbnails require provenance and stay out of list responses", a
   const reviewed = await updateEditorialInboxItem(
     "pattern-film",
     {
+      revisionId: listed.items[0].revisionId,
       status: "approved",
       rating: 5,
       editorNote: "Ship it.",
@@ -225,10 +228,21 @@ test("editorial thumbnails require provenance and stay out of list responses", a
     /title is required/
   );
   assert.equal(records.has("review/existing-0"), true);
+  await assert.rejects(
+    () => upsertEditorialInboxItem({ id: "replacement", title: "Replacement" }, { store }),
+    /Permanently delete/
+  );
+  assert.equal(records.has("review/existing-0"), true);
+  records.set("item/existing-0", {
+    id: "existing-0",
+    title: "Archived",
+    createdAt: new Date(0).toISOString(),
+    updatedAt: new Date(0).toISOString(),
+  });
+  await deleteEditorialInboxItem("existing-0", { store });
   await assert.doesNotReject(() =>
     upsertEditorialInboxItem({ id: "replacement", title: "Replacement" }, { store })
   );
-  assert.equal(records.has("review/existing-0"), false);
 });
 
 test("editorial approval requires inspectable deliverables and captions for films", () => {
@@ -283,6 +297,60 @@ test("editorial approval requires inspectable deliverables and captions for film
   );
 });
 
+test("editorial reviews are revision-bound and Director feedback exposes only the review receipt", async () => {
+  const records = new Map();
+  const store = {
+    async get(key) {
+      return structuredClone(records.get(key) ?? null);
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async delete(key) {
+      records.delete(key);
+    },
+  };
+  const created = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  await assert.rejects(
+    () =>
+      updateEditorialInboxItem(
+        "revision-bound",
+        { revisionId: "stale", status: "revisions", editorNote: "Try again." },
+        { store }
+      ),
+    /newer Director revision/
+  );
+  await updateEditorialInboxItem(
+    "revision-bound",
+    {
+      revisionId: created.item.revisionId,
+      status: "revisions",
+      editorNote: "Make the example more concrete.",
+    },
+    { store }
+  );
+  const feedback = await getEditorialFeedback("revision-bound", { store });
+  assert.deepEqual(Object.keys(feedback).sort(), [
+    "editorNote",
+    "id",
+    "rating",
+    "reviewedAt",
+    "revisionId",
+    "status",
+  ]);
+  assert.equal(feedback.status, "revisions");
+  assert.equal(feedback.editorNote, "Make the example more concrete.");
+  assert.equal("videoUrl" in feedback, false);
+});
+
 test("director Editorial Inbox submissions require an exact bearer secret", () => {
   const request = (token) => ({
     headers: new Headers(token ? { Authorization: `Bearer ${token}` } : {}),
@@ -316,12 +384,15 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(appSource, /Trust clearance/);
   assert.match(appSource, /item\.qualityRubric \|\|/);
   assert.match(appSource, /event\.key !== "ArrowRight"/);
+  assert.match(appSource, /revisionId: card\.dataset\.editorialRevision/);
+  assert.match(appSource, /data-editorial-delete/);
   assert.match(endpointSource, /verifyDirectorBearerToken/);
   assert.match(endpointSource, /isYouTubeFactoryAdmin/);
   assert.match(endpointSource, /allowDirectorToken = method === "POST"/);
   assert.match(endpointSource, /access\.mode !== "director"/);
   assert.match(submitSource, /endpoint\.scheme != "https"/);
   assert.match(submitSource, /--art-source-record/);
+  assert.match(submitSource, /--check-feedback/);
   assert.match(submitSource, /default=None/);
 });
 
