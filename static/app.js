@@ -2981,91 +2981,133 @@ $("#illustrate-button").addEventListener("click", async () => {
       !record?.blob ||
       (characterReferences.length > 0 && record.referenceSignature !== currentRefSignature) ||
       (state.config.moviePilotEnabled && state.moviePilot?.eligible && !record.illustrationToken);
-    let painted = existingRecords.filter((record) => !needsRefresh(record)).length;
+    const reanchorBook = needsRefresh(existingRecords[0]);
+    const shouldPaintSpread = (record, index) => (reanchorBook && index > 0) || needsRefresh(record);
+    let painted = existingRecords.filter((record, index) => !shouldPaintSpread(record, index)).length;
     const pending = existingRecords
-      .map((record, index) => (needsRefresh(record) ? index : null))
+      .map((record, index) => (shouldPaintSpread(record, index) ? index : null))
       .filter((index) => index !== null);
     let cursor = 0;
     let lockDowngradedCount = 0;
+    let styleAnchorDowngradedCount = 0;
     const lockLabel = characterReferences.length
       ? ` · Visual Character Lock (${characterReferences.map((r) => r.name).join(", ")})`
       : "";
 
+    let anchorBlob = !needsRefresh(existingRecords[0]) ? existingRecords[0]?.blob || null : null;
+    let styleAnchor = null;
+
+    const paintSpread = async (index, activeStyleAnchor = null) => {
+      if (!isSameApprovedStory(state.currentStory, story)) return null;
+      const anchorTag = activeStyleAnchor ? " · Style Lock" : "";
+      setStatus(
+        status,
+        index === 0 && pending.length > 1
+          ? `Painting Scene 1 of ${spreads.length} to anchor your book's watercolor style${lockLabel}…`
+          : `Two watercolor brushes are working · ${painted} of ${spreads.length} scenes ready${lockLabel}${anchorTag}…`,
+        true
+      );
+      const response = await fetch("/api/illustrate-chapter", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          title: story.title,
+          chapters: story.chapters,
+          visual_bible: story.visual_bible || "",
+          ...(story.learning_guide ? { learning_guide: story.learning_guide } : {}),
+          spread_index: index,
+          approval_token: story.approvalToken,
+          ...(characterReferences.length ? { character_references: characterReferences } : {}),
+          ...(activeStyleAnchor ? { style_anchor: activeStyleAnchor } : {}),
+        }),
+      });
+      if (!response.ok) {
+        const result = await response.json().catch(() => ({}));
+        if (!isSameApprovedStory(state.currentStory, story)) return null;
+        if (response.status === 403) {
+          invalidateApproval(result.error || "Please approve the story again.");
+          return null;
+        }
+        throw new Error(result.error || "We could not paint that chapter illustration.");
+      }
+      const rawBlob = await response.blob();
+      const appliedLockCount = Number(response.headers.get("X-Storybox-Character-Lock-Count") || "0");
+      const appliedStyleAnchor = response.headers.get("X-Storybox-Style-Anchor-Applied") === "1";
+      if (characterReferences.length > 0 && appliedLockCount === 0) {
+        lockDowngradedCount += 1;
+      }
+      if (activeStyleAnchor && !appliedStyleAnchor) {
+        styleAnchorDowngradedCount += 1;
+      }
+      const provenance = {
+        model: response.headers.get("X-Storybox-Image-Model") || "",
+        aspectRatio: response.headers.get("X-Storybox-Image-Aspect-Ratio") || "16:9",
+        endpoint: response.headers.get("X-Storybox-Image-Endpoint") || "images",
+        characterLockCount: appliedLockCount,
+        styleAnchorApplied: appliedStyleAnchor,
+        referenceHashes: (response.headers.get("X-Storybox-Reference-Hashes") || "").split(",").filter(Boolean),
+        referenceSignature: appliedLockCount > 0 ? currentRefSignature : "",
+        storyDigest: response.headers.get("X-Storybox-Story-Digest") || "",
+        illustrationToken: response.headers.get("X-Storybox-Illustration-Token") || "",
+        movieKeyframeBlob: rawBlob,
+        prompt: decodeBase64UrlHeader(response.headers.get("X-Storybox-Image-Prompt")),
+        inputReview: decodeBase64UrlHeader(response.headers.get("X-Storybox-Input-Review"), true),
+        artifactReview: decodeBase64UrlHeader(response.headers.get("X-Storybox-Artifact-Review"), true),
+        createdAt: new Date().toISOString(),
+      };
+      const storedBlob = await compressIllustrationBlob(rawBlob);
+      if (!isSameApprovedStory(state.currentStory, story)) return null;
+      await saveLocalIllustration(story.id, index, storedBlob, provenance, "spreads");
+      state.currentStory = saveStory({
+        ...state.currentStory,
+        hasIllustrations: true,
+        illustrationLayout: "spreads",
+        illustrationsApproved: false,
+      });
+      painted += 1;
+      await renderPreviewIllustrations(state.currentStory);
+      return { storedBlob, rawBlob };
+    };
+
+    if (pending.includes(0)) {
+      const firstPainted = await paintSpread(0, null);
+      if (!isSameApprovedStory(state.currentStory, story)) return;
+      anchorBlob = firstPainted?.storedBlob || firstPainted?.rawBlob || null;
+    }
+
+    const remainingPending = pending.filter((index) => index !== 0);
+    if (remainingPending.length > 0 && anchorBlob) {
+      styleAnchor = await buildStyleAnchorFromBlob(anchorBlob, 0);
+    }
+
     const paintNext = async () => {
-      while (cursor < pending.length) {
-        const index = pending[cursor];
+      while (cursor < remainingPending.length) {
+        const index = remainingPending[cursor];
         cursor += 1;
         if (!isSameApprovedStory(state.currentStory, story)) return;
-        setStatus(
-          status,
-          `Two watercolor brushes are working · ${painted} of ${spreads.length} scenes ready${lockLabel}…`,
-          true
-        );
-        const response = await fetch("/api/illustrate-chapter", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            title: story.title,
-            chapters: story.chapters,
-            visual_bible: story.visual_bible || "",
-            ...(story.learning_guide ? { learning_guide: story.learning_guide } : {}),
-            spread_index: index,
-            approval_token: story.approvalToken,
-            ...(characterReferences.length ? { character_references: characterReferences } : {}),
-          }),
-        });
-        if (!response.ok) {
-          const result = await response.json().catch(() => ({}));
-          if (!isSameApprovedStory(state.currentStory, story)) return;
-          if (response.status === 403) {
-            invalidateApproval(result.error || "Please approve the story again.");
-            return;
-          }
-          throw new Error(result.error || "We could not paint that chapter illustration.");
-        }
-        const rawBlob = await response.blob();
-        const appliedLockCount = Number(response.headers.get("X-Storybox-Character-Lock-Count") || "0");
-        if (characterReferences.length > 0 && appliedLockCount === 0) {
-          lockDowngradedCount += 1;
-        }
-        const provenance = {
-          model: response.headers.get("X-Storybox-Image-Model") || "",
-          aspectRatio: response.headers.get("X-Storybox-Image-Aspect-Ratio") || "16:9",
-          endpoint: response.headers.get("X-Storybox-Image-Endpoint") || "images",
-          characterLockCount: appliedLockCount,
-          referenceHashes: (response.headers.get("X-Storybox-Reference-Hashes") || "").split(",").filter(Boolean),
-          referenceSignature: appliedLockCount > 0 ? currentRefSignature : "",
-          storyDigest: response.headers.get("X-Storybox-Story-Digest") || "",
-          illustrationToken: response.headers.get("X-Storybox-Illustration-Token") || "",
-          movieKeyframeBlob: rawBlob,
-          prompt: decodeBase64UrlHeader(response.headers.get("X-Storybox-Image-Prompt")),
-          inputReview: decodeBase64UrlHeader(response.headers.get("X-Storybox-Input-Review"), true),
-          artifactReview: decodeBase64UrlHeader(response.headers.get("X-Storybox-Artifact-Review"), true),
-          createdAt: new Date().toISOString(),
-        };
-        const storedBlob = await compressIllustrationBlob(rawBlob);
-        if (!isSameApprovedStory(state.currentStory, story)) return;
-        await saveLocalIllustration(story.id, index, storedBlob, provenance, "spreads");
-        state.currentStory = saveStory({
-          ...state.currentStory,
-          hasIllustrations: true,
-          illustrationLayout: "spreads",
-          illustrationsApproved: false,
-        });
-        painted += 1;
-        await renderPreviewIllustrations(state.currentStory);
+        await paintSpread(index, styleAnchor);
       }
     };
 
-    const brushCount = Math.min(2, Math.max(1, pending.length));
-    await Promise.all(Array.from({ length: brushCount }, () => paintNext()));
+    const brushCount = Math.min(2, Math.max(1, remainingPending.length));
+    if (remainingPending.length > 0) {
+      await Promise.all(Array.from({ length: brushCount }, () => paintNext()));
+    }
     if (!isSameApprovedStory(state.currentStory, story)) return;
     await renderPreviewIllustrations(state.currentStory);
-    const downgradeNote =
-      lockDowngradedCount > 0
-        ? ` Note: ${lockDowngradedCount} scene(s) fell back to text-only painting because multimodal portrait lock was temporarily unavailable.`
-        : "";
+    const downgradeNotes = [];
+    if (lockDowngradedCount > 0) {
+      downgradeNotes.push(
+        `${lockDowngradedCount} scene(s) fell back to text-only painting because multimodal portrait lock was temporarily unavailable.`
+      );
+    }
+    if (styleAnchorDowngradedCount > 0) {
+      downgradeNotes.push(
+        `${styleAnchorDowngradedCount} scene(s) fell back to text-only painting because Spread 1 style lock was temporarily unavailable.`
+      );
+    }
+    const downgradeNote = downgradeNotes.length ? ` Note: ${downgradeNotes.join(" ")}` : "";
     setStatus(
       status,
       `All ${painted} watercolor scenes are ready. Review each scene, then approve the artwork.${downgradeNote}`
@@ -7239,6 +7281,82 @@ async function resizeBlobToPortraitDataUrl(blob, maxDim = 384) {
   } catch {
     return "";
   }
+}
+
+async function extractDominantWatercolorPalette(blob) {
+  if (!blob || typeof createImageBitmap !== "function" || typeof document === "undefined") return "";
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const width = 24;
+    const height = 14;
+    const canvas = document.createElement("canvas");
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext("2d", { willReadFrequently: true });
+    if (!ctx) {
+      bitmap.close?.();
+      return "";
+    }
+    ctx.drawImage(bitmap, 0, 0, width, height);
+    bitmap.close?.();
+    const { data } = ctx.getImageData(0, 0, width, height);
+    const buckets = new Map();
+    for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 128) continue;
+      const r = data[i];
+      const g = data[i + 1];
+      const b = data[i + 2];
+      const qr = Math.min(240, Math.round(r / 32) * 32);
+      const qg = Math.min(240, Math.round(g / 32) * 32);
+      const qb = Math.min(240, Math.round(b / 32) * 32);
+      const key = `${qr},${qg},${qb}`;
+      const existing = buckets.get(key) || { count: 0, r: 0, g: 0, b: 0 };
+      existing.count += 1;
+      existing.r += r;
+      existing.g += g;
+      existing.b += b;
+      buckets.set(key, existing);
+    }
+    const ranked = [...buckets.values()]
+      .map((entry) => ({
+        count: entry.count,
+        r: Math.round(entry.r / entry.count),
+        g: Math.round(entry.g / entry.count),
+        b: Math.round(entry.b / entry.count),
+      }))
+      .sort((a, b) => b.count - a.count);
+    const chosen = [];
+    for (const candidate of ranked) {
+      const tooClose = chosen.some(
+        (c) => Math.hypot(c.r - candidate.r, c.g - candidate.g, c.b - candidate.b) < 48
+      );
+      if (tooClose) continue;
+      chosen.push(candidate);
+      if (chosen.length >= 4) break;
+    }
+    return chosen
+      .map(
+        (c) =>
+          `#${[c.r, c.g, c.b].map((n) => Math.max(0, Math.min(255, n)).toString(16).padStart(2, "0")).join("")}`
+      )
+      .join(", ");
+  } catch {
+    return "";
+  }
+}
+
+async function buildStyleAnchorFromBlob(blob, spreadIndex = 0) {
+  if (!blob) return null;
+  const [imageDataUrl, paletteHint] = await Promise.all([
+    resizeBlobToPortraitDataUrl(blob, 512),
+    extractDominantWatercolorPalette(blob),
+  ]);
+  if (!imageDataUrl) return null;
+  return {
+    spread_index: spreadIndex,
+    image_data_url: imageDataUrl,
+    ...(paletteHint ? { palette_hint: paletteHint } : {}),
+  };
 }
 
 async function collectStoryCharacterReferences(story) {

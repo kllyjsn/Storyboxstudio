@@ -12,8 +12,10 @@ import {
   demoStory,
   issueApprovalToken,
   normalizeLearningFocus,
+  openrouterIllustration,
   parseModelJsonObject,
   sanitizeLearningGuide,
+  sanitizeStyleAnchorReference,
   storyDigest,
 } from "../netlify/lib/storybox.mjs";
 import { sanitizeCloudStory } from "../netlify/lib/cloud-library.mjs";
@@ -2022,4 +2024,106 @@ test("Keepsake 8x8 square PDF format, dedication sanitization, page-count math, 
   assert.match(css, /\.pdf-format-grid/);
   assert.match(css, /\.pdf-dedication-input[\s\S]*min-height:\s*44px/);
   assert.match(css, /@media\s*\(max-width:\s*440px\)/);
+});
+
+test("True Multi-Spread Art Consistency sanitizes style anchors, locks watercolor palette, and anchors spreads 2..N to Spread 1", async () => {
+  const validPng = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+  const anchor = sanitizeStyleAnchorReference({
+    spread_index: 0,
+    image_data_url: validPng,
+    palette_hint: "#f1e4cf, #8aa17f, #d79c59, #5a7496",
+  });
+  assert.deepEqual(anchor, {
+    spread_index: 0,
+    image_data_url: validPng,
+    palette_hint: "#f1e4cf, #8aa17f, #d79c59, #5a7496",
+  });
+
+  assert.equal(sanitizeStyleAnchorReference(null), null);
+  assert.equal(sanitizeStyleAnchorReference({ spread_index: -1, image_data_url: validPng }), null);
+  assert.equal(sanitizeStyleAnchorReference({ spread_index: 0, image_data_url: "https://example.com/a.png" }), null);
+  assert.equal(
+    sanitizeStyleAnchorReference({ spread_index: 0, image_data_url: `data:image/png;base64,${"A".repeat(460000)}` }),
+    null
+  );
+
+  const anchoredPrompt = buildIllustrationPrompt({
+    title: "The Paper Boat",
+    chapters: [
+      { title: "One", text: "Milo folded a tiny cream paper boat by the window. Rain tapped gently on the sill." },
+      { title: "Two", text: "The boat sailed past mossy stones and willow roots in the sunlit stream." },
+    ],
+    chapterIndex: 1,
+    spreadIndex: 1,
+    visualBible: "Milo wears a soft mustard raincoat and red boots.",
+    styleAnchorPalette: "#f1e4cf, #8aa17f, #d79c59",
+    hasStyleAnchor: true,
+  });
+  assert.match(anchoredPrompt, /Locked picture-book watercolor palette.*#f1e4cf, #8aa17f, #d79c59/);
+  assert.match(anchoredPrompt, /Series continuity: match the attached Spread 1 style anchor/);
+
+  const unanchoredPrompt = buildIllustrationPrompt({
+    title: "The Paper Boat",
+    chapters: [{ title: "One", text: "Milo folded a tiny cream paper boat." }],
+    chapterIndex: 0,
+    spreadIndex: 0,
+  });
+  assert.doesNotMatch(unanchoredPrompt, /Series continuity: match the attached Spread 1 style anchor/);
+
+  const origFetch = globalThis.fetch;
+  const origKey = process.env.OPENROUTER_API_KEY;
+  process.env.OPENROUTER_API_KEY = "test-key";
+  try {
+    const calls = [];
+    globalThis.fetch = async (url, init) => {
+      calls.push({ url: String(url), body: JSON.parse(init.body) });
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { images: [{ image_url: { url: validPng } }] } }],
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    const rendered = await openrouterIllustration(anchoredPrompt, { styleAnchor: anchor });
+    assert.equal(rendered.styleAnchorApplied, true);
+    assert.equal(rendered.endpoint, "chat/completions");
+    assert.equal(rendered.referenceHashes.length, 1);
+    assert.match(calls[0].url, /\/chat\/completions$/);
+    const content = calls[0].body.messages[0].content;
+    assert.ok(content.some((part) => part.type === "image_url" && part.image_url?.url === validPng));
+    assert.ok(content.some((part) => part.type === "text" && /do NOT copy or repeat this layout/i.test(part.text)));
+
+    // Fallback to /images when multimodal endpoint is unavailable
+    let fallbackStep = 0;
+    globalThis.fetch = async (url) => {
+      fallbackStep += 1;
+      if (fallbackStep === 1) return new Response("unavailable", { status: 503 });
+      assert.match(String(url), /\/images$/);
+      return new Response(
+        JSON.stringify({ data: [{ b64_json: Buffer.from("pngdata").toString("base64"), media_type: "image/png" }] }),
+        { status: 200, headers: { "Content-Type": "application/json" } }
+      );
+    };
+    const fallback = await openrouterIllustration(anchoredPrompt, { styleAnchor: anchor });
+    assert.equal(fallback.styleAnchorApplied, false);
+    assert.equal(fallback.endpoint, "images");
+  } finally {
+    globalThis.fetch = origFetch;
+    if (origKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = origKey;
+  }
+
+  const fnSource = fs.readFileSync(new URL("../netlify/functions/illustrate-chapter.mjs", import.meta.url), "utf8");
+  const appSource = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  assert.match(fnSource, /sanitizeStyleAnchorReference\(body\.style_anchor\)/);
+  assert.match(fnSource, /rawStyleAnchor\.spread_index !== spreadIndex/);
+  assert.match(fnSource, /moderateIllustrationPromptInput\(prompt, characterReferences, styleAnchor\)/);
+  assert.match(fnSource, /X-Storybox-Style-Anchor-Applied/);
+  assert.match(appSource, /function extractDominantWatercolorPalette/);
+  assert.match(appSource, /function buildStyleAnchorFromBlob/);
+  assert.match(appSource, /if \(pending\.includes\(0\)\)/);
+  assert.match(appSource, /style_anchor: activeStyleAnchor/);
+  assert.match(appSource, /styleAnchorDowngradedCount/);
+  assert.match(appSource, /const reanchorBook = needsRefresh\(existingRecords\[0\]\)/);
 });
