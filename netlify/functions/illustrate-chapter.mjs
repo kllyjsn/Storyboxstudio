@@ -11,6 +11,7 @@ import {
   openrouterIllustration,
   parseJsonBody,
   sanitizeCharacterReferences,
+  sanitizeStyleAnchorReference,
   storyDigest,
   verifyApprovalToken,
 } from "../lib/storybox.mjs";
@@ -28,6 +29,7 @@ export default async (req, context) => {
   if (parsed.error) return parsed.error;
   const body = parsed.body || {};
   const characterReferences = sanitizeCharacterReferences(body.character_references);
+  const rawStyleAnchor = sanitizeStyleAnchorReference(body.style_anchor);
 
   let normalized;
   try {
@@ -70,6 +72,14 @@ export default async (req, context) => {
     );
   }
 
+  const styleAnchor =
+    hasSpreadIndex &&
+    rawStyleAnchor &&
+    rawStyleAnchor.spread_index !== spreadIndex &&
+    rawStyleAnchor.spread_index < spreads.length
+      ? rawStyleAnchor
+      : null;
+
   try {
     const prompt = buildIllustrationPrompt({
       title: normalized.title,
@@ -77,12 +87,15 @@ export default async (req, context) => {
       chapterIndex,
       spreadIndex,
       visualBible,
+      styleAnchorPalette: styleAnchor?.palette_hint || "",
+      hasStyleAnchor: Boolean(styleAnchor),
     });
-    const inputReview = await moderateIllustrationPromptInput(prompt, characterReferences);
+    const inputReview = await moderateIllustrationPromptInput(prompt, characterReferences, styleAnchor);
     let bytes;
     let mediaType;
     let artifactReview;
     let characterLockApplied = 0;
+    let styleAnchorApplied = false;
     let imageEndpoint = "images";
     let referenceHashes = [];
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -93,11 +106,12 @@ export default async (req, context) => {
 
 Important: strictly no text, letters, signatures, or watermarks anywhere in the painting; keep characters completely original and gentle.`;
       try {
-        const rendered = await openrouterIllustration(renderPrompt, { characterReferences });
+        const rendered = await openrouterIllustration(renderPrompt, { characterReferences, styleAnchor });
         artifactReview = await moderateIllustrationArtifact(renderPrompt, rendered.bytes, rendered.mediaType);
         bytes = rendered.bytes;
         mediaType = rendered.mediaType;
         characterLockApplied = rendered.characterLockApplied || 0;
+        styleAnchorApplied = Boolean(rendered.styleAnchorApplied);
         imageEndpoint = rendered.endpoint || "images";
         referenceHashes = Array.isArray(rendered.referenceHashes) ? rendered.referenceHashes : [];
         break;
@@ -127,6 +141,7 @@ Important: strictly no text, letters, signatures, or watermarks anywhere in the 
         "X-Storybox-Image-Model": IMAGE_MODEL,
         "X-Storybox-Image-Aspect-Ratio": "16:9",
         "X-Storybox-Character-Lock-Count": String(characterLockApplied),
+        "X-Storybox-Style-Anchor-Applied": styleAnchorApplied ? "1" : "0",
         "X-Storybox-Image-Endpoint": imageEndpoint,
         ...(referenceHashes.length ? { "X-Storybox-Reference-Hashes": referenceHashes.join(",") } : {}),
         "X-Storybox-Story-Digest": digest,
