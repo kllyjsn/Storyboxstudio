@@ -6976,6 +6976,8 @@ function resetPlaylistAudioSource() {
     URL.revokeObjectURL(playlistState.currentUrl);
     playlistState.currentUrl = null;
   }
+  playlistState.currentStoryId = null;
+  playlistState.currentVoiceSource = null;
   playlistState.playing = false;
 }
 
@@ -7197,6 +7199,8 @@ async function playPlaylistIndex(index) {
   }
   const url = URL.createObjectURL(blob);
   playlistState.currentUrl = url;
+  playlistState.currentStoryId = storyId;
+  playlistState.currentVoiceSource = voiceChoice.active;
   audio.src = url;
   audio.volume = 1;
   try {
@@ -7223,7 +7227,13 @@ $("#playlist-play-btn")?.addEventListener("click", async () => {
     updatePlaylistTransportUi();
     return;
   }
-  if (playlistState.currentUrl && audio.src) {
+  const currentId = playlistState.queueIds[playlistState.currentIndex];
+  const familyApi = getFamilyVoiceApi();
+  const preferredVoice = familyApi && currentId ? familyApi.getStoryVoicePreference(currentId) : "";
+  const voiceMatchesLoaded =
+    playlistState.currentStoryId === currentId &&
+    (!preferredVoice || preferredVoice === playlistState.currentVoiceSource);
+  if (playlistState.currentUrl && audio.src && voiceMatchesLoaded) {
     audio.volume = 1;
     try {
       await audio.play();
