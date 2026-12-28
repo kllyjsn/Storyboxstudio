@@ -725,6 +725,7 @@ function stitchWavBuffers(buffers, pauseSeconds = 0.75) {
 
 const TELEMETRY_CONSENT_KEY = "storybox-telemetry-consent";
 const TELEMETRY_COOKIE_RETRY_KEY = "storybox-telemetry-cookie-retry";
+const TELEMETRY_CLEANUP_ERROR = "Could not clear all local telemetry data. Try again or clear this site's browser data.";
 const TELEMETRY_VISITOR_KEY = "storybox-anonymous-visitor";
 const TELEMETRY_FIRST_SEEN_KEY = "storybox-first-seen";
 const VIDEO_VOTE_STORAGE_KEY = "storybox-video-vote";
@@ -878,7 +879,7 @@ async function resetTelemetry() {
     status,
     storageCleared && cookieCleared
       ? "Pilot telemetry is off. Local telemetry data was cleared."
-      : "Could not clear all local telemetry data. Try again or clear this site's browser data."
+      : TELEMETRY_CLEANUP_ERROR
   );
 }
 
@@ -5872,7 +5873,9 @@ async function submitVideoInterest(interested) {
     : null;
   pendingVideoVote = null;
   if (!hasTelemetryConsent()) {
-    if (!resettingTelemetry) await clearVideoVoteCookie();
+    if (!resettingTelemetry && !(await clearVideoVoteCookie())) {
+      setStatus($("#telemetry-consent-status"), TELEMETRY_CLEANUP_ERROR);
+    }
     renderVideoInterest();
     return;
   }
