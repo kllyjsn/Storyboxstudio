@@ -1345,8 +1345,18 @@ test("Swiss + Massachusetts inquiry themes power First-Story Sparks and Story Ci
   assert.equal(inquiryDraft.place.title, "Alpine Forest Trail");
   assert.equal(inquiryDraft.quest.title, "Gentle world words");
   assert.equal(inquiryDraft.inquiryTag, "Swiss Multilingual");
-  assert.ok(inquiryDraft.interests.length > 20 && inquiryDraft.interests.length <= 240);
+  assert.ok(inquiryDraft.interests.length > 20 && inquiryDraft.interests.length <= 180);
   assert.ok(inquiryDraft.lesson.length > 5 && inquiryDraft.lesson.length <= 180);
+
+  for (const place of sc.STORY_CIRCLE_PLACES) {
+    for (const quest of sc.STORY_CIRCLE_QUESTS) {
+      const combo = sc.buildStoryCircleDraft({ placeId: place.id, questId: quest.id });
+      assert.ok(
+        combo.interests.length <= 180,
+        `${place.id} + ${quest.id} left too little budget for parent interests (${combo.interests.length} chars)`
+      );
+    }
+  }
 
   const sparkStart = app.indexOf("function applyFirstStorySpark(");
   const sparkEnd = app.indexOf("function escapeHtml(", sparkStart);
