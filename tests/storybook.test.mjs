@@ -1976,6 +1976,50 @@ test("landing ?age= and ?spark= presets switch to Create without auto-checking p
   assert.equal(elements["#age"].value, "1-2");
   assert.equal(elements["#parent-confirm"].checked, false);
   assert.match(statusMessage, /1–2 years/);
+
+  // Age-only invite preset must survive picking a spark afterwards
+  const sparkFnStart = app.indexOf("let invitedAgePreset =");
+  const sparkFnEnd = app.indexOf("function escapeHtml(", sparkFnStart);
+  assert.ok(sparkFnStart > 0 && sparkFnEnd > sparkFnStart);
+  const ageOnlyElements = {
+    '.view[data-view="create"]': { classList: { contains: () => true } },
+    "#age": { value: "" },
+    "#interests": { value: "" },
+    "#characters": { value: "" },
+    "#lesson": { value: "" },
+    "#parent-confirm": { checked: true },
+    "#form-status": { textContent: "" },
+    "#nickname": { focus() {} },
+  };
+  const ageOnlySandbox = {
+    URL,
+    URLSearchParams,
+    window: { location: { origin: "https://storybox.example", search: "?age=1-2" } },
+    firstStorySparks: {
+      waldkindergarten: {
+        label: "Swiss Waldkindergarten",
+        age: "4-5",
+        interests: "mossy trails",
+        characters: "squirrel",
+        lesson: "wonder",
+        mood: "gentle adventure",
+      },
+    },
+    $: (selector) => ageOnlyElements[selector] || null,
+    $$: () => [],
+    showView() {},
+    setStatus() {},
+    trackPilotEvent() {},
+  };
+  vm.runInNewContext(
+    `${app.slice(sparkFnStart, sparkFnEnd)}
+     ${app.slice(helperStart, fnEnd)}
+     applyLandingPresetParams("?age=1-2");
+     applyFirstStorySpark("waldkindergarten");`,
+    ageOnlySandbox
+  );
+  assert.equal(ageOnlyElements["#age"].value, "1-2");
+  assert.equal(ageOnlyElements["#parent-confirm"].checked, false);
 });
 
 test("pilot-metrics validates bounded anonymous feedback notes and surfaces them for admin", async () => {

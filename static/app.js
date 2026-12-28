@@ -820,10 +820,12 @@ const firstStorySparks = {
   },
 };
 
+let invitedAgePreset = "";
+
 function applyFirstStorySpark(sparkName) {
   const spark = firstStorySparks[sparkName];
   if (!spark) return;
-  $("#age").value = spark.age;
+  $("#age").value = invitedAgePreset || spark.age;
   $("#interests").value = spark.interests;
   $("#characters").value = spark.characters;
   $("#lesson").value = spark.lesson;
@@ -905,6 +907,7 @@ function buildParentInviteMessage(
 function applyLandingPresetParams(search = window.location.search) {
   const { age, spark } = parseLandingPresetParams(search);
   if (!age && !spark) return false;
+  invitedAgePreset = age;
   if (!$('.view[data-view="create"]')?.classList.contains("active")) {
     showView("create");
   }
@@ -1015,6 +1018,9 @@ $$("[data-go-create]").forEach((button) => button.addEventListener("click", () =
 $$("[data-story-spark]").forEach((button) => {
   button.setAttribute("aria-pressed", "false");
   button.addEventListener("click", () => applyFirstStorySpark(button.dataset.storySpark));
+});
+$("#age")?.addEventListener("change", () => {
+  invitedAgePreset = "";
 });
 
 function setStatus(element, message, loading = false) {
