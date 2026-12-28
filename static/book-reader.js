@@ -415,13 +415,31 @@
     paragraphs.forEach((paragraph, pIdx) => {
       const words = paragraph.split(/\s+/).filter(Boolean);
       let line = "";
+      const pushLongToken = (token) => {
+        for (const ch of Array.from(token)) {
+          const next = line + ch;
+          if (line && ctx.measureText(next).width > maxWidth) {
+            lines.push(line);
+            line = ch;
+          } else {
+            line = next;
+          }
+        }
+      };
       for (const word of words) {
         const candidate = line ? `${line} ${word}` : word;
-        if (line && ctx.measureText(candidate).width > maxWidth) {
-          lines.push(line);
-          line = word;
-        } else {
+        if (ctx.measureText(candidate).width <= maxWidth) {
           line = candidate;
+        } else {
+          if (line) {
+            lines.push(line);
+            line = "";
+          }
+          if (ctx.measureText(word).width > maxWidth) {
+            pushLongToken(word);
+          } else {
+            line = word;
+          }
         }
       }
       if (line) lines.push(line);
