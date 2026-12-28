@@ -4184,7 +4184,7 @@ function updatePdfFormatUi(format, dedication) {
   if (noteEl) {
     if (spec.id === "keepsake-square") {
       noteEl.textContent =
-        '8.25×8.25" print-ready PDF (8×8" trim + 0.125" bleed, 300 DPI) with a Dedication page right after the cover.';
+        '8.25×8.25" print-ready PDF (8×8" trim + 0.125" bleed, 2475×2475 px page canvas) with a Dedication page right after the cover.';
     } else if (cleanDedication) {
       noteEl.textContent = '8.5×11" Letter PDF with your Dedication page right after the cover.';
     } else {
