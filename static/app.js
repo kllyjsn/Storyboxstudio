@@ -4309,7 +4309,6 @@ function setStorybookWonderOpen(isOpen, { pauseIfPlaying = false } = {}) {
   toggleBtn.classList.toggle("is-active", nextOpen);
   if (!nextOpen) {
     if (noteEl) {
-      noteEl.textContent = "";
       noteEl.classList.add("hidden");
     }
     return;
@@ -4323,11 +4322,11 @@ function setStorybookWonderOpen(isOpen, { pauseIfPlaying = false } = {}) {
       if (modalState.hasAudio) $("#storybook-audio")?.pause();
       setStorybookPlaying(false);
       if (noteEl) {
-        noteEl.textContent = "Paused for a quick chat — press Play whenever you're ready.";
+        const noteText = $("#storybook-wonder-note-text");
+        if (noteText) noteText.textContent = "Paused for a quick chat — tap Resume story when you're ready.";
         noteEl.classList.remove("hidden");
       }
     } else if (noteEl) {
-      noteEl.textContent = "";
       noteEl.classList.add("hidden");
     }
   }
@@ -4630,6 +4629,12 @@ $("#storybook-toggle-wonder")?.addEventListener("click", () => {
 $("#storybook-wonder-close")?.addEventListener("click", () => {
   setStorybookWonderOpen(false);
   $("#storybook-toggle-wonder")?.focus();
+});
+$("#storybook-wonder-resume")?.addEventListener("click", () => {
+  setStorybookWonderOpen(false);
+  if (modalState && !modalState.playing) {
+    $("#storybook-play")?.click();
+  }
 });
 $("#storybook-toggle-score")?.addEventListener("click", () => {
   if (!modalCinemaScore) return;
