@@ -685,7 +685,7 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(appSource, /Scene generation settings:/);
   assert.match(appSource, /renderEditorialProvenanceSource/);
   assert.match(appSource, /deliverableArtBound/);
-  assert.match(appSource, /captureEditorialDrafts/);
+  assert.match(appSource, /captureEditorialDraft/);
   assert.match(appSource, /restoreEditorialDrafts/);
   assert.match(endpointSource, /verifyDirectorBearerToken/);
   assert.match(endpointSource, /isYouTubeFactoryAdmin/);

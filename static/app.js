@@ -6134,18 +6134,16 @@ function syncEditorialApprovalButtons(card) {
     });
 }
 
-function captureEditorialDrafts() {
-  document.querySelectorAll("[data-editorial-id]").forEach((card) => {
-    if (card.dataset.editorialDraftPersisted === "true") return;
-    state.editorialDrafts.set(editorialDraftKey(card), {
-      editorNote: card.querySelector(".editorial-note-field textarea")?.value || "",
-      trustClearances: Object.fromEntries(
-        [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
-          input.dataset.editorialClearance,
-          input.checked,
-        ])
-      ),
-    });
+function captureEditorialDraft(card) {
+  if (!card || card.dataset.editorialDraftPersisted === "true") return;
+  state.editorialDrafts.set(editorialDraftKey(card), {
+    editorNote: card.querySelector(".editorial-note-field textarea")?.value || "",
+    trustClearances: Object.fromEntries(
+      [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+        input.dataset.editorialClearance,
+        input.checked,
+      ])
+    ),
   });
 }
 
@@ -6461,7 +6459,13 @@ function renderEditorialInbox(data) {
   list.querySelectorAll("[data-editorial-clearance]").forEach((input) => {
     input.addEventListener("change", () => {
       const card = input.closest("[data-editorial-id]");
+      captureEditorialDraft(card);
       syncEditorialApprovalButtons(card);
+    });
+  });
+  list.querySelectorAll(".editorial-note-field textarea").forEach((input) => {
+    input.addEventListener("input", () => {
+      captureEditorialDraft(input.closest("[data-editorial-id]"));
     });
   });
   list.querySelectorAll("[data-editorial-delete]").forEach((button) => {
@@ -6479,7 +6483,6 @@ async function loadEditorialInbox({ force = false } = {}) {
   const status = $("#editorial-inbox-status");
   const list = $("#editorial-inbox-list");
   if (!state.youtubeFactoryAdmin || !status || !list) return;
-  captureEditorialDrafts();
   if (state.editorialInbox && !force) {
     renderEditorialInbox(state.editorialInbox);
     return;
