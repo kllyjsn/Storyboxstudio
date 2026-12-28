@@ -4234,10 +4234,10 @@ async function regenerateReadyPdf({ format, dedication } = {}) {
   const reader = globalThis.StoryboxBookReader;
   if (!pdfReadyState || !reader) return;
   const stateRef = pdfReadyState;
+  const prevFormat = stateRef.format;
+  const prevDedication = stateRef.dedication;
   const spec = reader.getPdfFormatSpec(format ?? stateRef.format);
   const cleanDedication = reader.sanitizePdfDedication(dedication ?? stateRef.dedication);
-  stateRef.format = spec.id;
-  stateRef.dedication = cleanDedication;
   saveLocalPdfDedication(stateRef.story?.id, cleanDedication);
   updatePdfFormatUi(spec.id, cleanDedication);
 
@@ -4254,14 +4254,24 @@ async function regenerateReadyPdf({ format, dedication } = {}) {
       { format: spec.id, dedication: cleanDedication }
     );
     if (pdfReadyState !== stateRef || stateRef.renderToken !== token) return;
+    stateRef.format = spec.id;
+    stateRef.dedication = cleanDedication;
     const filename = `${stateRef.slug}-${spec.filenameSuffix}.pdf`;
     applyReadyPdfBlob(pdfBlob, { filename, format: spec.id });
     setPdfReadyActionsBusy(false);
     setStatus(statusEl, `Ready: ${spec.label} PDF updated.`);
   } catch (err) {
     if (pdfReadyState !== stateRef || stateRef.renderToken !== token) return;
+    const prevSpec = reader.getPdfFormatSpec(prevFormat);
+    const dedicationInput = $("#pdf-dedication-input");
+    if (dedicationInput) dedicationInput.value = prevDedication;
+    saveLocalPdfDedication(stateRef.story?.id, prevDedication);
+    updatePdfFormatUi(prevFormat, prevDedication);
     setPdfReadyActionsBusy(false);
-    setStatus(statusEl, err?.message || "Could not update PDF.");
+    setStatus(
+      statusEl,
+      `${err?.message || "Could not update PDF."} Kept your ready ${prevSpec.shortLabel} PDF.`
+    );
   }
 }
 
