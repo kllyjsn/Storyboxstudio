@@ -4324,7 +4324,10 @@ $$("#pdf-ready-modal [data-pdf-format]").forEach((btn) => {
 $("#pdf-dedication-input")?.addEventListener("input", (event) => {
   if (!pdfReadyState) return;
   const raw = event.currentTarget.value;
-  updatePdfFormatUi(pdfReadyState.format, raw);
+  const reader = globalThis.StoryboxBookReader;
+  const clean = reader?.sanitizePdfDedication ? reader.sanitizePdfDedication(raw) : String(raw || "").trim();
+  saveLocalPdfDedication(pdfReadyState.story?.id, clean);
+  updatePdfFormatUi(pdfReadyState.format, clean);
   if (pdfDedicationDebounceTimer) window.clearTimeout(pdfDedicationDebounceTimer);
   pdfDedicationDebounceTimer = window.setTimeout(() => {
     pdfDedicationDebounceTimer = null;
