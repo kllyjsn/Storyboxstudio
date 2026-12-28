@@ -227,8 +227,14 @@ export function sanitizeEditorialSubmission(input, existing = null) {
   }
 
   const now = new Date().toISOString();
-  const rawAge = cleanSingleLine(input.ageBand || existing?.ageBand || "0-12m", 20).toLowerCase();
-  const ageBand = ALLOWED_EDITORIAL_AGE_BANDS.has(rawAge) ? rawAge : "0-12m";
+  const rawAge = cleanSingleLine(
+    input.ageBand !== undefined ? input.ageBand : existing?.ageBand || "",
+    20
+  ).toLowerCase();
+  if (!ALLOWED_EDITORIAL_AGE_BANDS.has(rawAge)) {
+    throw new Error("A valid age band is required for every editorial delivery.");
+  }
+  const ageBand = rawAge;
   const rawContentType = cleanSingleLine(
     input.contentType || existing?.contentType || "story-film",
     40
@@ -463,11 +469,15 @@ export function validateEditorialApproval(item, status, trustClearances = {}) {
   if (!item?.videoUrl && !item?.deliverableUrl) {
     throw new Error("A reviewable deliverable is required before approval.");
   }
-  const mediaUrl = item.videoUrl || item.deliverableUrl;
-  const mediaHash = item.videoUrl
-    ? item.mediaIntegrity?.videoSha256
-    : item.mediaIntegrity?.deliverableSha256;
-  if (!urlBindsHash(mediaUrl, mediaHash)) {
+  if (
+    (item.videoUrl &&
+      !urlBindsHash(item.videoUrl, item.mediaIntegrity?.videoSha256)) ||
+    (item.deliverableUrl &&
+      !urlBindsHash(
+        item.deliverableUrl,
+        item.mediaIntegrity?.deliverableSha256
+      ))
+  ) {
     throw new Error("A content-addressed deliverable hash is required before approval.");
   }
   if (
