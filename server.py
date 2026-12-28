@@ -55,6 +55,25 @@ STORY_SCHEMA = {
         "summary": {"type": "STRING"},
         "estimated_minutes": {"type": "INTEGER"},
         "parent_note": {"type": "STRING"},
+        "learning_guide": {
+            "type": "OBJECT",
+            "properties": {
+                "wonder_questions": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "story_words": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "word": {"type": "STRING"},
+                            "meaning": {"type": "STRING"},
+                        },
+                        "required": ["word", "meaning"],
+                    },
+                },
+                "hands_on_activity": {"type": "STRING"},
+            },
+            "required": ["wonder_questions", "story_words", "hands_on_activity"],
+        },
         "chapters": {
             "type": "ARRAY",
             "items": {
@@ -67,7 +86,7 @@ STORY_SCHEMA = {
             },
         },
     },
-    "required": ["title", "summary", "estimated_minutes", "parent_note", "chapters"],
+    "required": ["title", "summary", "estimated_minutes", "parent_note", "learning_guide", "chapters"],
 }
 
 OPENAI_STORY_SCHEMA = {
@@ -77,6 +96,27 @@ OPENAI_STORY_SCHEMA = {
         "summary": {"type": "string"},
         "estimated_minutes": {"type": "integer"},
         "parent_note": {"type": "string"},
+        "learning_guide": {
+            "type": "object",
+            "properties": {
+                "wonder_questions": {"type": "array", "items": {"type": "string"}},
+                "story_words": {
+                    "type": "array",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "word": {"type": "string"},
+                            "meaning": {"type": "string"},
+                        },
+                        "required": ["word", "meaning"],
+                        "additionalProperties": False,
+                    },
+                },
+                "hands_on_activity": {"type": "string"},
+            },
+            "required": ["wonder_questions", "story_words", "hands_on_activity"],
+            "additionalProperties": False,
+        },
         "chapters": {
             "type": "array",
             "items": {
@@ -90,7 +130,7 @@ OPENAI_STORY_SCHEMA = {
             },
         },
     },
-    "required": ["title", "summary", "estimated_minutes", "parent_note", "chapters"],
+    "required": ["title", "summary", "estimated_minutes", "parent_note", "learning_guide", "chapters"],
     "additionalProperties": False,
 }
 
@@ -479,6 +519,7 @@ Safety and quality rules:
 - Write for listening: natural sentences, light dialogue, no stage directions, and no lists.
 - Split the story into 3 to 5 useful audio chapters. Do not use markdown.
 - The parent_note must briefly identify any moment a parent may want to review.
+- Include learning_guide with 2-3 open-ended wonder_questions, 2-3 story_words with child-friendly meanings, and one calm, safe 2-minute screen-free hands_on_activity.
 """.strip()
 
     payload = {
