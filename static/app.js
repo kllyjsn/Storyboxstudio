@@ -761,7 +761,40 @@ function observeCreateFormVisit() {
 }
 
 const firstStorySparks = {
+  waldkindergarten: {
+    label: "Swiss Waldkindergarten",
+    age: "4-5",
+    interests: "Swiss forest trails, mossy stones, pine cones, animal tracks, and wondering how rain helps the woods grow",
+    characters: "A curious woodland explorer and a gentle red squirrel",
+    lesson: "Slowing down to notice nature with patience and wonder",
+    mood: "gentle adventure",
+  },
+  "pattern-detective": {
+    label: "Massachusetts Inquiry",
+    age: "6-7",
+    interests: "spotting patterns in leaves and stepping stones, following clues, testing clever ideas, and solving a gentle mystery",
+    characters: "An observant young inventor and a methodical badger",
+    lesson: "Asking curious questions, testing ideas, and trying again",
+    mood: "gentle adventure",
+  },
+  "pestalozzi-courage": {
+    label: "Pestalozzi Head, Heart & Hand",
+    age: "4-5",
+    interests: "noticing how a shy friend feels, lending a helping hand, and crafting a cozy lantern shelter together",
+    characters: "A warm-hearted hedgehog and a brave little robin",
+    lesson: "Using head, heart, and hands to care for others",
+    mood: "cozy and sleepy",
+  },
+  "world-words": {
+    label: "Swiss Multilingual",
+    age: "4-5",
+    interests: "wandering an Alpine meadow village, trading friendly greetings like Bonjour, Ciao, and Hallo, and sharing warm bread",
+    characters: "A cheerful mountain goat and a friendly traveling songbird",
+    lesson: "Curiosity and kindness welcome every voice",
+    mood: "silly and playful",
+  },
   moon: {
+    label: "Bedtime Calm",
     age: "4-5",
     interests: "moonlight, helping animals, and finding the way home",
     characters: "A small fox and a patient lantern owl",
@@ -769,6 +802,7 @@ const firstStorySparks = {
     mood: "cozy and sleepy",
   },
   garden: {
+    label: "See–Think–Wonder",
     age: "4-5",
     interests: "secret gardens, tiny doors, and growing flowers",
     characters: "A curious rabbit and a shy bumblebee",
@@ -776,6 +810,7 @@ const firstStorySparks = {
     mood: "gentle adventure",
   },
   space: {
+    label: "Playful Discovery",
     age: "6-7",
     interests: "friendly robots, colorful planets, and collecting moon rocks",
     characters: "A kind repair robot and a bold little comet",
@@ -795,12 +830,13 @@ function applyFirstStorySpark(sparkName) {
   const shortLength = $('input[name="minutes"][value="3"]');
   if (mood) mood.checked = true;
   if (shortLength) shortLength.checked = true;
+  if ($("#parent-confirm")) $("#parent-confirm").checked = false;
   $$("[data-story-spark]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.storySpark === sparkName));
   });
   setStatus(
     $("#form-status"),
-    "Starting point ready. Add a nickname if you want, review the details, then confirm you are the parent or guardian."
+    `${spark.label || "Starting point"} spark ready. Add a nickname if you want, review the details, then confirm you are the parent or guardian.`
   );
   trackPilotEvent("onboarding_recipe_used");
   $("#nickname").focus();
@@ -4552,6 +4588,96 @@ function activateModalBridgeVideo(clamped) {
   }
 }
 
+function renderStorybookWonderDrawer(spread, index) {
+  const drawer = $("#storybook-wonder-drawer");
+  const sc = globalThis.StoryboxStoryCircle;
+  if (!drawer || !sc?.buildPauseAndWonderGuide || !modalState) return;
+  const guide = sc.buildPauseAndWonderGuide({
+    story: modalState.story,
+    spread,
+    spreadIndex: index,
+    totalSpreads: modalState.spreads.length,
+  });
+  const focusEl = $("#storybook-wonder-focus");
+  if (focusEl) {
+    focusEl.textContent = guide.focusLabel || "Dialogic Reading Prompts";
+  }
+  const stwEl = $("#storybook-wonder-stw");
+  if (stwEl) {
+    stwEl.innerHTML = [
+      { label: "See", text: guide.seeThinkWonder.see },
+      { label: "Think", text: guide.seeThinkWonder.think },
+      { label: "Wonder", text: guide.seeThinkWonder.wonder },
+    ]
+      .map(
+        (item) =>
+          `<div class="wonder-stw-row"><dt>${escapeHtml(item.label)}</dt><dd>${escapeHtml(item.text)}</dd></div>`
+      )
+      .join("");
+  }
+  const wordsEl = $("#storybook-wonder-words");
+  if (wordsEl) {
+    wordsEl.innerHTML = (guide.richWords || [])
+      .map(
+        (entry) =>
+          `<li><strong>${escapeHtml(entry.word)}</strong><span>${escapeHtml(entry.meaning)}</span></li>`
+      )
+      .join("");
+  }
+  const activityEl = $("#storybook-wonder-activity");
+  if (activityEl && guide.activity) {
+    const hhhParts = [
+      guide.activity.head ? `<span><strong>Head:</strong> ${escapeHtml(guide.activity.head)}</span>` : "",
+      guide.activity.heart ? `<span><strong>Heart:</strong> ${escapeHtml(guide.activity.heart)}</span>` : "",
+      guide.activity.hand ? `<span><strong>Hand:</strong> ${escapeHtml(guide.activity.hand)}</span>` : "",
+    ]
+      .filter(Boolean)
+      .join("");
+    activityEl.innerHTML = `
+      <div class="wonder-activity-head">
+        <span class="wonder-activity-badge">2-min screen-free · Head, Heart &amp; Hand</span>
+        <h4>${escapeHtml(guide.activity.title)}</h4>
+      </div>
+      <p>${escapeHtml(guide.activity.description)}</p>
+      ${hhhParts ? `<div class="wonder-hhh-grid">${hhhParts}</div>` : ""}
+    `;
+  }
+}
+
+function setStorybookWonderOpen(isOpen, { pauseIfPlaying = false } = {}) {
+  const drawer = $("#storybook-wonder-drawer");
+  const toggleBtn = $("#storybook-toggle-wonder");
+  const noteEl = $("#storybook-wonder-note");
+  if (!drawer || !toggleBtn) return;
+  const nextOpen = Boolean(isOpen);
+  drawer.classList.toggle("hidden", !nextOpen);
+  toggleBtn.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+  toggleBtn.classList.toggle("is-active", nextOpen);
+  if (!nextOpen) {
+    if (noteEl) {
+      noteEl.classList.add("hidden");
+    }
+    return;
+  }
+  if (modalState) {
+    const spread = modalState.spreads[modalState.index];
+    renderStorybookWonderDrawer(spread, modalState.index);
+    if (pauseIfPlaying && modalState.playing) {
+      stopStorybookAutoAdvance();
+      stopReadAlongNoAudioTimer();
+      if (modalState.hasAudio) $("#storybook-audio")?.pause();
+      setStorybookPlaying(false);
+      if (noteEl) {
+        const noteText = $("#storybook-wonder-note-text");
+        if (noteText) noteText.textContent = "Paused for a quick chat — tap Resume story when you're ready.";
+        noteEl.classList.remove("hidden");
+      }
+    } else if (noteEl) {
+      noteEl.classList.add("hidden");
+    }
+  }
+}
+
 function renderStorybookChapter(index, { seekAudio = false } = {}) {
   if (!modalState) return;
   const { spreads, urls, movieUrls, preferMovie } = modalState;
@@ -4574,6 +4700,7 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
   $("#storybook-chapter-label").textContent = `Scene ${clamped + 1} of ${spreads.length} · Chapter ${spread.chapterIndex + 1}${bridgeBadge}`;
   $("#storybook-caption-title").textContent = spread.chapterTitle || `Chapter ${spread.chapterIndex + 1}`;
   renderStorybookCaptionText(spread, clamped);
+  renderStorybookWonderDrawer(spread, clamped);
   $("#storybook-prev").disabled = clamped === 0;
   $("#storybook-next").disabled = clamped === spreads.length - 1;
 
@@ -4746,6 +4873,7 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
 
   $("#storybook-caption").classList.remove("hidden");
   $("#toggle-captions").textContent = "Hide text";
+  setStorybookWonderOpen(false);
   const readAlongBtn = $("#storybook-toggle-read-along");
   if (readAlongBtn) {
     readAlongBtn.textContent = readAlongPreferred ? "Read-Along: On" : "Read-Along: Off";
@@ -4829,6 +4957,7 @@ function closeStorybookModal() {
   modalMovieUrls.forEach((url) => URL.revokeObjectURL(url));
   modalMovieUrls.clear();
   modalState = null;
+  setStorybookWonderOpen(false);
   $("#storybook-modal").classList.add("hidden");
   setBackgroundInert(false);
   document.body.style.overflow = "";
@@ -4879,6 +5008,24 @@ $("#storybook-next").addEventListener("click", () => {
 $("#toggle-captions").addEventListener("click", () => {
   const hidden = $("#storybook-caption").classList.toggle("hidden");
   $("#toggle-captions").textContent = hidden ? "Show text" : "Hide text";
+});
+$("#storybook-toggle-wonder")?.addEventListener("click", () => {
+  const drawer = $("#storybook-wonder-drawer");
+  if (!drawer) return;
+  const shouldOpen = drawer.classList.contains("hidden");
+  setStorybookWonderOpen(shouldOpen, { pauseIfPlaying: true });
+  if (shouldOpen) drawer.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+});
+$("#storybook-wonder-close")?.addEventListener("click", () => {
+  setStorybookWonderOpen(false);
+  $("#storybook-toggle-wonder")?.focus();
+});
+$("#storybook-wonder-resume")?.addEventListener("click", () => {
+  setStorybookWonderOpen(false);
+  if (modalState && !modalState.playing) {
+    $("#storybook-play")?.click();
+  }
+  $("#storybook-play")?.focus();
 });
 $("#storybook-toggle-score")?.addEventListener("click", () => {
   if (!modalCinemaScore) return;
@@ -6654,12 +6801,19 @@ async function renderStoryCircleStep() {
       art.className = `story-circle-place-art story-circle-place-${place.tone}`;
       art.setAttribute("aria-hidden", "true");
       art.textContent = place.symbol;
+      card.append(art);
+      if (place.inquiryTag) {
+        const tag = document.createElement("span");
+        tag.className = "story-circle-inquiry-tag";
+        tag.textContent = place.inquiryTag;
+        card.append(tag);
+      }
       const title = document.createElement("strong");
       title.textContent = place.title;
       const caption = document.createElement("span");
       caption.className = "story-circle-card-caption";
       caption.textContent = place.caption;
-      card.append(art, title, caption);
+      card.append(title, caption);
       if (selected) {
         const check = document.createElement("span");
         check.className = "story-circle-check";
@@ -6692,12 +6846,19 @@ async function renderStoryCircleStep() {
       badge.className = "story-circle-card-badge";
       badge.setAttribute("aria-hidden", "true");
       badge.textContent = quest.badge;
+      card.append(badge);
+      if (quest.inquiryTag) {
+        const tag = document.createElement("span");
+        tag.className = "story-circle-inquiry-tag";
+        tag.textContent = quest.inquiryTag;
+        card.append(tag);
+      }
       const title = document.createElement("strong");
       title.textContent = quest.title;
       const caption = document.createElement("span");
       caption.className = "story-circle-card-caption";
       caption.textContent = quest.caption;
-      card.append(badge, title, caption);
+      card.append(title, caption);
       if (selected) {
         const check = document.createElement("span");
         check.className = "story-circle-check";

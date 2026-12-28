@@ -1236,8 +1236,8 @@ test("StoryboxStoryCircle defines 4 spoken-friendly steps, builds bounded parent
   await import("../static/story-circle.js");
   const sc = globalThis.StoryboxStoryCircle;
   assert.equal(sc.STORY_CIRCLE_STEPS.length, 4);
-  assert.equal(sc.STORY_CIRCLE_PLACES.length, 4);
-  assert.equal(sc.STORY_CIRCLE_QUESTS.length, 4);
+  assert.equal(sc.STORY_CIRCLE_PLACES.length, 6);
+  assert.equal(sc.STORY_CIRCLE_QUESTS.length, 6);
   assert.equal(sc.STORY_CIRCLE_MOODS.length, 3);
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_circle_opened"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_circle_completed"));
@@ -1512,6 +1512,155 @@ test("Private on-device family voice UI hooks, Permissions-Policy, and privacy b
   assert.match(app, /data-library-voice="family"/);
   assert.match(toml, /Permissions-Policy\s*=\s*"camera=\(\), geolocation=\(\), microphone=\(self\)"/);
   assert.match(serverPy, /microphone=\(self\)/);
+});
+
+test("Swiss + Massachusetts inquiry themes power First-Story Sparks and Story Circle without auto-consent", async () => {
+  await import("../static/story-circle.js");
+  const sc = globalThis.StoryboxStoryCircle;
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+
+  for (const spark of ["waldkindergarten", "pattern-detective", "pestalozzi-courage", "world-words", "moon"]) {
+    assert.match(html, new RegExp(`data-story-spark="${spark}"`));
+  }
+
+  const placeIds = new Set(sc.STORY_CIRCLE_PLACES.map((p) => p.id));
+  assert.ok(placeIds.has("alpine-woods"));
+  assert.ok(placeIds.has("harbor-workshop"));
+
+  const questIds = new Set(sc.STORY_CIRCLE_QUESTS.map((q) => q.id));
+  for (const id of ["nature-explorer", "pattern-detective", "empathy-courage", "world-words"]) {
+    assert.ok(questIds.has(id));
+  }
+
+  const inquiryDraft = sc.buildStoryCircleDraft({
+    selectedCharacters: [{ id: "starter-pippa", name: "Pippa", isStarter: true }],
+    placeId: "alpine-woods",
+    questId: "world-words",
+    moodValue: "gentle adventure",
+  });
+  assert.equal(inquiryDraft.place.title, "Alpine Forest Trail");
+  assert.equal(inquiryDraft.quest.title, "Gentle world words");
+  assert.equal(inquiryDraft.inquiryTag, "Swiss Multilingual");
+  assert.ok(inquiryDraft.interests.length > 20 && inquiryDraft.interests.length <= 180);
+  assert.ok(inquiryDraft.lesson.length > 5 && inquiryDraft.lesson.length <= 180);
+
+  for (const place of sc.STORY_CIRCLE_PLACES) {
+    for (const quest of sc.STORY_CIRCLE_QUESTS) {
+      const combo = sc.buildStoryCircleDraft({ placeId: place.id, questId: quest.id });
+      assert.ok(
+        combo.interests.length <= 180,
+        `${place.id} + ${quest.id} left too little budget for parent interests (${combo.interests.length} chars)`
+      );
+    }
+  }
+
+  const sparkStart = app.indexOf("function applyFirstStorySpark(");
+  const sparkEnd = app.indexOf("function escapeHtml(", sparkStart);
+  assert.ok(sparkStart > 0 && sparkEnd > sparkStart);
+  const sparkFn = app.slice(sparkStart, sparkEnd);
+  assert.doesNotMatch(sparkFn, /parent-confirm.*checked\s*=\s*true/);
+  assert.match(sparkFn, /parent-confirm.*checked\s*=\s*false/);
+});
+
+test("Pause & Wonder drawer reads story.learning_guide and falls back cleanly for existing stories", async () => {
+  await import("../static/story-circle.js");
+  const sc = globalThis.StoryboxStoryCircle;
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const css = fs.readFileSync(new URL("../static/styles.css", import.meta.url), "utf8");
+
+  assert.match(html, /id="storybook-toggle-wonder"/);
+  assert.match(html, /class="storybook-wonder-drawer hidden" id="storybook-wonder-drawer"/);
+  assert.match(html, /id="storybook-wonder-stw"/);
+  assert.match(html, /id="storybook-wonder-words"/);
+  assert.match(html, /id="storybook-wonder-activity"/);
+  assert.match(app, /function renderStorybookWonderDrawer/);
+  assert.match(app, /function setStorybookWonderOpen/);
+  assert.match(css, /\.storybook-wonder-drawer/);
+
+  const guidedStory = {
+    title: "The Alpine Lantern",
+    chapters: [{ title: "Pine Trail", text: "Pippa said Bonjour to the curious squirrel." }],
+    learning_guide: {
+      pedagogy_focus: "Swiss Waldkindergarten",
+      see_think_wonder: {
+        see: "Which mossy shapes do you spot along the trail?",
+        think: "Why do you think Pippa paused to listen?",
+        wonder: "What might live underneath the damp log?",
+      },
+      rich_words: [
+        { word: "Bonjour", meaning: "A friendly French hello", language: "French" },
+        { word: "Mossy", meaning: "Covered in soft green forest moss" },
+      ],
+      head_heart_hand: {
+        title: "Pinecone Observation",
+        description: "Hold a leaf or household object and describe two textures together.",
+        head: "Notice small patterns",
+        heart: "Appreciate living things",
+        hand: "Trace the edges gently",
+      },
+    },
+  };
+  const fromGuide = sc.buildPauseAndWonderGuide({
+    story: guidedStory,
+    spread: { chapterIndex: 0, chapterTitle: "Pine Trail", text: "Pippa said Bonjour to the curious squirrel." },
+    spreadIndex: 0,
+    totalSpreads: 4,
+  });
+  assert.equal(fromGuide.source, "learning_guide");
+  assert.equal(fromGuide.focusLabel, "Swiss Waldkindergarten");
+  assert.equal(fromGuide.seeThinkWonder.see, "Which mossy shapes do you spot along the trail?");
+  assert.equal(fromGuide.richWords.length, 2);
+  assert.equal(fromGuide.richWords[0].word, "Bonjour");
+  assert.match(fromGuide.richWords[0].meaning, /\(French\)/);
+  assert.equal(fromGuide.activity.title, "Pinecone Observation");
+  assert.equal(fromGuide.activity.hand, "Trace the edges gently");
+
+  const legacyStory = {
+    title: "The Mossy Creek Boat",
+    summary: "Pippa and Bramble notice patterns by the lantern stream.",
+    chapters: [
+      {
+        title: "Morning Creek",
+        text: "Pippa held her warm lantern beside the mossy stream and spotted footprints in the mud.",
+      },
+    ],
+  };
+  const fallback = sc.buildPauseAndWonderGuide({
+    story: legacyStory,
+    spread: {
+      chapterIndex: 0,
+      chapterTitle: "Morning Creek",
+      text: "Pippa held her warm lantern beside the mossy stream and spotted footprints in the mud.",
+    },
+    spreadIndex: 0,
+    totalSpreads: 3,
+  });
+  assert.equal(fallback.source, "fallback");
+  assert.match(fallback.seeThinkWonder.see, /Morning Creek/);
+  assert.ok(fallback.seeThinkWonder.think.length > 15);
+  assert.ok(fallback.seeThinkWonder.wonder.length > 15);
+  assert.ok(fallback.richWords.length >= 2);
+  assert.ok(fallback.richWords.some((w) => w.word === "Lantern" || w.word === "Mossy"));
+  assert.ok(fallback.activity.title.length > 5);
+  assert.ok(fallback.activity.description.length > 20);
+
+  const ciaoFallback = sc.buildPauseAndWonderGuide({
+    story: { title: "Sunny Wave", chapters: [{ title: "Hello", text: '"Ciao!" waved Pippa.' }] },
+    spread: { chapterIndex: 0, chapterTitle: "Hello", text: '"Ciao!" waved Pippa.' },
+    spreadIndex: 0,
+    totalSpreads: 1,
+  });
+  assert.ok(ciaoFallback.richWords.some((w) => w.word === "Ciao" && /Italian/i.test(w.meaning)));
+
+  const marketFallback = sc.buildPauseAndWonderGuide({
+    story: { title: "Sunday Market", chapters: [{ title: "Apples", text: "Pippa carried warm apples through the village market." }] },
+    spread: { chapterIndex: 0, chapterTitle: "Apples", text: "Pippa carried warm apples through the village market." },
+    spreadIndex: 0,
+    totalSpreads: 1,
+  });
+  assert.doesNotMatch(marketFallback.activity.title, /World-Word Greeting/i);
 });
 
 test("Swiss and Massachusetts learning engine calibrates prompts, bounds learning_guide, and wires UI + PDF back page", () => {

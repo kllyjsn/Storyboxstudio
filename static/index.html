@@ -100,9 +100,9 @@
           </div>
           <section class="story-circle-launcher" id="story-circle-launcher" aria-labelledby="story-circle-launcher-title">
             <div>
-              <p class="eyebrow">Make a story together</p>
+              <p class="eyebrow">Make a story together · Swiss &amp; MA inquiry</p>
               <h3 id="story-circle-launcher-title">Story Circle mode</h3>
-              <p>Sit with your child and answer 4 big picture questions together. You review every detail before anything is created.</p>
+              <p>Sit with your child and answer 4 big picture questions together—from Waldkindergarten nature walks to pattern mysteries. You review every detail before anything is created.</p>
             </div>
             <button class="secondary-button compact" type="button" id="open-story-circle-btn">Start Story Circle</button>
           </section>
@@ -140,22 +140,40 @@
               <li data-first-story-step="keep"><span>3</span>Approve and keep</li>
             </ol>
             <div class="first-story-guide-copy">
-              <p class="eyebrow">New here? Start in seconds</p>
+              <p class="eyebrow">Swiss &amp; Massachusetts inquiry sparks · Start in seconds</p>
               <h3 id="first-story-guide-title">Choose a story spark</h3>
-              <p>We will fill in a safe starting point. Change anything before creating it.</p>
+              <p>Curated early-learning starting points inspired by Swiss Waldkindergarten, Pestalozzi, and Massachusetts inquiry schools. Change anything before creating it.</p>
             </div>
             <div class="story-spark-grid">
+              <button type="button" class="story-spark" data-story-spark="waldkindergarten">
+                <em class="story-spark-tag">Swiss Waldkindergarten</em>
+                <strong>Forest nature explorer</strong>
+                <span>Mossy trails, tracks, and noticing nature up close</span>
+              </button>
+              <button type="button" class="story-spark" data-story-spark="pattern-detective">
+                <em class="story-spark-tag">MA Inquiry</em>
+                <strong>Pattern &amp; problem detective</strong>
+                <span>Clues, rhythms, and testing clever ideas</span>
+              </button>
+              <button type="button" class="story-spark" data-story-spark="pestalozzi-courage">
+                <em class="story-spark-tag">Head, Heart &amp; Hand</em>
+                <strong>Empathy &amp; quiet courage</strong>
+                <span>Noticing a shy friend and building something kind</span>
+              </button>
+              <button type="button" class="story-spark" data-story-spark="world-words">
+                <em class="story-spark-tag">Swiss Multilingual</em>
+                <strong>Gentle world words</strong>
+                <span>Friendly greetings across Alpine meadows</span>
+              </button>
               <button type="button" class="story-spark" data-story-spark="moon">
+                <em class="story-spark-tag">Bedtime Calm</em>
                 <strong>Moonlight rescue</strong>
                 <span>A cozy animal adventure</span>
               </button>
               <button type="button" class="story-spark" data-story-spark="garden">
+                <em class="story-spark-tag">See–Think–Wonder</em>
                 <strong>Secret garden</strong>
                 <span>A gentle friendship tale</span>
-              </button>
-              <button type="button" class="story-spark" data-story-spark="space">
-                <strong>Kind robot</strong>
-                <span>A playful space story</span>
               </button>
             </div>
           </section>
@@ -822,6 +840,7 @@
           <button type="button" class="secondary-button compact" id="storybook-next">Next</button>
           <button type="button" class="text-button" id="toggle-captions">Hide text</button>
           <button type="button" class="text-button" id="storybook-toggle-read-along" aria-pressed="true">Read-Along: On</button>
+          <button type="button" class="text-button wonder-toggle-btn" id="storybook-toggle-wonder" aria-expanded="false" aria-controls="storybook-wonder-drawer">Pause &amp; Wonder</button>
           <button type="button" class="text-button" id="storybook-print-book">Print / PDF</button>
           <button type="button" class="text-button hidden" id="storybook-toggle-score">Music: On</button>
           <button type="button" class="text-button hidden" id="storybook-download-movie">Download</button>
@@ -838,6 +857,30 @@
         <h3 id="storybook-caption-title"></h3>
         <p id="storybook-caption-text"></p>
       </div>
+      <section class="storybook-wonder-drawer hidden" id="storybook-wonder-drawer" aria-labelledby="storybook-wonder-title">
+        <div class="storybook-wonder-header">
+          <div>
+            <p class="eyebrow" id="storybook-wonder-focus">Dialogic Reading Prompts</p>
+            <h3 id="storybook-wonder-title">Pause &amp; Wonder together</h3>
+          </div>
+          <button type="button" class="text-button" id="storybook-wonder-close" aria-label="Close Pause and Wonder drawer">Hide</button>
+        </div>
+        <div class="storybook-wonder-note hidden" id="storybook-wonder-note" role="status" aria-live="polite">
+          <span id="storybook-wonder-note-text">Paused for a quick chat.</span>
+          <button type="button" class="secondary-button compact" id="storybook-wonder-resume">Resume story</button>
+        </div>
+        <div class="storybook-wonder-grid">
+          <div class="wonder-card wonder-stw-card">
+            <h4>See · Think · Wonder</h4>
+            <dl class="wonder-stw-list" id="storybook-wonder-stw"></dl>
+          </div>
+          <div class="wonder-card wonder-words-card">
+            <h4>Rich story words</h4>
+            <ul class="wonder-word-list" id="storybook-wonder-words"></ul>
+          </div>
+        </div>
+        <div class="wonder-card wonder-activity-card" id="storybook-wonder-activity"></div>
+      </section>
       <div class="video-interest-box" id="video-interest-box">
         <div>
           <strong>Free pilot question</strong>
