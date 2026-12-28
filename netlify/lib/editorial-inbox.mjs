@@ -5,6 +5,11 @@ const EDITORIAL_STORE = "storybox-editorial-inbox";
 const INDEX_KEY = "items-index";
 const MAX_INBOX_ITEMS = 120;
 const MAX_THUMBNAIL_DATA_URL_LEN = 450000;
+const ALLOWED_ART_LICENSES = new Set([
+  "original-storybox",
+  "licensed",
+  "public-domain",
+]);
 
 export const EDITORIAL_STATUSES = ["inbox", "approved", "revisions", "published", "archived"];
 export const ALLOWED_EDITORIAL_STATUSES = new Set(EDITORIAL_STATUSES);
@@ -84,14 +89,58 @@ export function sanitizeArtProvenance(value) {
   const prompt = cleanMultiLine(value.prompt, 2000);
   const sourceRecord = cleanSingleLine(value.sourceRecord, 600);
   const contentHash = cleanSingleLine(value.contentHash, 64).toLowerCase();
-  if (!model || !prompt || !sourceRecord || !/^[a-f0-9]{64}$/.test(contentHash)) return null;
+  const license = cleanSingleLine(value.license, 40).toLowerCase();
+  const generationSettings = cleanMultiLine(value.generationSettings, 1200);
+  const rightsRecord = cleanSingleLine(value.rightsRecord, 600);
+  if (
+    !model ||
+    !prompt ||
+    !sourceRecord ||
+    !ALLOWED_ART_LICENSES.has(license) ||
+    !generationSettings ||
+    !rightsRecord ||
+    !/^[a-f0-9]{64}$/.test(contentHash) ||
+    value.containsChildPhoto !== false ||
+    value.livingArtistImitation !== false ||
+    value.thirdPartyFranchise !== false
+  ) {
+    return null;
+  }
   return {
     model,
     prompt,
     sourceRecord,
     generatedAt: cleanSingleLine(value.generatedAt, 40),
     contentHash,
+    license,
+    generationSettings,
+    rightsRecord,
+    containsChildPhoto: false,
+    livingArtistImitation: false,
+    thirdPartyFranchise: false,
   };
+}
+
+function sanitizeSha256(value) {
+  const hash = cleanSingleLine(value, 64).toLowerCase();
+  return /^[a-f0-9]{64}$/.test(hash) ? hash : "";
+}
+
+export function sanitizeMediaIntegrity(value, existing = null) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return existing || null;
+  }
+  const sanitized = {
+    videoSha256: sanitizeSha256(value.videoSha256),
+    captionsSha256: sanitizeSha256(value.captionsSha256),
+    deliverableSha256: sanitizeSha256(value.deliverableSha256),
+  };
+  return Object.values(sanitized).some(Boolean) ? sanitized : existing || null;
+}
+
+function urlBindsHash(url, hash) {
+  if (!url || !hash) return false;
+  return String(url).toLowerCase().includes(hash.slice(0, 16));
 }
 
 export function verifyDirectorBearerToken(req, configuredToken = process.env.STORYBOX_DIRECTOR_INBOX_TOKEN) {
@@ -219,6 +268,7 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     directorNote: cleanMultiLine(input.directorNote ?? existing?.directorNote ?? "", 1200),
     thumbnailDataUrl,
     artProvenance,
+    mediaIntegrity: sanitizeMediaIntegrity(input.mediaIntegrity, existing?.mediaIntegrity),
     videoUrl:
       input.videoUrl !== undefined
         ? sanitizeHttpsUrl(String(input.videoUrl || ""))
@@ -339,10 +389,25 @@ export function validateEditorialApproval(item, status, trustClearances = {}) {
     if (!item.captionsUrl) {
       throw new Error("Captions are required before approving this film.");
     }
+    if (
+      !urlBindsHash(item.videoUrl, item.mediaIntegrity?.videoSha256) ||
+      !urlBindsHash(item.captionsUrl, item.mediaIntegrity?.captionsSha256)
+    ) {
+      throw new Error(
+        "Content-addressed video and caption hashes are required before approval."
+      );
+    }
     return;
   }
   if (!item?.videoUrl && !item?.deliverableUrl) {
     throw new Error("A reviewable deliverable is required before approval.");
+  }
+  const mediaUrl = item.videoUrl || item.deliverableUrl;
+  const mediaHash = item.videoUrl
+    ? item.mediaIntegrity?.videoSha256
+    : item.mediaIntegrity?.deliverableSha256;
+  if (!urlBindsHash(mediaUrl, mediaHash)) {
+    throw new Error("A content-addressed deliverable hash is required before approval.");
   }
 }
 
@@ -381,8 +446,12 @@ async function writeIndex(store, ids) {
 }
 
 function mergeEditorialReview(item, review) {
+  const reviewMatchesRevision =
+    review &&
+    typeof review === "object" &&
+    review.revisionId === item.revisionId;
   const safeReview =
-    review && typeof review === "object"
+    reviewMatchesRevision
       ? {
           status: ALLOWED_EDITORIAL_STATUSES.has(review.status) ? review.status : "inbox",
           rating:
@@ -420,10 +489,12 @@ export async function listEditorialInboxItems({ status = "all", store: overrideS
   const ids = await listItemIds(store);
   const loaded = await Promise.all(
     ids.map(async (id) => {
-      const [item, review] = await Promise.all([
-        store.get(`item/${id}`, { type: "json" }).catch(() => null),
-        store.get(`review/${id}`, { type: "json" }).catch(() => null),
-      ]);
+      const item = await store.get(`item/${id}`, { type: "json" }).catch(() => null);
+      const review = item?.revisionId
+        ? await store
+            .get(`review/${id}/${item.revisionId}`, { type: "json" })
+            .catch(() => null)
+        : null;
       return item ? mergeEditorialReview(item, review) : null;
     })
   );
@@ -459,11 +530,13 @@ export async function getEditorialFeedback(id, { store: overrideStore } = {}) {
   const safeId = sanitizeEditorialId(id);
   if (!safeId) return null;
   const store = getEditorialStore(overrideStore);
-  const [item, review] = await Promise.all([
-    store.get(`item/${safeId}`, { type: "json" }).catch(() => null),
-    store.get(`review/${safeId}`, { type: "json" }).catch(() => null),
-  ]);
+  const item = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
   if (!item) return null;
+  const review = item.revisionId
+    ? await store
+        .get(`review/${safeId}/${item.revisionId}`, { type: "json" })
+        .catch(() => null)
+    : null;
   const merged = mergeEditorialReview(item, review);
   return {
     id: merged.id,
@@ -492,9 +565,6 @@ export async function upsertEditorialInboxItem(payload, { store: overrideStore }
   if (typeof store.list !== "function") {
     await writeIndex(store, [item.id, ...ids]);
   }
-  if (existing) {
-    await store.delete(`review/${item.id}`);
-  }
   const { counts } = await listEditorialInboxItems({ store });
   return { item: mergeEditorialReview(item, null), counts, created: !existing };
 }
@@ -503,10 +573,7 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
   const safeId = sanitizeEditorialId(id);
   if (!safeId) throw new Error("A valid editorial item id is required.");
   const store = getEditorialStore(overrideStore);
-  const [item, existingReview] = await Promise.all([
-    store.get(`item/${safeId}`, { type: "json" }).catch(() => null),
-    store.get(`review/${safeId}`, { type: "json" }).catch(() => null),
-  ]);
+  const item = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
   if (!item) return null;
   if (!patch?.revisionId || patch.revisionId !== item.revisionId) {
     const error = new Error(
@@ -515,6 +582,8 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
     error.statusCode = 409;
     throw error;
   }
+  const reviewKey = `review/${safeId}/${item.revisionId}`;
+  const existingReview = await store.get(reviewKey, { type: "json" }).catch(() => null);
   const reviewBase = existingReview || {
     status: "inbox",
     rating: null,
@@ -525,24 +594,54 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
   const updatedReview = sanitizeEditorialPatch(patch, reviewBase);
   validateEditorialApproval(item, updatedReview.status, updatedReview.trustClearances);
   const reviewRecord = {
+    revisionId: item.revisionId,
     status: updatedReview.status,
     rating: updatedReview.rating,
     editorNote: updatedReview.editorNote,
     reviewedAt: updatedReview.reviewedAt,
     trustClearances: updatedReview.trustClearances,
   };
-  await store.setJSON(`review/${safeId}`, reviewRecord);
+  await store.setJSON(reviewKey, reviewRecord);
   const { counts } = await listEditorialInboxItems({ store });
   return { item: mergeEditorialReview(item, reviewRecord), counts };
 }
 
-export async function deleteEditorialInboxItem(id, { store: overrideStore } = {}) {
+export async function deleteEditorialInboxItem(
+  id,
+  { revisionId = "", store: overrideStore } = {}
+) {
   const safeId = sanitizeEditorialId(id);
   if (!safeId) throw new Error("A valid editorial item id is required.");
   const store = getEditorialStore(overrideStore);
   const existing = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
   if (!existing) return null;
-  await Promise.all([store.delete(`item/${safeId}`), store.delete(`review/${safeId}`)]);
+  if (!revisionId || revisionId !== existing.revisionId) {
+    const error = new Error(
+      "A newer Director revision arrived. Refresh the inbox before deleting."
+    );
+    error.statusCode = 409;
+    throw error;
+  }
+  const reviewKey = `review/${safeId}/${existing.revisionId}`;
+  const currentReview = await store.get(reviewKey, { type: "json" }).catch(() => null);
+  if (currentReview?.status !== "archived") {
+    const error = new Error("Only archived deliveries can be permanently deleted.");
+    error.statusCode = 409;
+    throw error;
+  }
+  const reviewKeys = [reviewKey];
+  if (typeof store.list === "function") {
+    const result = await store.list({ prefix: `review/${safeId}/` });
+    reviewKeys.splice(
+      0,
+      reviewKeys.length,
+      ...(result?.blobs || []).map((blob) => blob.key).filter(Boolean)
+    );
+  }
+  await Promise.all([
+    store.delete(`item/${safeId}`),
+    ...reviewKeys.map((key) => store.delete(key)),
+  ]);
   if (typeof store.list !== "function") {
     const ids = await readIndex(store);
     await writeIndex(store, ids.filter((entry) => entry !== safeId));

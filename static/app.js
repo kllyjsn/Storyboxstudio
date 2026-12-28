@@ -6176,7 +6176,20 @@ function renderEditorialInbox(data) {
                     item.artProvenance
                       ? `<p><strong>Art provenance:</strong> ${escapeHtml(item.artProvenance.model || "Unknown model")} · ${escapeHtml(
                           item.artProvenance.sourceRecord || "No source record"
-                        )}</p><p class="editorial-preserve-lines">${escapeHtml(item.artProvenance.prompt || "")}</p>`
+                        )}</p><p><strong>Rights:</strong> ${escapeHtml(
+                          item.artProvenance.license || "Unspecified"
+                        )} · ${escapeHtml(item.artProvenance.rightsRecord || "No rights record")}</p><p class="editorial-preserve-lines">${escapeHtml(
+                          item.artProvenance.prompt || ""
+                        )}</p>`
+                      : ""
+                  }
+                  ${
+                    item.mediaIntegrity
+                      ? `<p><strong>Media integrity:</strong> ${escapeHtml(
+                          item.mediaIntegrity.videoSha256 ||
+                            item.mediaIntegrity.deliverableSha256 ||
+                            ""
+                        ).slice(0, 16)}…</p>`
                       : ""
                   }
                   ${item.youtubeDescription ? `<p class="editorial-preserve-lines">${escapeHtml(item.youtubeDescription)}</p>` : ""}
@@ -6410,7 +6423,9 @@ async function deleteEditorialItem(card) {
   if (status) status.textContent = "Deleting…";
   try {
     const response = await fetch(
-      `/api/editorial-inbox?id=${encodeURIComponent(card.dataset.editorialId)}`,
+      `/api/editorial-inbox?id=${encodeURIComponent(card.dataset.editorialId)}&revision=${encodeURIComponent(
+        card.dataset.editorialRevision || ""
+      )}`,
       { method: "DELETE" }
     );
     const data = await response.json().catch(() => ({}));

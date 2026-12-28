@@ -112,17 +112,24 @@ export async function handleEditorialInboxRequest(req, deps = {}) {
   if (method === "DELETE") {
     const url = new URL(req.url);
     const id = sanitizeEditorialId(url.searchParams.get("id") || "");
+    const revisionId = String(url.searchParams.get("revision") || "").trim();
     if (!id) {
       return finalize(jsonResponse({ error: "A valid editorial item id is required." }, 400), access.auth);
     }
     try {
-      const result = await deleteEditorialInboxItem(id, { store });
+      const result = await deleteEditorialInboxItem(id, { revisionId, store });
       if (!result) {
         return finalize(jsonResponse({ error: "Editorial inbox item not found." }, 404), access.auth);
       }
       return finalize(jsonResponse(result), access.auth);
     } catch (err) {
-      return finalize(jsonResponse({ error: err.message || "Unable to delete editorial item." }, 400), access.auth);
+      return finalize(
+        jsonResponse(
+          { error: err.message || "Unable to delete editorial item." },
+          Number(err.statusCode) || 400
+        ),
+        access.auth
+      );
     }
   }
 

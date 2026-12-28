@@ -153,6 +153,8 @@ test("editorial thumbnails require provenance and stay out of list responses", a
     },
   };
   const tinyPng = `data:image/png;base64,${Buffer.from("thumbnail").toString("base64")}`;
+  const videoHash = "a".repeat(64);
+  const captionsHash = "b".repeat(64);
   assert.equal(sanitizeArtProvenance({ model: "x", prompt: "", sourceRecord: "manifest.json" }), null);
   await assert.rejects(
     () =>
@@ -173,9 +175,19 @@ test("editorial thumbnails require provenance and stay out of list responses", a
         prompt: "A calm watercolor pattern parade.",
         sourceRecord: "factory/output/pattern-film/manifest.json",
         contentHash: createHash("sha256").update(tinyPng).digest("hex"),
+        license: "original-storybox",
+        generationSettings: "Model defaults; 16:9 watercolor; no reference artist.",
+        rightsRecord: "factory/output/pattern-film/manifest.json",
+        containsChildPhoto: false,
+        livingArtistImitation: false,
+        thirdPartyFranchise: false,
       },
-      videoUrl: "https://cdn.example.com/pattern.mp4",
-      captionsUrl: "https://cdn.example.com/pattern.srt",
+      videoUrl: `https://cdn.example.com/pattern-${videoHash.slice(0, 16)}.mp4`,
+      captionsUrl: `https://cdn.example.com/pattern-${captionsHash.slice(0, 16)}.srt`,
+      mediaIntegrity: {
+        videoSha256: videoHash,
+        captionsSha256: captionsHash,
+      },
     },
     { store }
   );
@@ -212,7 +224,7 @@ test("editorial thumbnails require provenance and stay out of list responses", a
   assert.equal(afterRevision.items[0].title, "Pattern Film, revised");
   assert.equal(afterRevision.items[0].status, "inbox");
   assert.equal(afterRevision.items[0].editorNote, "");
-  assert.equal(afterRevision.items[0].videoUrl, "https://cdn.example.com/pattern.mp4");
+  assert.match(afterRevision.items[0].videoUrl, new RegExp(videoHash.slice(0, 16)));
 
   records.set(
     "items-index",
@@ -222,24 +234,37 @@ test("editorial thumbnails require provenance and stay out of list responses", a
     () => upsertEditorialInboxItem({ id: "overflow", title: "Overflow" }, { store }),
     /Inbox is full/
   );
-  records.set("review/existing-0", { status: "archived" });
   await assert.rejects(
     () => upsertEditorialInboxItem({ id: "invalid", title: "" }, { store }),
     /title is required/
   );
-  assert.equal(records.has("review/existing-0"), true);
   await assert.rejects(
     () => upsertEditorialInboxItem({ id: "replacement", title: "Replacement" }, { store }),
     /Permanently delete/
   );
-  assert.equal(records.has("review/existing-0"), true);
   records.set("item/existing-0", {
     id: "existing-0",
     title: "Archived",
+    revisionId: "archived-revision",
     createdAt: new Date(0).toISOString(),
     updatedAt: new Date(0).toISOString(),
   });
-  await deleteEditorialInboxItem("existing-0", { store });
+  records.set("review/existing-0/archived-revision", {
+    revisionId: "archived-revision",
+    status: "archived",
+  });
+  await assert.rejects(
+    () =>
+      deleteEditorialInboxItem("existing-0", {
+        revisionId: "stale-revision",
+        store,
+      }),
+    /newer Director revision/
+  );
+  await deleteEditorialInboxItem("existing-0", {
+    revisionId: "archived-revision",
+    store,
+  });
   await assert.doesNotReject(() =>
     upsertEditorialInboxItem({ id: "replacement", title: "Replacement" }, { store })
   );
@@ -247,6 +272,9 @@ test("editorial thumbnails require provenance and stay out of list responses", a
 
 test("editorial approval requires inspectable deliverables and captions for films", () => {
   const cleared = { moderation: true, rights: true, provider: true };
+  const videoHash = "c".repeat(64);
+  const captionsHash = "d".repeat(64);
+  const deliverableHash = "e".repeat(64);
   assert.throws(
     () => validateEditorialApproval({ contentType: "story-film" }, "approved", cleared),
     /video is required/
@@ -264,8 +292,9 @@ test("editorial approval requires inspectable deliverables and captions for film
     validateEditorialApproval(
       {
         contentType: "story-film",
-        videoUrl: "https://cdn.example.com/video.mp4",
-        captionsUrl: "https://cdn.example.com/video.srt",
+        videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+        captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+        mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
       },
       "approved",
       cleared
@@ -275,9 +304,22 @@ test("editorial approval requires inspectable deliverables and captions for film
     () => validateEditorialApproval({ contentType: "lesson" }, "approved", cleared),
     /reviewable deliverable/
   );
+  assert.throws(
+    () =>
+      validateEditorialApproval(
+        { contentType: "lesson", deliverableUrl: "https://cdn.example.com/lesson.pdf" },
+        "approved",
+        cleared
+      ),
+    /content-addressed/
+  );
   assert.doesNotThrow(() =>
     validateEditorialApproval(
-      { contentType: "lesson", deliverableUrl: "https://cdn.example.com/lesson.pdf" },
+      {
+        contentType: "lesson",
+        deliverableUrl: `https://cdn.example.com/lesson-${deliverableHash.slice(0, 16)}.pdf`,
+        mediaIntegrity: { deliverableSha256: deliverableHash },
+      },
       "approved",
       cleared
     )
@@ -287,8 +329,9 @@ test("editorial approval requires inspectable deliverables and captions for film
       validateEditorialApproval(
         {
           contentType: "story-film",
-          videoUrl: "https://cdn.example.com/video.mp4",
-          captionsUrl: "https://cdn.example.com/video.srt",
+          videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+          captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
+          mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
         },
         "approved",
         { moderation: true, rights: false, provider: true }
@@ -349,6 +392,26 @@ test("editorial reviews are revision-bound and Director feedback exposes only th
   assert.equal(feedback.status, "revisions");
   assert.equal(feedback.editorNote, "Make the example more concrete.");
   assert.equal("videoUrl" in feedback, false);
+
+  const second = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      title: "Revision Two",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson-v2.pdf",
+    },
+    { store }
+  );
+  records.set(`review/revision-bound/${created.item.revisionId}`, {
+    revisionId: created.item.revisionId,
+    status: "approved",
+    rating: 5,
+    editorNote: "Old approval",
+  });
+  const current = await listEditorialInboxItems({ store });
+  assert.equal(current.items[0].revisionId, second.item.revisionId);
+  assert.equal(current.items[0].status, "inbox");
+  assert.equal(current.items[0].editorNote, "");
 });
 
 test("director Editorial Inbox submissions require an exact bearer secret", () => {

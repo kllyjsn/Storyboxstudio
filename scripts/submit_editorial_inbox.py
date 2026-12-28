@@ -54,6 +54,24 @@ def load_thumbnail_data_url(path_str: str) -> str:
     return f"data:{mime};base64,{encoded}"
 
 
+def file_sha256(path_str: str, label: str) -> str:
+    path = Path(path_str)
+    if not path.is_file():
+        raise FileNotFoundError(f"{label} file not found: {path}")
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def require_content_addressed_url(url: str, digest: str, label: str) -> None:
+    if digest[:16] not in url.lower():
+        raise ValueError(
+            f"{label} URL must contain the first 16 characters of its SHA-256 digest ({digest[:16]})."
+        )
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Submit a Storybox Director episode to the Editorial Inbox.")
     parser.add_argument("--endpoint", default=os.environ.get("STORYBOX_EDITORIAL_INBOX_URL", DEFAULT_ENDPOINT))
@@ -94,9 +112,19 @@ def main() -> int:
     parser.add_argument("--art-model", default="", help="Model or artist responsible for thumbnail art")
     parser.add_argument("--art-prompt", default="", help="Exact prompt or art direction used")
     parser.add_argument("--art-source-record", default="", help="Manifest path or immutable provenance record")
+    parser.add_argument(
+        "--art-license",
+        choices=["original-storybox", "licensed", "public-domain"],
+        default="",
+    )
+    parser.add_argument("--art-settings", default="", help="Generation settings or human art process")
+    parser.add_argument("--art-rights-record", default="", help="Rights or license record")
     parser.add_argument("--video-url", default="")
+    parser.add_argument("--video-file", default="", help="Local final video used to bind the review URL")
     parser.add_argument("--deliverable-url", default="", help="Finished non-video artifact URL")
+    parser.add_argument("--deliverable-file", default="", help="Local final artifact used to bind its URL")
     parser.add_argument("--captions-url", default="")
+    parser.add_argument("--captions-file", default="", help="Local final caption file used to bind its URL")
     parser.add_argument("--session-url", default="")
     parser.add_argument("--youtube-title", default="")
     parser.add_argument("--youtube-description", default="")
@@ -129,11 +157,34 @@ def main() -> int:
     if not args.title.strip():
         print("Error: --title is required when submitting a delivery.", file=sys.stderr)
         return 1
-    if args.thumbnail and not (args.art_model and args.art_prompt and args.art_source_record):
+    if args.thumbnail and not (
+        args.art_model
+        and args.art_prompt
+        and args.art_source_record
+        and args.art_license
+        and args.art_settings
+        and args.art_rights_record
+    ):
         print(
-            "Error: --thumbnail also requires --art-model, --art-prompt, and --art-source-record.",
+            "Error: --thumbnail requires model, prompt, source, license, settings, and rights provenance.",
             file=sys.stderr,
         )
+        return 1
+    media_integrity = {}
+    try:
+        for url, path, key, label in (
+            (args.video_url, args.video_file, "videoSha256", "Video"),
+            (args.captions_url, args.captions_file, "captionsSha256", "Captions"),
+            (args.deliverable_url, args.deliverable_file, "deliverableSha256", "Deliverable"),
+        ):
+            if bool(url) != bool(path):
+                raise ValueError(f"{label} URL and local file must be supplied together.")
+            if url and path:
+                digest = file_sha256(path, label)
+                require_content_addressed_url(url, digest, label)
+                media_integrity[key] = digest
+    except (FileNotFoundError, ValueError) as err:
+        print(f"Error: {err}", file=sys.stderr)
         return 1
 
     chapters_text = ""
@@ -168,6 +219,8 @@ def main() -> int:
     payload.update({key: value for key, value in optional_fields.items() if value})
     if args.quality_score is not None:
         payload["qualityScore"] = args.quality_score
+    if media_integrity:
+        payload["mediaIntegrity"] = media_integrity
     if args.thumbnail:
         thumbnail_data_url = load_thumbnail_data_url(args.thumbnail)
         payload["thumbnailDataUrl"] = thumbnail_data_url
@@ -176,6 +229,12 @@ def main() -> int:
             "prompt": args.art_prompt,
             "sourceRecord": args.art_source_record,
             "contentHash": hashlib.sha256(thumbnail_data_url.encode("utf-8")).hexdigest(),
+            "license": args.art_license,
+            "generationSettings": args.art_settings,
+            "rightsRecord": args.art_rights_record,
+            "containsChildPhoto": False,
+            "livingArtistImitation": False,
+            "thirdPartyFranchise": False,
         }
     if args.id:
         payload["id"] = args.id
