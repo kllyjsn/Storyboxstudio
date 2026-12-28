@@ -127,7 +127,12 @@ def main() -> int:
     parser.add_argument(
         "--scene-provenance-file",
         default="",
-        help="JSON provenance record for all film scene art",
+        help="Factory manifest or JSON provenance record for all film scene art",
+    )
+    parser.add_argument(
+        "--scene-manifest-url",
+        default="",
+        help="Immutable HTTPS URL for the uploaded factory scene manifest",
     )
     parser.add_argument("--confirm-no-child-photo", action="store_true")
     parser.add_argument("--confirm-no-living-artist-imitation", action="store_true")
@@ -215,11 +220,32 @@ def main() -> int:
     scene_provenance = None
     if args.scene_provenance_file:
         try:
-            scene_provenance = json.loads(
-                Path(args.scene_provenance_file).read_text(encoding="utf-8")
-            )
+            scene_manifest_path = Path(args.scene_provenance_file)
+            scene_manifest_bytes = scene_manifest_path.read_bytes()
+            scene_record = json.loads(scene_manifest_bytes.decode("utf-8"))
+            if not isinstance(scene_record, dict):
+                raise ValueError("scene provenance JSON must be an object")
+            if isinstance(scene_record.get("scene_provenance"), dict):
+                if not args.scene_manifest_url:
+                    raise ValueError(
+                        "--scene-manifest-url is required with a factory manifest"
+                    )
+                scene_hash = hashlib.sha256(scene_manifest_bytes).hexdigest()
+                require_content_addressed_url(
+                    args.scene_manifest_url, scene_hash, "Scene manifest"
+                )
+                scene_provenance = {
+                    **scene_record["scene_provenance"],
+                    "sourceRecord": args.scene_manifest_url,
+                    "contentHash": scene_hash,
+                }
+            else:
+                scene_provenance = scene_record
         except (OSError, json.JSONDecodeError) as err:
             print(f"Error: invalid scene provenance file: {err}", file=sys.stderr)
+            return 1
+        except ValueError as err:
+            print(f"Error: {err}", file=sys.stderr)
             return 1
 
     payload = {

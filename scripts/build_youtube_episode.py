@@ -57,6 +57,14 @@ def content_digest(*parts: str) -> str:
     return h.hexdigest()[:16]
 
 
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def require_factory_admin(operator_email: str) -> str:
     normalized = (operator_email or "").strip().lower()
     if normalized != FACTORY_ADMIN_EMAIL:
@@ -1313,6 +1321,22 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
 
     print("[5/5] Mastering -14 LUFS audio & rendering 1080p 30fps YouTube MP4…", flush=True)
     result = stitch_episode_video(work_dir, series, episode, script, plates, bridges, beat_wavs)
+    scene_assets = [
+        {
+            "file": plate.name,
+            "sha256": file_sha256(plate),
+        }
+        for plate in plates
+        if plate.is_file()
+    ]
+    scene_assets.extend(
+        {
+            "file": bridge.name,
+            "sha256": file_sha256(bridge),
+        }
+        for bridge in bridges.values()
+        if bridge.is_file()
+    )
     manifest = {
         **result,
         "series_id": series["series_id"],
@@ -1324,6 +1348,17 @@ def run_production_episode(series: dict[str, Any], episode: dict[str, Any], out_
             "video": VIDEO_MODEL,
         },
         "plate_provenance": [str(p.with_suffix(".provenance.json")) for p in plates + [work_dir / "thumbnail.png"]],
+        "scene_assets": scene_assets,
+        "scene_provenance": {
+            "model": IMAGE_MODEL,
+            "prompt": series["visual_bible"],
+            "license": "original-storybox",
+            "generationSettings": "Storybox Factory 16:9 watercolor scene pipeline; model defaults; no living-artist reference.",
+            "rightsRecord": f"Storybox original series {series['series_id']} / episode {episode['id']}",
+            "containsChildPhoto": False,
+            "livingArtistImitation": False,
+            "thirdPartyFranchise": False,
+        },
         "costs_usd": {
             "art_est": round(art_cost, 2),
             "bridges_measured": round(bridge_cost, 2),
