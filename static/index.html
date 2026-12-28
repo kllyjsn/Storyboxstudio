@@ -30,6 +30,7 @@
     </a>
     <nav aria-label="Main navigation">
       <button class="nav-link active" data-view-link="create">Create</button>
+      <button class="nav-link" data-view-link="learn">Learn</button>
       <button class="nav-link" data-view-link="characters">Characters</button>
       <button class="nav-link" data-view-link="library">My stories</button>
       <button class="nav-link" data-view-link="shop">Shop</button>
@@ -504,6 +505,50 @@
       </section>
     </section>
 
+    <section class="view page-section" data-view="learn" id="view-learn">
+      <div class="page-heading learn-heading">
+        <div>
+          <p class="eyebrow">Public Educational Library · Birth Onward</p>
+          <h1>Storybox Learn</h1>
+          <p class="learn-lede">Original educational stories, math adventures, science films, and screen-free paper companions—starting with mathematical thinking from birth onward. Every piece passes human editorial review before it appears here; private family stories never enter Learn.</p>
+        </div>
+        <button type="button" class="secondary-button compact" id="learn-refresh-btn">Refresh library</button>
+      </div>
+
+      <div class="learn-filter-bar" aria-label="Filter Learn library">
+        <div class="learn-filter-group">
+          <span class="learn-filter-label">Topic</span>
+          <div class="learn-pills" id="learn-topic-filters" role="group" aria-label="Filter by topic"></div>
+        </div>
+        <div class="learn-filter-group">
+          <span class="learn-filter-label">Age band</span>
+          <div class="learn-pills" id="learn-age-filters" role="group" aria-label="Filter by age band"></div>
+        </div>
+      </div>
+
+      <div class="learn-status status" id="learn-status" role="status" aria-live="polite"></div>
+      <div class="learn-catalog-grid" id="learn-catalog-grid"></div>
+
+      <section class="learn-paths-section" aria-labelledby="learn-paths-heading">
+        <div class="learn-section-header">
+          <p class="eyebrow">First editorial lane · Mathematical thinking</p>
+          <h2 id="learn-paths-heading">Math paths from birth onward</h2>
+          <p>Patterns, quantity, shape, space, measurement, and reasoning through calm stories and real-world play—never worksheets in disguise.</p>
+        </div>
+        <div class="learn-paths-grid" id="learn-math-paths"></div>
+      </section>
+
+      <section class="learn-trust-section" aria-labelledby="learn-trust-heading">
+        <div class="learn-section-header">
+          <p class="eyebrow">Visible parent trust</p>
+          <h2 id="learn-trust-heading">The Storybox Quality Bar</h2>
+          <p>Every published Learn piece includes its learning goal, transcript, parent guide, printable “Take it offline” paper companion, standards alignment, source notes, and a passing 7-part human quality review.</p>
+        </div>
+        <ul class="learn-criteria-list" id="learn-criteria-list"></ul>
+        <p class="learn-disclaimer" id="learn-standards-disclaimer"></p>
+      </section>
+    </section>
+
     <section class="view page-section" data-view="characters" id="view-characters">
       <div class="page-heading split-heading">
         <div>
@@ -945,6 +990,19 @@
         <p class="status" id="video-interest-status" role="status" aria-live="polite"></p>
       </div>
       <audio id="storybook-audio" class="hidden"></audio>
+    </div>
+  </div>
+
+  <div class="storybook-modal learn-detail-modal hidden" id="learn-detail-modal" role="dialog" aria-modal="true" aria-labelledby="learn-detail-title">
+    <div class="storybook-shell learn-detail-shell">
+      <div class="storybook-header">
+        <div>
+          <p class="eyebrow" id="learn-detail-meta">Storybox Learn</p>
+          <h2 id="learn-detail-title">Lesson</h2>
+        </div>
+        <button type="button" class="text-button" id="close-learn-detail" aria-label="Close lesson">Close ✕</button>
+      </div>
+      <div class="learn-detail-body" id="learn-detail-body"></div>
     </div>
   </div>
 

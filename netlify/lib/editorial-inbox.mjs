@@ -1,5 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { getStore } from "@netlify/blobs";
+import { sanitizeLearnFields, sanitizeQualityReview } from "./learn-schema.mjs";
 
 const EDITORIAL_STORE = "storybox-editorial-inbox";
 const INDEX_KEY = "items-index";
@@ -296,6 +297,7 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     contentType,
     ageBand,
     learningGoal: cleanSingleLine(input.learningGoal ?? existing?.learningGoal ?? "", 240),
+    ...sanitizeLearnFields(input, existing),
     qualityScore: qualityRubric ? qualityScore : null,
     qualityRubric,
     runtimeLabel: cleanSingleLine(input.runtimeLabel ?? existing?.runtimeLabel ?? "", 32),
@@ -410,6 +412,33 @@ export function sanitizeEditorialPatch(input, existing) {
     rights: rawClearances.rights === true,
     provider: rawClearances.provider === true,
   };
+  const qualityReview =
+    input.qualityReview !== undefined
+      ? sanitizeQualityReview(input.qualityReview)
+      : existing.qualityReview
+        ? sanitizeQualityReview(existing.qualityReview)
+        : null;
+  let editorialOverrides = existing.editorialOverrides || null;
+  if (input.editorialOverrides === null) {
+    editorialOverrides = null;
+  } else if (
+    input.editorialOverrides &&
+    typeof input.editorialOverrides === "object" &&
+    !Array.isArray(input.editorialOverrides)
+  ) {
+    const learnOverrides = sanitizeLearnFields(
+      input.editorialOverrides,
+      existing.editorialOverrides || null
+    );
+    const learningGoalOverride =
+      input.editorialOverrides.learningGoal !== undefined
+        ? cleanSingleLine(String(input.editorialOverrides.learningGoal || ""), 240)
+        : existing.editorialOverrides?.learningGoal || "";
+    editorialOverrides = {
+      ...learnOverrides,
+      ...(learningGoalOverride ? { learningGoal: learningGoalOverride } : {}),
+    };
+  }
 
   const now = new Date().toISOString();
   return {
@@ -418,6 +447,8 @@ export function sanitizeEditorialPatch(input, existing) {
     rating,
     editorNote,
     trustClearances,
+    qualityReview,
+    editorialOverrides,
     updatedAt: now,
     reviewedAt: now,
   };
@@ -562,6 +593,13 @@ function mergeEditorialReview(item, review) {
             rights: review.trustClearances?.rights === true,
             provider: review.trustClearances?.provider === true,
           },
+          qualityReview: review.qualityReview
+            ? sanitizeQualityReview(review.qualityReview)
+            : null,
+          editorialOverrides:
+            review.editorialOverrides && typeof review.editorialOverrides === "object"
+              ? review.editorialOverrides
+              : null,
         }
       : {
           status: "inbox",
@@ -569,11 +607,30 @@ function mergeEditorialReview(item, review) {
           editorNote: "",
           reviewedAt: null,
           trustClearances: { moderation: false, rights: false, provider: false },
+          qualityReview: null,
+          editorialOverrides: null,
         };
   const hasThumbnail = Boolean(item.thumbnailDataUrl);
   const { thumbnailDataUrl: _privateThumbnail, ...metadata } = item;
+  const overrides = safeReview.editorialOverrides || {};
+  const mergedLearnFields = {
+    learningGoal: overrides.learningGoal || metadata.learningGoal || "",
+    topic: overrides.topic || metadata.topic || "",
+    transcript: overrides.transcript || metadata.transcript || "",
+    parentGuide: overrides.parentGuide || metadata.parentGuide || null,
+    offlineCompanion: overrides.offlineCompanion || metadata.offlineCompanion || null,
+    standardsAlignments:
+      Array.isArray(overrides.standardsAlignments) && overrides.standardsAlignments.length
+        ? overrides.standardsAlignments
+        : metadata.standardsAlignments || [],
+    sourceNotes:
+      Array.isArray(overrides.sourceNotes) && overrides.sourceNotes.length
+        ? overrides.sourceNotes
+        : metadata.sourceNotes || [],
+  };
   return {
     ...metadata,
+    ...mergedLearnFields,
     ...safeReview,
     thumbnailUrl: hasThumbnail
       ? `/api/editorial-inbox?thumbnail=${encodeURIComponent(item.id)}`
@@ -709,7 +766,13 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
     trustClearances: { moderation: false, rights: false, provider: false },
   };
   const updatedReview = sanitizeEditorialPatch(patch, reviewBase);
-  validateEditorialApproval(item, updatedReview.status, updatedReview.trustClearances);
+  const effectiveItem = updatedReview.editorialOverrides
+    ? mergeEditorialReview(item, {
+        ...updatedReview,
+        revisionId: item.revisionId,
+      })
+    : item;
+  validateEditorialApproval(effectiveItem, updatedReview.status, updatedReview.trustClearances);
   const reviewRecord = {
     revisionId: item.revisionId,
     status: updatedReview.status,
@@ -717,6 +780,8 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
     editorNote: updatedReview.editorNote,
     reviewedAt: updatedReview.reviewedAt,
     trustClearances: updatedReview.trustClearances,
+    qualityReview: updatedReview.qualityReview,
+    editorialOverrides: updatedReview.editorialOverrides,
   };
   await store.setJSON(reviewKey, reviewRecord);
   const { counts } = await listEditorialInboxItems({ store });

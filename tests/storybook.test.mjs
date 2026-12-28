@@ -3112,3 +3112,225 @@ test("True Multi-Spread Art Consistency sanitizes style anchors, locks watercolo
   assert.match(appSource, /styleAnchorDowngradedCount/);
   assert.match(appSource, /const reanchorBook = needsRefresh\(existingRecords\[0\]\)/);
 });
+
+test("Storybox Learn enforces quality review, Take it offline companion, privacy boundary, and reversible overrides", async () => {
+  const {
+    getPublicLearnCatalog,
+    getPublicLearnThumbnail,
+    sanitizeOfflineCompanion,
+    sanitizeQualityReview,
+    validateLearnPublication,
+  } = await import("../netlify/lib/learn.mjs");
+  const { handleLearnRequest } = await import("../netlify/functions/learn.mjs");
+  const {
+    upsertEditorialInboxItem,
+    updateEditorialInboxItem,
+  } = await import("../netlify/lib/editorial-inbox.mjs");
+
+  const passingScores = {
+    accuracy: 5,
+    developmentalFit: 5,
+    learningDesign: 5,
+    craft: 5,
+    safety: 5,
+    accessibility: 4,
+    culturalCare: 4,
+  };
+  assert.equal(sanitizeQualityReview({ scores: passingScores }).passed, true);
+  assert.equal(
+    sanitizeQualityReview({ scores: { ...passingScores, safety: 3 } }).passed,
+    false
+  );
+  assert.equal(
+    sanitizeOfflineCompanion({ title: "Walk", activity: "", materials: ["Spoons"], prompts: ["Count"] }),
+    null
+  );
+
+  const records = new Map();
+  const store = {
+    async get(key) {
+      return records.has(key) ? structuredClone(records.get(key)) : null;
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async list({ prefix = "" } = {}) {
+      return {
+        blobs: [...records.keys()]
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key })),
+      };
+    },
+  };
+
+  const tinyPng = `data:image/png;base64,${Buffer.from("learn-thumb").toString("base64")}`;
+  const videoHash = "1".repeat(64);
+  const captionsHash = "2".repeat(64);
+  const sceneHash = "3".repeat(64);
+  const submitted = await upsertEditorialInboxItem(
+    {
+      id: "math-pattern-boat",
+      title: "The Red Paper Boat Pattern Walk",
+      contentType: "math-adventure",
+      ageBand: "2-3",
+      topic: "math",
+      learningGoal: "Notice and continue an AB repeating pattern using everyday objects.",
+      qualityRubric: "Accuracy 25/25; developmental fit 25/25; craft 25/25; accessibility 25/25.",
+      directorNote: "Internal director pacing note",
+      estimatedCostUsd: "$0.14",
+      sessionUrl: "https://app.devin.ai/sessions/internal-only",
+      transcript: "Pippa places one red leaf, then one smooth pebble, then one red leaf.",
+      parentGuide: {
+        whyItMatters: "Early pattern recognition lays the foundation for algebraic reasoning.",
+        talkAbout: ["What comes next after the pebble?", "Where do you see repeating patterns at home?"],
+        tryTogether: "Line up two kinds of kitchen spoons in a repeating AB pattern.",
+      },
+      offlineCompanion: {
+        title: "Kitchen & Porch Pattern Walk",
+        activity: "Collect six small safe objects of two kinds and take turns building and extending repeating patterns on the table.",
+        materials: ["3 wooden spoons", "3 cups", "Blank paper and crayon"],
+        prompts: ["Which piece belongs next?", "Can you make a new pattern for me to guess?"],
+        drawingPrompt: "Draw your favorite repeating pattern below.",
+      },
+      standardsAlignments: [
+        {
+          frameworkId: "head-start-elof",
+          code: "IT-C / P-MATH",
+          description: "Recognizes, duplicates, and extends simple repeating patterns.",
+        },
+        {
+          frameworkId: "lehrplan-21",
+          code: "MA.1",
+          description: "Explores regularity and patterns through concrete objects.",
+        },
+      ],
+      sourceNotes: [
+        {
+          title: "Head Start Early Learning Outcomes Framework",
+          organization: "HHS Office of Head Start",
+          url: "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
+          note: "Birth-to-five math progression reference.",
+        },
+      ],
+      thumbnailDataUrl: tinyPng,
+      artProvenance: {
+        model: "google/gemini-image",
+        prompt: "Calm watercolor red paper boat with leaf and pebble pattern.",
+        sourceRecord: "factory/output/math-pattern-boat/manifest.json",
+        contentHash: createHash("sha256").update(tinyPng).digest("hex"),
+        license: "original-storybox",
+        generationSettings: "16:9 watercolor; original Storybox cast.",
+        rightsRecord: "factory/output/math-pattern-boat/rights.json",
+        containsChildPhoto: false,
+        livingArtistImitation: false,
+        thirdPartyFranchise: false,
+      },
+      sceneProvenance: {
+        model: "google/gemini-image",
+        prompt: "Original watercolor math adventure scenes.",
+        sourceRecord: `https://cdn.example.com/scene-${sceneHash.slice(0, 16)}.json`,
+        contentHash: sceneHash,
+        license: "original-storybox",
+        generationSettings: "16:9 watercolor; original Storybox cast.",
+        rightsRecord: "factory/output/math-pattern-boat/rights.json",
+        containsChildPhoto: false,
+        livingArtistImitation: false,
+        thirdPartyFranchise: false,
+      },
+      videoUrl: `https://cdn.example.com/math-${videoHash.slice(0, 16)}.mp4`,
+      captionsUrl: `https://cdn.example.com/math-${captionsHash.slice(0, 16)}.srt`,
+      mediaIntegrity: {
+        videoSha256: videoHash,
+        captionsSha256: captionsHash,
+      },
+    },
+    { store }
+  );
+
+  // Unpublished items never appear in public Learn
+  const beforePublish = await getPublicLearnCatalog({ store });
+  assert.equal(beforePublish.items.length, 0);
+  assert.equal(await getPublicLearnThumbnail("math-pattern-boat", { store }), null);
+
+  // Publish with passing 7-part quality review + reversible editorial override
+  await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      status: "published",
+      rating: 5,
+      editorNote: "Private admin note that must never leak.",
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: { scores: passingScores },
+      editorialOverrides: {
+        learningGoal: "Spot, name, and extend an AB pattern together using household objects.",
+      },
+    },
+    { store }
+  );
+
+  const afterPublish = await getPublicLearnCatalog({ store });
+  assert.equal(afterPublish.items.length, 1);
+  assert.equal(
+    afterPublish.items[0].learningGoal,
+    "Spot, name, and extend an AB pattern together using household objects."
+  );
+  assert.equal("editorNote" in afterPublish.items[0], false);
+  assert.equal("directorNote" in afterPublish.items[0], false);
+  assert.equal("sessionUrl" in afterPublish.items[0], false);
+  assert.equal("estimatedCostUsd" in afterPublish.items[0], false);
+  assert.equal("revisionId" in afterPublish.items[0], false);
+  assert.equal(afterPublish.items[0].offlineCompanion.title, "Kitchen & Porch Pattern Walk");
+  assert.ok(afterPublish.mathPaths.length >= 6);
+  assert.match(afterPublish.standardsDisclaimer, /not affiliated with or endorsed/i);
+
+  // Reverting editorialOverrides restores the Director's untouched original cut
+  await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      editorialOverrides: null,
+    },
+    { store }
+  );
+  const afterRevert = await getPublicLearnCatalog({ store });
+  assert.equal(
+    afterRevert.items[0].learningGoal,
+    "Notice and continue an AB repeating pattern using everyday objects."
+  );
+
+  // HTTP handler checks
+  const methodRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn", { method: "POST" }),
+    { store }
+  );
+  assert.equal(methodRes.status, 405);
+
+  const catalogRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn"),
+    { store }
+  );
+  assert.equal(catalogRes.status, 200);
+  const catalogJson = await catalogRes.json();
+  assert.equal(catalogJson.items.length, 1);
+
+  const thumbRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?thumbnail=math-pattern-boat"),
+    { store }
+  );
+  assert.equal(thumbRes.status, 200);
+  assert.equal(thumbRes.headers.get("content-type"), "image/png");
+
+  assert.throws(
+    () => validateLearnPublication({ ...afterRevert.items[0], offlineCompanion: null }, { passed: true }),
+    /Take it offline/
+  );
+
+  const htmlSource = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const appSource = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  assert.match(htmlSource, /data-view-link="learn"/);
+  assert.match(htmlSource, /id="view-learn"/);
+  assert.match(htmlSource, /id="learn-detail-modal"/);
+  assert.match(appSource, /function printLearnOfflineCompanion/);
+  assert.match(appSource, /function renderEditorialLearnStudio/);
+});
