@@ -1456,4 +1456,12 @@ test("Pause & Wonder drawer reads story.learning_guide and falls back cleanly fo
     totalSpreads: 1,
   });
   assert.ok(ciaoFallback.richWords.some((w) => w.word === "Ciao" && /Italian/i.test(w.meaning)));
+
+  const marketFallback = sc.buildPauseAndWonderGuide({
+    story: { title: "Sunday Market", chapters: [{ title: "Apples", text: "Pippa carried warm apples through the village market." }] },
+    spread: { chapterIndex: 0, chapterTitle: "Apples", text: "Pippa carried warm apples through the village market." },
+    spreadIndex: 0,
+    totalSpreads: 1,
+  });
+  assert.doesNotMatch(marketFallback.activity.title, /World-Word Greeting/i);
 });

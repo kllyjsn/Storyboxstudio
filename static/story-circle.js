@@ -306,7 +306,7 @@
       .join(" ")
       .toLowerCase();
 
-    if (/bonjour|ciao|hallo|danke|merci|language|greet|village|market/.test(corpus)) {
+    if (/\b(bonjour|ciao|hallo|danke|merci|multilingual)\b/.test(corpus)) {
       return {
         title: "2-Minute World-Word Greeting Walk",
         description: "Pick two friendly greetings from the story (like Bonjour, Ciao, or Hallo) and greet three stuffed animals or pillows around the room.",
