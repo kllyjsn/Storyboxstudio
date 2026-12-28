@@ -3284,7 +3284,7 @@ test("Storybox Learn enforces quality review, Take it offline companion, privacy
   assert.ok(afterPublish.mathPaths.length >= 6);
   assert.match(afterPublish.standardsDisclaimer, /not affiliated with or endorsed/i);
 
-  // Reverting editorialOverrides restores the Director's untouched original cut
+  // Reverting editorialOverrides on a published item without reconfirming moves it back to inbox
   await updateEditorialInboxItem(
     "math-pattern-boat",
     {
@@ -3293,10 +3293,57 @@ test("Storybox Learn enforces quality review, Take it offline companion, privacy
     },
     { store }
   );
+  assert.equal((await getPublicLearnCatalog({ store })).items.length, 0);
+
+  // Re-confirming publish restores the Director's untouched original cut in public Learn
+  await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      status: "published",
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: { scores: passingScores },
+    },
+    { store }
+  );
   const afterRevert = await getPublicLearnCatalog({ store });
   assert.equal(
     afterRevert.items[0].learningGoal,
     "Notice and continue an AB repeating pattern using everyday objects."
+  );
+
+  // Clearing qualityReview removes passing score and hides item from public Learn
+  const clearedReview = await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      qualityReview: null,
+    },
+    { store }
+  );
+  assert.equal(clearedReview.item.qualityReview, null);
+  assert.equal((await getPublicLearnCatalog({ store })).items.length, 0);
+
+  // Restore passing review for HTTP handler checks
+  await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: submitted.item.revisionId,
+      status: "published",
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: { scores: passingScores },
+    },
+    { store }
+  );
+
+  // Revision-bound thumbnail guard prevents serving a mismatched revision's artwork
+  const { getEditorialInboxThumbnail } = await import("../netlify/lib/editorial-inbox.mjs");
+  assert.equal(
+    await getEditorialInboxThumbnail("math-pattern-boat", {
+      revisionId: "wrong-revision-id",
+      store,
+    }),
+    null
   );
 
   // HTTP handler checks

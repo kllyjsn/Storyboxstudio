@@ -6466,11 +6466,17 @@ function renderEditorialInbox(data) {
           input.checked,
         ])
       );
+      const learnPayload = collectEditorialLearnReviewPayload(card);
+      if (learnPayload.error) {
+        const status = card?.querySelector(".editorial-item-status");
+        if (status) status.textContent = learnPayload.error;
+        return;
+      }
       updateEditorialItem(card, {
         status: button.dataset.editorialAction,
         editorNote: note,
         trustClearances,
-        ...collectEditorialLearnReviewPayload(card),
+        ...learnPayload,
       });
     });
   });
@@ -6484,10 +6490,16 @@ function renderEditorialInbox(data) {
           input.checked,
         ])
       );
+      const learnPayload = collectEditorialLearnReviewPayload(card);
+      if (learnPayload.error) {
+        const status = card?.querySelector(".editorial-item-status");
+        if (status) status.textContent = learnPayload.error;
+        return;
+      }
       updateEditorialItem(card, {
         editorNote: note,
         trustClearances,
-        ...collectEditorialLearnReviewPayload(card),
+        ...learnPayload,
       });
     });
   });
@@ -6712,6 +6724,35 @@ function renderEditorialLearnStudio(item) {
           <input type="text" maxlength="240" data-learn-field="learningGoal" value="${escapeHtml(item.learningGoal || "")}" placeholder="What will a child notice, practice, or understand?">
         </label>
         <label class="editorial-studio-field">
+          <span>Complete transcript</span>
+          <textarea rows="3" maxlength="50000" data-learn-field="transcript" placeholder="Full spoken narration and dialogue transcript.">${escapeHtml(item.transcript || "")}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Standards alignment (one per line: frameworkId | code | description)</span>
+          <textarea rows="2" maxlength="4000" data-learn-field="standardsAlignments" placeholder="head-start-elof | P-MATH | Recognizes and extends repeating patterns.">${escapeHtml(
+            Array.isArray(item.standardsAlignments)
+              ? item.standardsAlignments
+                  .map((s) => `${s.frameworkId || ""} | ${s.code || ""} | ${s.description || ""}`)
+                  .join("\n")
+              : ""
+          )}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Source notes (one per line: title | organization | https://url | note)</span>
+          <textarea rows="2" maxlength="4000" data-learn-field="sourceNotes" placeholder="Head Start ELOF | HHS Office of Head Start | https://headstart.gov/... | Math progression">${escapeHtml(
+            Array.isArray(item.sourceNotes)
+              ? item.sourceNotes
+                  .map(
+                    (n) =>
+                      `${n.title || ""} | ${n.organization || ""} | ${n.url || ""}${
+                        n.note ? ` | ${n.note}` : ""
+                      }`
+                  )
+                  .join("\n")
+              : ""
+          )}</textarea>
+        </label>
+        <label class="editorial-studio-field">
           <span>Parent guide — Why it matters</span>
           <textarea rows="2" maxlength="1200" data-learn-field="whyItMatters">${escapeHtml(parentGuide.whyItMatters || "")}</textarea>
         </label>
@@ -6790,34 +6831,91 @@ function collectEditorialLearnReviewPayload(card) {
   const talkAbout = lines("talkAbout");
   const whyItMatters = val("whyItMatters");
   const tryTogether = val("tryTogether");
-  const parentGuide =
-    whyItMatters && tryTogether && talkAbout.length
-      ? { whyItMatters, talkAbout, tryTogether }
-      : undefined;
+  const anyParentGuide = Boolean(whyItMatters || tryTogether || talkAbout.length);
+  if (anyParentGuide && (!whyItMatters || !tryTogether || !talkAbout.length)) {
+    return {
+      error:
+        "Complete all three Parent guide fields (Why it matters, Talk about, and Try together) before saving.",
+    };
+  }
+  const parentGuide = anyParentGuide ? { whyItMatters, talkAbout, tryTogether } : undefined;
+
   const offlineTitle = val("offlineTitle");
   const offlineActivity = val("offlineActivity");
   const offlineMaterials = lines("offlineMaterials");
   const offlinePrompts = lines("offlinePrompts");
   const offlineDrawing = val("offlineDrawing");
-  const offlineCompanion =
-    offlineTitle && offlineActivity && offlineMaterials.length && offlinePrompts.length
-      ? {
-          title: offlineTitle,
-          activity: offlineActivity,
-          materials: offlineMaterials,
-          prompts: offlinePrompts,
-          drawingPrompt: offlineDrawing,
-        }
-      : undefined;
+  const anyOffline = Boolean(
+    offlineTitle || offlineActivity || offlineMaterials.length || offlinePrompts.length || offlineDrawing
+  );
+  if (
+    anyOffline &&
+    (!offlineTitle || !offlineActivity || !offlineMaterials.length || !offlinePrompts.length)
+  ) {
+    return {
+      error:
+        "Complete Take it offline title, activity, materials, and conversation prompts before saving.",
+    };
+  }
+  const offlineCompanion = anyOffline
+    ? {
+        title: offlineTitle,
+        activity: offlineActivity,
+        materials: offlineMaterials,
+        prompts: offlinePrompts,
+        drawingPrompt: offlineDrawing,
+      }
+    : undefined;
+
+  const standardsLines = lines("standardsAlignments");
+  const standardsAlignments = [];
+  for (const line of standardsLines) {
+    const parts = line.split("|").map((p) => p.trim());
+    if (parts.length < 2 || !parts[0] || !(parts[2] || parts[1])) {
+      return {
+        error:
+          "Each standards alignment line must use: frameworkId | code | description.",
+      };
+    }
+    standardsAlignments.push({
+      frameworkId: parts[0],
+      code: parts.length >= 3 ? parts[1] : "",
+      description: parts.length >= 3 ? parts.slice(2).join(" | ") : parts[1],
+    });
+  }
+
+  const sourceLines = lines("sourceNotes");
+  const sourceNotes = [];
+  for (const line of sourceLines) {
+    const parts = line.split("|").map((p) => p.trim());
+    if (parts.length < 3 || !parts[0] || !parts[1] || !sanitizeLearnHttpsUrl(parts[2])) {
+      return {
+        error:
+          "Each source note line must use: title | organization | https://url | optional note.",
+      };
+    }
+    sourceNotes.push({
+      title: parts[0],
+      organization: parts[1],
+      url: parts[2],
+      note: parts.slice(3).join(" | "),
+    });
+  }
+
   const overrides = {};
   const topic = val("topic");
   const learningGoal = val("learningGoal");
+  const transcript = val("transcript");
   if (topic) overrides.topic = topic;
   if (learningGoal) overrides.learningGoal = learningGoal;
+  if (transcript) overrides.transcript = transcript;
   if (parentGuide) overrides.parentGuide = parentGuide;
   if (offlineCompanion) overrides.offlineCompanion = offlineCompanion;
-  const payload = {};
-  if (hasAnyScore) payload.qualityReview = { scores };
+  if (standardsAlignments.length) overrides.standardsAlignments = standardsAlignments;
+  if (sourceNotes.length) overrides.sourceNotes = sourceNotes;
+  const payload = {
+    qualityReview: hasAnyScore ? { scores } : null,
+  };
   if (Object.keys(overrides).length) payload.editorialOverrides = overrides;
   return payload;
 }
@@ -6876,135 +6974,176 @@ async function printLearnOfflineCompanion(item) {
   const companion = item?.offlineCompanion;
   if (!companion) return;
   const builder = window.StoryboxBookReader?.buildPdfFromJpegPages;
-  if (typeof builder === "function") {
-    const canvas = document.createElement("canvas");
-    canvas.width = 1700;
-    canvas.height = 2200;
-    const ctx = canvas.getContext("2d");
-    if (ctx) {
-      const margin = 120;
-      const contentWidth = canvas.width - margin * 2;
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
+  if (typeof builder !== "function") return;
 
-      let y = 130;
-      ctx.fillStyle = "#555555";
-      ctx.font = "600 24px system-ui, -apple-system, sans-serif";
-      ctx.fillText("STORYBOX LEARN · TAKE IT OFFLINE", margin, y);
-      y += 58;
+  const pageWidth = 1700;
+  const pageHeight = 2200;
+  const margin = 120;
+  const contentWidth = pageWidth - margin * 2;
+  const maxY = pageHeight - 140;
+  const canvases = [];
+  let canvas = null;
+  let ctx = null;
+  let y = 130;
 
-      ctx.fillStyle = "#1a1a1a";
-      ctx.font = "700 52px Georgia, serif";
-      for (const line of wrapLearnPdfLines(ctx, companion.title, contentWidth)) {
-        ctx.fillText(line, margin, y);
-        y += 62;
-      }
+  const drawFooter = (pageCtx, pageNum) => {
+    pageCtx.fillStyle = "#666666";
+    pageCtx.font = "400 22px system-ui, -apple-system, sans-serif";
+    pageCtx.fillText(
+      `Low-ink printable companion · Storybox Studio · Page ${pageNum}`,
+      margin,
+      pageHeight - 70
+    );
+  };
 
-      ctx.fillStyle = "#444444";
-      ctx.font = "400 26px system-ui, -apple-system, sans-serif";
-      const meta = `From: ${item.title || ""} · ${item.ageLabel || item.ageBand || ""} · Goal: ${item.learningGoal || ""}`;
-      for (const line of wrapLearnPdfLines(ctx, meta, contentWidth)) {
-        ctx.fillText(line, margin, y);
-        y += 36;
-      }
-      y += 10;
-      ctx.strokeStyle = "#cccccc";
-      ctx.lineWidth = 2;
-      ctx.beginPath();
-      ctx.moveTo(margin, y);
-      ctx.lineTo(canvas.width - margin, y);
-      ctx.stroke();
-      y += 52;
+  const startPage = (isFirst = false) => {
+    if (ctx) drawFooter(ctx, canvases.length);
+    canvas = document.createElement("canvas");
+    canvas.width = pageWidth;
+    canvas.height = pageHeight;
+    ctx = canvas.getContext("2d");
+    if (!ctx) return false;
+    canvases.push(canvas);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, pageWidth, pageHeight);
+    y = 130;
+    ctx.fillStyle = "#555555";
+    ctx.font = "600 24px system-ui, -apple-system, sans-serif";
+    ctx.fillText(
+      isFirst
+        ? "STORYBOX LEARN · TAKE IT OFFLINE"
+        : `STORYBOX LEARN · ${String(companion.title || "").toUpperCase()} (CONTINUED)`,
+      margin,
+      y
+    );
+    y += 58;
+    return true;
+  };
 
-      const drawHeading = (label) => {
-        ctx.fillStyle = "#1a1a1a";
-        ctx.font = "700 26px system-ui, -apple-system, sans-serif";
-        ctx.fillText(label.toUpperCase(), margin, y);
-        y += 40;
-      };
-
-      drawHeading("Hands-on activity");
-      ctx.fillStyle = "#222222";
-      ctx.font = "400 30px Georgia, serif";
-      for (const line of wrapLearnPdfLines(ctx, companion.activity, contentWidth)) {
-        ctx.fillText(line, margin, y);
-        y += 42;
-      }
-      y += 28;
-
-      drawHeading("Simple materials");
-      ctx.font = "400 28px Georgia, serif";
-      for (const material of companion.materials || []) {
-        for (const line of wrapLearnPdfLines(ctx, `☐  ${material}`, contentWidth)) {
-          ctx.fillText(line, margin, y);
-          y += 38;
-        }
-      }
-      y += 28;
-
-      drawHeading("Talk & wonder together");
-      for (const prompt of companion.prompts || []) {
-        for (const line of wrapLearnPdfLines(ctx, `•  ${prompt}`, contentWidth)) {
-          ctx.fillText(line, margin, y);
-          y += 38;
-        }
-      }
-      y += 36;
-
-      const boxBottom = canvas.height - 150;
-      const boxHeight = Math.max(320, boxBottom - y);
-      ctx.strokeStyle = "#666666";
-      ctx.lineWidth = 3;
-      ctx.setLineDash([12, 10]);
-      ctx.strokeRect(margin, y, contentWidth, boxHeight);
-      ctx.setLineDash([]);
-      ctx.fillStyle = "#444444";
-      ctx.font = "600 26px system-ui, -apple-system, sans-serif";
-      const drawLabel =
-        companion.drawingPrompt || "Draw, tally, or record what you noticed together:";
-      let drawY = y + 46;
-      for (const line of wrapLearnPdfLines(ctx, drawLabel, contentWidth - 48)) {
-        ctx.fillText(line, margin + 24, drawY);
-        drawY += 36;
-      }
-
-      ctx.fillStyle = "#666666";
-      ctx.font = "400 22px system-ui, -apple-system, sans-serif";
-      ctx.fillText(
-        "Low-ink printable companion · Storybox Studio · Original educational media for families",
-        margin,
-        canvas.height - 80
-      );
-
-      const blob = await new Promise((resolve) =>
-        canvas.toBlob(resolve, "image/jpeg", 0.9)
-      );
-      if (blob) {
-        const bytes = new Uint8Array(await blob.arrayBuffer());
-        const pdfBytes = builder([{ bytes, width: canvas.width, height: canvas.height }]);
-        const pdfBlob = new Blob([pdfBytes], { type: "application/pdf" });
-        const pdfUrl = URL.createObjectURL(pdfBlob);
-        const link = document.createElement("a");
-        const safeSlug = String(item.id || "storybox-lesson")
-          .replace(/[^a-z0-9_-]+/gi, "-")
-          .toLowerCase();
-        link.href = pdfUrl;
-        link.download = `${safeSlug}-take-it-offline.pdf`;
-        link.rel = "noopener noreferrer";
-        document.body.appendChild(link);
-        link.click();
-        link.remove();
-        setTimeout(() => URL.revokeObjectURL(pdfUrl), 60000);
-        return;
-      }
+  const ensureSpace = (neededHeight) => {
+    if (y + neededHeight > maxY) {
+      startPage(false);
     }
+  };
+
+  if (!startPage(true)) return;
+
+  ctx.fillStyle = "#1a1a1a";
+  ctx.font = "700 52px Georgia, serif";
+  for (const line of wrapLearnPdfLines(ctx, companion.title, contentWidth)) {
+    ensureSpace(64);
+    ctx.fillStyle = "#1a1a1a";
+    ctx.font = "700 52px Georgia, serif";
+    ctx.fillText(line, margin, y);
+    y += 62;
   }
+
+  ctx.fillStyle = "#444444";
+  ctx.font = "400 26px system-ui, -apple-system, sans-serif";
+  const meta = `From: ${item.title || ""} · ${item.ageLabel || item.ageBand || ""} · Goal: ${item.learningGoal || ""}`;
+  for (const line of wrapLearnPdfLines(ctx, meta, contentWidth)) {
+    ensureSpace(38);
+    ctx.fillStyle = "#444444";
+    ctx.font = "400 26px system-ui, -apple-system, sans-serif";
+    ctx.fillText(line, margin, y);
+    y += 36;
+  }
+  y += 10;
+  ctx.strokeStyle = "#cccccc";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(margin, y);
+  ctx.lineTo(pageWidth - margin, y);
+  ctx.stroke();
+  y += 52;
+
+  const drawHeading = (label) => {
+    ensureSpace(88);
+    ctx.fillStyle = "#1a1a1a";
+    ctx.font = "700 26px system-ui, -apple-system, sans-serif";
+    ctx.fillText(label.toUpperCase(), margin, y);
+    y += 40;
+  };
+
+  const drawWrapped = (text, font, lineHeight) => {
+    ctx.font = font;
+    for (const line of wrapLearnPdfLines(ctx, text, contentWidth)) {
+      ensureSpace(lineHeight + 8);
+      ctx.fillStyle = "#222222";
+      ctx.font = font;
+      ctx.fillText(line, margin, y);
+      y += lineHeight;
+    }
+  };
+
+  drawHeading("Hands-on activity");
+  drawWrapped(companion.activity, "400 30px Georgia, serif", 42);
+  y += 26;
+
+  drawHeading("Simple materials");
+  for (const material of companion.materials || []) {
+    drawWrapped(`☐  ${material}`, "400 28px Georgia, serif", 38);
+  }
+  y += 26;
+
+  drawHeading("Talk & wonder together");
+  for (const prompt of companion.prompts || []) {
+    drawWrapped(`•  ${prompt}`, "400 28px Georgia, serif", 38);
+  }
+  y += 32;
+
+  if (maxY - y < 380) {
+    startPage(false);
+  }
+  const boxHeight = Math.max(360, maxY - y - 20);
+  ctx.strokeStyle = "#666666";
+  ctx.lineWidth = 3;
+  ctx.setLineDash([12, 10]);
+  ctx.strokeRect(margin, y, contentWidth, boxHeight);
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#444444";
+  ctx.font = "600 26px system-ui, -apple-system, sans-serif";
+  const drawLabel =
+    companion.drawingPrompt || "Draw, tally, or record what you noticed together:";
+  let drawY = y + 46;
+  for (const line of wrapLearnPdfLines(ctx, drawLabel, contentWidth - 48)) {
+    if (drawY > y + boxHeight - 24) break;
+    ctx.fillText(line, margin + 24, drawY);
+    drawY += 36;
+  }
+  drawFooter(ctx, canvases.length);
+
+  const pages = [];
+  for (const pageCanvas of canvases) {
+    const blob = await new Promise((resolve) =>
+      pageCanvas.toBlob(resolve, "image/jpeg", 0.9)
+    );
+    if (!blob) continue;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    pages.push({ bytes, width: pageWidth, height: pageHeight });
+  }
+  if (!pages.length) return;
+  const pdfBytes = builder(pages);
+  const pdfBlob = new Blob([pdfBytes], { type: "application/pdf" });
+  const pdfUrl = URL.createObjectURL(pdfBlob);
+  const link = document.createElement("a");
+  const safeSlug = String(item.id || "storybox-lesson")
+    .replace(/[^a-z0-9_-]+/gi, "-")
+    .toLowerCase();
+  link.href = pdfUrl;
+  link.download = `${safeSlug}-take-it-offline.pdf`;
+  link.rel = "noopener noreferrer";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(pdfUrl), 60000);
 }
 
 function closeLearnDetailModal() {
   const modal = $("#learn-detail-modal");
   if (!modal || modal.classList.contains("hidden")) return;
   modal.classList.add("hidden");
+  setBackgroundInert(false);
   document.body.style.overflow = "";
   state.learnActiveItem = null;
   if (state.learnOpenerEl && typeof state.learnOpenerEl.focus === "function") {
@@ -7029,6 +7168,22 @@ function openLearnDetailModal(item, openerEl = null) {
   const videoUrl = sanitizeLearnHttpsUrl(item.videoUrl);
   const captionsUrl = sanitizeLearnHttpsUrl(item.captionsUrl);
   const deliverableUrl = sanitizeLearnHttpsUrl(item.deliverableUrl);
+  let canPlayInlineVideo = false;
+  if (videoUrl) {
+    try {
+      canPlayInlineVideo = new URL(videoUrl).origin === window.location.origin;
+    } catch {
+      canPlayInlineVideo = false;
+    }
+  }
+  let captionsIsVtt = false;
+  if (captionsUrl) {
+    try {
+      captionsIsVtt = new URL(captionsUrl).pathname.toLowerCase().endsWith(".vtt");
+    } catch {
+      captionsIsVtt = false;
+    }
+  }
   const standardsHtml = (item.standardsAlignments || [])
     .map((entry) => {
       const safeUrl = sanitizeLearnHttpsUrl(entry.sourceUrl);
@@ -7064,25 +7219,27 @@ function openLearnDetailModal(item, openerEl = null) {
   bodyEl.innerHTML = `
     <div class="learn-detail-media">
       ${
-        videoUrl
+        canPlayInlineVideo
           ? `<video controls playsinline preload="metadata"${
               item.thumbnailUrl ? ` poster="${escapeHtml(item.thumbnailUrl)}"` : ""
             }>
               <source src="${escapeHtml(videoUrl)}" type="video/mp4">
               ${
-                captionsUrl
+                captionsIsVtt
                   ? `<track kind="captions" src="${escapeHtml(captionsUrl)}" srclang="en" label="English captions" default>`
                   : ""
               }
             </video>`
-          : ""
+          : item.thumbnailUrl
+            ? `<div class="learn-card-thumb"><img src="${escapeHtml(item.thumbnailUrl)}" alt="${escapeHtml(item.title || "Lesson artwork")}"></div>`
+            : ""
       }
       <div class="learn-detail-links">
         ${
           videoUrl
-            ? `<a class="secondary-button compact button-link" href="${escapeHtml(
+            ? `<a class="${canPlayInlineVideo ? "secondary-button" : "primary-button"} compact button-link" href="${escapeHtml(
                 videoUrl
-              )}" target="_blank" rel="noopener noreferrer">Open video</a>`
+              )}" target="_blank" rel="noopener noreferrer">${canPlayInlineVideo ? "Open video" : "Watch video"}</a>`
             : ""
         }
         ${
@@ -7173,6 +7330,7 @@ function openLearnDetailModal(item, openerEl = null) {
   `;
 
   $("#learn-print-offline-btn")?.addEventListener("click", () => printLearnOfflineCompanion(item));
+  setBackgroundInert(true);
   modal.classList.remove("hidden");
   document.body.style.overflow = "hidden";
   $("#close-learn-detail")?.focus();

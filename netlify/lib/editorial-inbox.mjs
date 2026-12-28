@@ -353,8 +353,27 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     editorNote: _editorNote,
     reviewedAt: _reviewedAt,
     revisionId: _revisionId,
-    ...revisionSource
+    topic: _topic,
+    transcript: _transcript,
+    parentGuide: _parentGuide,
+    offlineCompanion: _offlineCompanion,
+    standardsAlignments: _standardsAlignments,
+    sourceNotes: _sourceNotes,
+    ...baseRevisionSource
   } = item;
+  const revisionSource = {
+    ...baseRevisionSource,
+    ...(_topic ? { topic: _topic } : {}),
+    ...(_transcript ? { transcript: _transcript } : {}),
+    ...(_parentGuide ? { parentGuide: _parentGuide } : {}),
+    ...(_offlineCompanion ? { offlineCompanion: _offlineCompanion } : {}),
+    ...(Array.isArray(_standardsAlignments) && _standardsAlignments.length
+      ? { standardsAlignments: _standardsAlignments }
+      : {}),
+    ...(Array.isArray(_sourceNotes) && _sourceNotes.length
+      ? { sourceNotes: _sourceNotes }
+      : {}),
+  };
   const contentDigest = createHash("sha256")
     .update(JSON.stringify(revisionSource))
     .digest("hex");
@@ -413,11 +432,13 @@ export function sanitizeEditorialPatch(input, existing) {
     provider: rawClearances.provider === true,
   };
   const qualityReview =
-    input.qualityReview !== undefined
-      ? sanitizeQualityReview(input.qualityReview)
-      : existing.qualityReview
-        ? sanitizeQualityReview(existing.qualityReview)
-        : null;
+    input.qualityReview === null
+      ? null
+      : input.qualityReview !== undefined
+        ? sanitizeQualityReview(input.qualityReview)
+        : existing.qualityReview
+          ? sanitizeQualityReview(existing.qualityReview)
+          : null;
   let editorialOverrides = existing.editorialOverrides || null;
   if (input.editorialOverrides === null) {
     editorialOverrides = null;
@@ -438,6 +459,18 @@ export function sanitizeEditorialPatch(input, existing) {
       ...learnOverrides,
       ...(learningGoalOverride ? { learningGoal: learningGoalOverride } : {}),
     };
+  }
+  const overridesChanged =
+    input.editorialOverrides !== undefined &&
+    JSON.stringify(editorialOverrides || null) !==
+      JSON.stringify(existing.editorialOverrides || null);
+  const reconfirmedPublish =
+    input.status === "published" &&
+    input.trustClearances &&
+    typeof input.trustClearances === "object" &&
+    input.qualityReview !== undefined;
+  if (overridesChanged && status === "published" && !reconfirmedPublish) {
+    status = "inbox";
   }
 
   const now = new Date().toISOString();
@@ -672,12 +705,16 @@ export async function listEditorialInboxItems({ status = "all", store: overrideS
   return { items, counts, total: allItems.length };
 }
 
-export async function getEditorialInboxThumbnail(id, { store: overrideStore } = {}) {
+export async function getEditorialInboxThumbnail(
+  id,
+  { revisionId = "", store: overrideStore } = {}
+) {
   const safeId = sanitizeEditorialId(id);
   if (!safeId) return null;
   const store = getEditorialStore(overrideStore);
   const item = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
   if (!item || (await isDeletedRevision(store, safeId, item.revisionId))) return null;
+  if (revisionId && item.revisionId !== revisionId) return null;
   const dataUrl = typeof item?.thumbnailDataUrl === "string" ? item.thumbnailDataUrl : "";
   const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
   if (!match) return null;

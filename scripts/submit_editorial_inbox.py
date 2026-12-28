@@ -147,6 +147,11 @@ def main() -> int:
         default="",
         help="JSON visual provenance for a finished lesson or parent-guide artifact",
     )
+    parser.add_argument(
+        "--learn-metadata-file",
+        default="",
+        help="JSON file with Learn publication fields (topic, transcript, parentGuide, offlineCompanion, standardsAlignments, sourceNotes)",
+    )
     parser.add_argument("--confirm-no-child-photo", action="store_true")
     parser.add_argument("--confirm-no-living-artist-imitation", action="store_true")
     parser.add_argument("--confirm-no-franchise", action="store_true")
@@ -307,6 +312,26 @@ def main() -> int:
         payload["sceneProvenance"] = scene_provenance
     if deliverable_art_provenance:
         payload["deliverableArtProvenance"] = deliverable_art_provenance
+    if args.learn_metadata_file:
+        try:
+            learn_meta = json.loads(
+                Path(args.learn_metadata_file).read_text(encoding="utf-8")
+            )
+            if not isinstance(learn_meta, dict):
+                raise ValueError("learn metadata JSON must be an object")
+            for key in (
+                "topic",
+                "transcript",
+                "parentGuide",
+                "offlineCompanion",
+                "standardsAlignments",
+                "sourceNotes",
+            ):
+                if key in learn_meta:
+                    payload[key] = learn_meta[key]
+        except (OSError, json.JSONDecodeError, ValueError) as err:
+            print(f"Error: invalid learn metadata file: {err}", file=sys.stderr)
+            return 1
     optional_fields = {
         "episodeCode": args.episode_code,
         "hook": args.hook,

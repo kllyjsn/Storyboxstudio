@@ -94,7 +94,8 @@ export async function getPublicLearnCatalog({ store } = {}) {
 }
 
 export async function getPublicLearnThumbnail(id, { store } = {}) {
-  const catalog = await getPublicLearnCatalog({ store });
-  if (!catalog.items.some((item) => item.id === id)) return null;
-  return getEditorialInboxThumbnail(id, { store });
+  const { items } = await listEditorialInboxItems({ status: "published", store });
+  const matched = items.find((item) => item.id === id && toPublicLearnItem(item));
+  if (!matched?.revisionId) return null;
+  return getEditorialInboxThumbnail(id, { revisionId: matched.revisionId, store });
 }
