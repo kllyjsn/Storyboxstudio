@@ -2986,6 +2986,7 @@ $("#illustrate-button").addEventListener("click", async () => {
       .filter((index) => index !== null);
     let cursor = 0;
     let lockDowngradedCount = 0;
+    let styleAnchorDowngradedCount = 0;
     const lockLabel = characterReferences.length
       ? ` · Visual Character Lock (${characterReferences.map((r) => r.name).join(", ")})`
       : "";
@@ -3032,6 +3033,9 @@ $("#illustrate-button").addEventListener("click", async () => {
       const appliedStyleAnchor = response.headers.get("X-Storybox-Style-Anchor-Applied") === "1";
       if (characterReferences.length > 0 && appliedLockCount === 0) {
         lockDowngradedCount += 1;
+      }
+      if (activeStyleAnchor && !appliedStyleAnchor) {
+        styleAnchorDowngradedCount += 1;
       }
       const provenance = {
         model: response.headers.get("X-Storybox-Image-Model") || "",
@@ -3089,10 +3093,18 @@ $("#illustrate-button").addEventListener("click", async () => {
     }
     if (!isSameApprovedStory(state.currentStory, story)) return;
     await renderPreviewIllustrations(state.currentStory);
-    const downgradeNote =
-      lockDowngradedCount > 0
-        ? ` Note: ${lockDowngradedCount} scene(s) fell back to text-only painting because multimodal portrait lock was temporarily unavailable.`
-        : "";
+    const downgradeNotes = [];
+    if (lockDowngradedCount > 0) {
+      downgradeNotes.push(
+        `${lockDowngradedCount} scene(s) fell back to text-only painting because multimodal portrait lock was temporarily unavailable.`
+      );
+    }
+    if (styleAnchorDowngradedCount > 0) {
+      downgradeNotes.push(
+        `${styleAnchorDowngradedCount} scene(s) fell back to text-only painting because Spread 1 style lock was temporarily unavailable.`
+      );
+    }
+    const downgradeNote = downgradeNotes.length ? ` Note: ${downgradeNotes.join(" ")}` : "";
     setStatus(
       status,
       `All ${painted} watercolor scenes are ready. Review each scene, then approve the artwork.${downgradeNote}`
