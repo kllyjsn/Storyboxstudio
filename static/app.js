@@ -17,6 +17,12 @@ const state = {
   editorialInboxFilter: "inbox",
   editorialInboxRequestId: 0,
   editorialDrafts: new Map(),
+  learnCatalog: null,
+  learnTopicFilter: "all",
+  learnAgeFilter: "all",
+  learnRequestId: 0,
+  learnActiveItem: null,
+  learnOpenerEl: null,
   pendingFactoryVisualBible: "",
   pendingFactoryPresetSignature: "",
   pendingSequel: null,
@@ -1011,6 +1017,7 @@ function showView(name) {
     renderCharacterStage();
     renderCharactersGallery();
   }
+  if (name === "learn") loadLearnCatalog();
   if (name === "library") renderLibrary();
   if (name === "factory") loadYouTubeFactoryCatalog();
   if (name === "create") trackPilotEvent("create_opened");
@@ -5394,7 +5401,7 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
 }
 
 function setBackgroundInert(isInert) {
-  ["header", "main", "footer"].forEach((selector) => {
+  [".skip-link", "header", "main", "footer"].forEach((selector) => {
     const element = $(selector);
     if (element) element.inert = isInert;
   });
@@ -6403,6 +6410,7 @@ function renderEditorialInbox(data) {
                 : ""
             }
           </div>
+          ${renderEditorialLearnStudio(item)}
           <div class="editorial-item-status" role="status" aria-live="polite"></div>
           ${
             missingReviewAsset
@@ -6451,6 +6459,57 @@ function renderEditorialInbox(data) {
   list.querySelectorAll("[data-editorial-action]").forEach((button) => {
     button.addEventListener("click", () => {
       const card = button.closest("[data-editorial-id]");
+      const action = button.dataset.editorialAction;
+      const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
+      const trustClearances = Object.fromEntries(
+        [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+          input.dataset.editorialClearance,
+          input.checked,
+        ])
+      );
+      const includeLearn = action === "approved" || action === "published";
+      const learnPayload = includeLearn
+        ? collectEditorialLearnReviewPayload(card)
+        : {};
+      if (learnPayload.error) {
+        const status = card?.querySelector(".editorial-item-status");
+        if (status) status.textContent = learnPayload.error;
+        return;
+      }
+      updateEditorialItem(card, {
+        status: action,
+        editorNote: note,
+        trustClearances,
+        ...learnPayload,
+      });
+    });
+  });
+  list.querySelectorAll("[data-editorial-save-learn]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
+      const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
+      const trustClearances = Object.fromEntries(
+        [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
+          input.dataset.editorialClearance,
+          input.checked,
+        ])
+      );
+      const learnPayload = collectEditorialLearnReviewPayload(card, { force: true });
+      if (learnPayload.error) {
+        const status = card?.querySelector(".editorial-item-status");
+        if (status) status.textContent = learnPayload.error;
+        return;
+      }
+      updateEditorialItem(card, {
+        editorNote: note,
+        trustClearances,
+        ...learnPayload,
+      });
+    });
+  });
+  list.querySelectorAll("[data-editorial-reset-learn]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const card = button.closest("[data-editorial-id]");
       const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
       const trustClearances = Object.fromEntries(
         [...card.querySelectorAll("[data-editorial-clearance]")].map((input) => [
@@ -6459,11 +6518,22 @@ function renderEditorialInbox(data) {
         ])
       );
       updateEditorialItem(card, {
-        status: button.dataset.editorialAction,
         editorNote: note,
         trustClearances,
+        editorialOverrides: null,
       });
     });
+  });
+  list.querySelectorAll(".editorial-learn-studio").forEach((studio) => {
+    const markDirtyAndSync = () => {
+      studio.dataset.learnDirty = "true";
+      updateEditorialLearnPreview(studio);
+    };
+    studio.querySelectorAll("input, select, textarea").forEach((field) => {
+      field.addEventListener("input", markDirtyAndSync);
+      field.addEventListener("change", markDirtyAndSync);
+    });
+    updateEditorialLearnPreview(studio);
   });
   list.querySelectorAll("[data-editorial-clearance]").forEach((input) => {
     input.addEventListener("change", () => {
@@ -6588,6 +6658,930 @@ async function deleteEditorialItem(card) {
 $("#editorial-refresh-btn")?.addEventListener("click", () => {
   state.editorialInbox = null;
   loadEditorialInbox({ force: true });
+});
+
+const LEARN_QUALITY_CRITERIA_ENTRIES = [
+  ["accuracy", "Accuracy & source integrity"],
+  ["developmentalFit", "Developmental fit"],
+  ["learningDesign", "Learning design"],
+  ["craft", "Story & media craft"],
+  ["safety", "Safety & wellbeing"],
+  ["accessibility", "Accessibility"],
+  ["culturalCare", "Cultural & linguistic care"],
+];
+
+const LEARN_TOPIC_OPTIONS = [
+  ["math", "Mathematical thinking"],
+  ["science", "Science & discovery"],
+  ["language", "Language & literacy"],
+  ["nature", "Nature & place"],
+  ["social-emotional", "Social & emotional"],
+  ["music", "Music & rhythm"],
+  ["practical-life", "Practical life"],
+];
+
+function sanitizeLearnHttpsUrl(value) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password) return "";
+    return parsed.toString();
+  } catch {
+    return "";
+  }
+}
+
+function renderEditorialLearnStudio(item) {
+  const scores = item.qualityReview?.scores || {};
+  const parentGuide = item.parentGuide || {};
+  const offline = item.offlineCompanion || {};
+  const topicOptions = LEARN_TOPIC_OPTIONS.map(
+    ([id, label]) =>
+      `<option value="${escapeHtml(id)}"${item.topic === id ? " selected" : ""}>${escapeHtml(label)}</option>`
+  ).join("");
+  const criteriaInputs = LEARN_QUALITY_CRITERIA_ENTRIES.map(([key, label]) => {
+    const val = Number(scores[key]) || 0;
+    return `<label class="editorial-rubric-row">
+      <span>${escapeHtml(label)}</span>
+      <select data-learn-score="${escapeHtml(key)}">
+        <option value="0"${val === 0 ? " selected" : ""}>—</option>
+        ${[1, 2, 3, 4, 5]
+          .map((n) => `<option value="${n}"${val === n ? " selected" : ""}>${n}/5</option>`)
+          .join("")}
+      </select>
+    </label>`;
+  }).join("");
+
+  return `<details class="editorial-details editorial-learn-studio">
+    <summary>Split-pane Learn studio &amp; 7-part quality review</summary>
+    <div class="editorial-split-pane">
+      <div class="editorial-split-left">
+        <p class="editorial-split-note">Edits save as a versioned editorial override; the Director’s original cut is never silently overwritten.</p>
+        <label class="editorial-studio-field">
+          <span>Learn topic</span>
+          <select data-learn-field="topic">
+            <option value="">Choose a topic…</option>
+            ${topicOptions}
+          </select>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Learning goal</span>
+          <input type="text" maxlength="240" data-learn-field="learningGoal" value="${escapeHtml(item.learningGoal || "")}" placeholder="What will a child notice, practice, or understand?">
+        </label>
+        <label class="editorial-studio-field">
+          <span>Complete transcript</span>
+          <textarea rows="3" maxlength="50000" data-learn-field="transcript" placeholder="Full spoken narration and dialogue transcript.">${escapeHtml(item.transcript || "")}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Standards alignment (one per line: frameworkId | code | description)</span>
+          <textarea rows="2" maxlength="4000" data-learn-field="standardsAlignments" placeholder="head-start-elof | P-MATH | Recognizes and extends repeating patterns.">${escapeHtml(
+            Array.isArray(item.standardsAlignments)
+              ? item.standardsAlignments
+                  .map((s) => `${s.frameworkId || ""} | ${s.code || ""} | ${s.description || ""}`)
+                  .join("\n")
+              : ""
+          )}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Source notes (one per line: title | organization | https://url | note)</span>
+          <textarea rows="2" maxlength="4000" data-learn-field="sourceNotes" placeholder="Head Start ELOF | HHS Office of Head Start | https://headstart.gov/... | Math progression">${escapeHtml(
+            Array.isArray(item.sourceNotes)
+              ? item.sourceNotes
+                  .map(
+                    (n) =>
+                      `${n.title || ""} | ${n.organization || ""} | ${n.url || ""}${
+                        n.note ? ` | ${n.note}` : ""
+                      }`
+                  )
+                  .join("\n")
+              : ""
+          )}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Parent guide — Why it matters</span>
+          <textarea rows="2" maxlength="1200" data-learn-field="whyItMatters">${escapeHtml(parentGuide.whyItMatters || "")}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Parent guide — Talk about (one prompt per line)</span>
+          <textarea rows="2" maxlength="960" data-learn-field="talkAbout">${escapeHtml(
+            Array.isArray(parentGuide.talkAbout) ? parentGuide.talkAbout.join("\n") : ""
+          )}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Parent guide — Try together</span>
+          <textarea rows="2" maxlength="1200" data-learn-field="tryTogether">${escapeHtml(parentGuide.tryTogether || "")}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Take it offline — Companion title</span>
+          <input type="text" maxlength="160" data-learn-field="offlineTitle" value="${escapeHtml(offline.title || "")}" placeholder="e.g., Kitchen Pattern Walk">
+        </label>
+        <label class="editorial-studio-field">
+          <span>Take it offline — Screen-free activity</span>
+          <textarea rows="2" maxlength="1200" data-learn-field="offlineActivity">${escapeHtml(offline.activity || "")}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Take it offline — Simple materials (one per line)</span>
+          <textarea rows="2" maxlength="960" data-learn-field="offlineMaterials">${escapeHtml(
+            Array.isArray(offline.materials) ? offline.materials.join("\n") : ""
+          )}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Take it offline — Conversation prompts (one per line)</span>
+          <textarea rows="2" maxlength="960" data-learn-field="offlinePrompts">${escapeHtml(
+            Array.isArray(offline.prompts) ? offline.prompts.join("\n") : ""
+          )}</textarea>
+        </label>
+        <label class="editorial-studio-field">
+          <span>Take it offline — Observation or drawing prompt (optional)</span>
+          <input type="text" maxlength="400" data-learn-field="offlineDrawing" value="${escapeHtml(offline.drawingPrompt || "")}" placeholder="Draw two patterns you spotted today.">
+        </label>
+        <fieldset class="editorial-rubric-fieldset">
+          <legend>7-part Storybox Quality Review (32+/35 &amp; every score ≥ 4)</legend>
+          ${criteriaInputs}
+          <p class="editorial-rubric-summary" data-learn-rubric-summary></p>
+        </fieldset>
+        <div class="editorial-studio-actions">
+          <button type="button" class="secondary-button compact" data-editorial-save-learn>Save Learn edits &amp; review</button>
+          ${
+            item.editorialOverrides
+              ? '<button type="button" class="quiet-button compact" data-editorial-reset-learn>Revert to Director’s cut</button>'
+              : ""
+          }
+        </div>
+      </div>
+      <div class="editorial-split-right" aria-live="polite">
+        <p class="eyebrow">Parent-facing Learn preview</p>
+        <div class="editorial-learn-preview" data-learn-preview></div>
+      </div>
+    </div>
+  </details>`;
+}
+
+const LEARN_ALLOWED_FRAMEWORK_IDS = new Set([
+  "ma-infant-toddler",
+  "ma-math-2017",
+  "head-start-elof",
+  "nctm",
+  "lehrplan-21",
+  "naeyc-dap",
+]);
+
+function collectEditorialLearnReviewPayload(card, { force = false } = {}) {
+  const studio = card?.querySelector(".editorial-learn-studio");
+  if (!studio) return {};
+  if (!force && studio.dataset.learnDirty !== "true") return {};
+  const val = (name) => studio.querySelector(`[data-learn-field="${name}"]`)?.value?.trim() || "";
+  const lines = (name) =>
+    val(name)
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  const scores = Object.fromEntries(
+    LEARN_QUALITY_CRITERIA_ENTRIES.map(([key]) => [
+      key,
+      Number(studio.querySelector(`[data-learn-score="${key}"]`)?.value || 0),
+    ])
+  );
+  const hasAnyScore = Object.values(scores).some((n) => n > 0);
+  const talkAbout = lines("talkAbout");
+  const whyItMatters = val("whyItMatters");
+  const tryTogether = val("tryTogether");
+  const anyParentGuide = Boolean(whyItMatters || tryTogether || talkAbout.length);
+  if (anyParentGuide && (!whyItMatters || !tryTogether || !talkAbout.length)) {
+    return {
+      error:
+        "Complete all three Parent guide fields (Why it matters, Talk about, and Try together) before saving.",
+    };
+  }
+  const parentGuide = anyParentGuide ? { whyItMatters, talkAbout, tryTogether } : null;
+
+  const offlineTitle = val("offlineTitle");
+  const offlineActivity = val("offlineActivity");
+  const offlineMaterials = lines("offlineMaterials");
+  const offlinePrompts = lines("offlinePrompts");
+  const offlineDrawing = val("offlineDrawing");
+  const anyOffline = Boolean(
+    offlineTitle || offlineActivity || offlineMaterials.length || offlinePrompts.length || offlineDrawing
+  );
+  if (
+    anyOffline &&
+    (!offlineTitle || !offlineActivity || !offlineMaterials.length || !offlinePrompts.length)
+  ) {
+    return {
+      error:
+        "Complete Take it offline title, activity, materials, and conversation prompts before saving.",
+    };
+  }
+  const offlineCompanion = anyOffline
+    ? {
+        title: offlineTitle,
+        activity: offlineActivity,
+        materials: offlineMaterials,
+        prompts: offlinePrompts,
+        drawingPrompt: offlineDrawing,
+      }
+    : null;
+
+  const standardsLines = lines("standardsAlignments");
+  const standardsAlignments = [];
+  for (const line of standardsLines) {
+    const parts = line.split("|").map((p) => p.trim());
+    const frameworkId = (parts[0] || "").toLowerCase();
+    const code = parts.length >= 3 ? parts[1] : "";
+    const description =
+      parts.length >= 3 ? parts.slice(2).join(" | ").trim() : (parts[1] || "").trim();
+    if (!LEARN_ALLOWED_FRAMEWORK_IDS.has(frameworkId) || !description) {
+      return {
+        error:
+          "Each standards alignment must start with a valid frameworkId (ma-infant-toddler, ma-math-2017, head-start-elof, nctm, lehrplan-21, naeyc-dap) and include a description.",
+      };
+    }
+    standardsAlignments.push({ frameworkId, code, description });
+  }
+
+  const sourceLines = lines("sourceNotes");
+  const sourceNotes = [];
+  for (const line of sourceLines) {
+    const parts = line.split("|").map((p) => p.trim());
+    const urlIndex = parts.findIndex((part) => Boolean(sanitizeLearnHttpsUrl(part)));
+    if (urlIndex < 2) {
+      return {
+        error:
+          "Each source note line must use: title | organization | https://url | optional note.",
+      };
+    }
+    const organization = parts[urlIndex - 1];
+    const title = parts.slice(0, urlIndex - 1).join(" | ").trim();
+    const url = parts[urlIndex];
+    const note = parts.slice(urlIndex + 1).join(" | ").trim();
+    if (!title || !organization) {
+      return {
+        error:
+          "Each source note line must use: title | organization | https://url | optional note.",
+      };
+    }
+    sourceNotes.push({ title, organization, url, note });
+  }
+
+  const overrides = {
+    topic: val("topic"),
+    learningGoal: val("learningGoal"),
+    transcript: val("transcript"),
+    parentGuide,
+    offlineCompanion,
+    standardsAlignments,
+    sourceNotes,
+  };
+  return {
+    qualityReview: hasAnyScore ? { scores } : null,
+    editorialOverrides: overrides,
+  };
+}
+
+function updateEditorialLearnPreview(studio) {
+  const preview = studio.querySelector("[data-learn-preview]");
+  const summary = studio.querySelector("[data-learn-rubric-summary]");
+  if (!preview) return;
+  const val = (name) => studio.querySelector(`[data-learn-field="${name}"]`)?.value?.trim() || "";
+  const scores = LEARN_QUALITY_CRITERIA_ENTRIES.map(([key]) =>
+    Number(studio.querySelector(`[data-learn-score="${key}"]`)?.value || 0)
+  );
+  const total = scores.reduce((sum, n) => sum + n, 0);
+  const passed = total >= 32 && scores.every((n) => n >= 4);
+  if (summary) {
+    summary.textContent = passed
+      ? `Passing Storybox Quality Bar (${total}/35).`
+      : `Score: ${total}/35 — needs 32+/35 with every criterion at least 4/5 to publish to Learn.`;
+  }
+  const topicLabel =
+    LEARN_TOPIC_OPTIONS.find(([id]) => id === val("topic"))?.[1] || "Topic not set";
+  const goal = val("learningGoal") || "Add a clear learning goal.";
+  const offlineTitle = val("offlineTitle") || "Add a printable Take it offline companion.";
+  const offlineActivity = val("offlineActivity");
+  preview.innerHTML = `<div class="editorial-preview-card">
+    <span class="editorial-preview-pill">${escapeHtml(topicLabel)}</span>
+    <h4>${escapeHtml(goal)}</h4>
+    <div class="editorial-preview-offline">
+      <strong>Take it offline: ${escapeHtml(offlineTitle)}</strong>
+      ${offlineActivity ? `<p>${escapeHtml(offlineActivity)}</p>` : ""}
+    </div>
+    <p class="editorial-preview-gate">${
+      passed ? "Ready for Storybox Quality Bar ✓" : "Quality review pending"
+    }</p>
+  </div>`;
+}
+
+function wrapLearnPdfLines(ctx, text, maxWidth) {
+  const words = String(text || "").trim().split(/\s+/).filter(Boolean);
+  const lines = [];
+  let current = "";
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (ctx.measureText(candidate).width <= maxWidth || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+async function printLearnOfflineCompanion(item) {
+  const companion = item?.offlineCompanion;
+  if (!companion) return;
+  const builder = window.StoryboxBookReader?.buildPdfFromJpegPages;
+  if (typeof builder !== "function") return;
+
+  const pageWidth = 1700;
+  const pageHeight = 2200;
+  const margin = 120;
+  const contentWidth = pageWidth - margin * 2;
+  const maxY = pageHeight - 140;
+  const canvases = [];
+  const pageTexts = [];
+  let canvas = null;
+  let ctx = null;
+  let currentLines = [];
+  let y = 130;
+
+  const drawFooter = (pageCtx, pageNum) => {
+    pageCtx.fillStyle = "#666666";
+    pageCtx.font = "400 22px system-ui, -apple-system, sans-serif";
+    pageCtx.fillText(
+      `Low-ink printable companion · Storybox Studio · Page ${pageNum}`,
+      margin,
+      pageHeight - 70
+    );
+  };
+
+  const startPage = (isFirst = false) => {
+    if (ctx) drawFooter(ctx, canvases.length);
+    canvas = document.createElement("canvas");
+    canvas.width = pageWidth;
+    canvas.height = pageHeight;
+    ctx = canvas.getContext("2d");
+    if (!ctx) return false;
+    canvases.push(canvas);
+    currentLines = [];
+    pageTexts.push(currentLines);
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, pageWidth, pageHeight);
+    y = 130;
+    ctx.fillStyle = "#555555";
+    ctx.font = "600 24px system-ui, -apple-system, sans-serif";
+    const header = isFirst
+      ? "STORYBOX LEARN · TAKE IT OFFLINE"
+      : `STORYBOX LEARN · ${String(companion.title || "").toUpperCase()} (CONTINUED)`;
+    for (const line of wrapLearnPdfLines(ctx, header, contentWidth)) {
+      ctx.fillText(line, margin, y);
+      currentLines.push(line);
+      y += 34;
+    }
+    y += 24;
+    return true;
+  };
+
+  const ensureSpace = (neededHeight) => {
+    if (y + neededHeight > maxY) {
+      startPage(false);
+    }
+  };
+
+  if (!startPage(true)) return;
+
+  ctx.fillStyle = "#1a1a1a";
+  ctx.font = "700 52px Georgia, serif";
+  for (const line of wrapLearnPdfLines(ctx, companion.title, contentWidth)) {
+    ensureSpace(64);
+    ctx.fillStyle = "#1a1a1a";
+    ctx.font = "700 52px Georgia, serif";
+    ctx.fillText(line, margin, y);
+    currentLines.push(line);
+    y += 62;
+  }
+
+  ctx.fillStyle = "#444444";
+  ctx.font = "400 26px system-ui, -apple-system, sans-serif";
+  const meta = `From: ${item.title || ""} · ${item.ageLabel || item.ageBand || ""} · Goal: ${item.learningGoal || ""}`;
+  for (const line of wrapLearnPdfLines(ctx, meta, contentWidth)) {
+    ensureSpace(38);
+    ctx.fillStyle = "#444444";
+    ctx.font = "400 26px system-ui, -apple-system, sans-serif";
+    ctx.fillText(line, margin, y);
+    currentLines.push(line);
+    y += 36;
+  }
+  y += 10;
+  ctx.strokeStyle = "#cccccc";
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(margin, y);
+  ctx.lineTo(pageWidth - margin, y);
+  ctx.stroke();
+  y += 52;
+
+  const drawHeading = (label) => {
+    ensureSpace(88);
+    ctx.fillStyle = "#1a1a1a";
+    ctx.font = "700 26px system-ui, -apple-system, sans-serif";
+    ctx.fillText(label.toUpperCase(), margin, y);
+    currentLines.push(label);
+    y += 40;
+  };
+
+  const drawWrapped = (text, font, lineHeight) => {
+    ctx.font = font;
+    for (const line of wrapLearnPdfLines(ctx, text, contentWidth)) {
+      ensureSpace(lineHeight + 8);
+      ctx.fillStyle = "#222222";
+      ctx.font = font;
+      ctx.fillText(line, margin, y);
+      currentLines.push(line);
+      y += lineHeight;
+    }
+  };
+
+  drawHeading("Hands-on activity");
+  drawWrapped(companion.activity, "400 30px Georgia, serif", 42);
+  y += 26;
+
+  drawHeading("Simple materials");
+  for (const material of companion.materials || []) {
+    drawWrapped(`☐  ${material}`, "400 28px Georgia, serif", 38);
+  }
+  y += 26;
+
+  drawHeading("Talk & wonder together");
+  for (const prompt of companion.prompts || []) {
+    drawWrapped(`•  ${prompt}`, "400 28px Georgia, serif", 38);
+  }
+  y += 32;
+
+  if (maxY - y < 380) {
+    startPage(false);
+  }
+  const boxHeight = Math.max(360, maxY - y - 20);
+  ctx.strokeStyle = "#666666";
+  ctx.lineWidth = 3;
+  ctx.setLineDash([12, 10]);
+  ctx.strokeRect(margin, y, contentWidth, boxHeight);
+  ctx.setLineDash([]);
+  ctx.fillStyle = "#444444";
+  ctx.font = "600 26px system-ui, -apple-system, sans-serif";
+  const drawLabel =
+    companion.drawingPrompt || "Draw, tally, or record what you noticed together:";
+  let drawY = y + 46;
+  for (const line of wrapLearnPdfLines(ctx, drawLabel, contentWidth - 48)) {
+    if (drawY > y + boxHeight - 24) break;
+    ctx.fillText(line, margin + 24, drawY);
+    currentLines.push(line);
+    drawY += 36;
+  }
+  drawFooter(ctx, canvases.length);
+
+  const normalizePdfAccessibleText = (lines) =>
+    (lines || [])
+      .join("\n")
+      .replace(/×/g, "x")
+      .replace(/÷/g, "/")
+      .replace(/[−–—]/g, "-")
+      .replace(/≤/g, "<=")
+      .replace(/≥/g, ">=")
+      .replace(/≠/g, "!=");
+
+  const pages = [];
+  for (let i = 0; i < canvases.length; i += 1) {
+    const pageCanvas = canvases[i];
+    const blob = await new Promise((resolve) =>
+      pageCanvas.toBlob(resolve, "image/jpeg", 0.9)
+    );
+    if (!blob) continue;
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    pages.push({
+      bytes,
+      width: pageWidth,
+      height: pageHeight,
+      accessibleText: normalizePdfAccessibleText(pageTexts[i]),
+    });
+  }
+  if (!pages.length) return;
+  const pdfBytes = builder(pages);
+  const pdfBlob = new Blob([pdfBytes], { type: "application/pdf" });
+  const pdfUrl = URL.createObjectURL(pdfBlob);
+  const link = document.createElement("a");
+  const safeSlug = String(item.id || "storybox-lesson")
+    .replace(/[^a-z0-9_-]+/gi, "-")
+    .toLowerCase();
+  link.href = pdfUrl;
+  link.download = `${safeSlug}-take-it-offline.pdf`;
+  link.rel = "noopener noreferrer";
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(pdfUrl), 60000);
+}
+
+function handleLearnModalTabTrap(event) {
+  if (event.key !== "Tab") return;
+  const modal = $("#learn-detail-modal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  const focusables = [
+    ...modal.querySelectorAll(
+      'a[href], button:not([disabled]), summary, input:not([disabled]), select:not([disabled]), textarea:not([disabled]), video[controls], [tabindex]:not([tabindex="-1"])'
+    ),
+  ].filter((el) => el.offsetParent !== null);
+  if (!focusables.length) return;
+  const first = focusables[0];
+  const last = focusables[focusables.length - 1];
+  if (event.shiftKey) {
+    if (document.activeElement === first || !modal.contains(document.activeElement)) {
+      event.preventDefault();
+      last.focus();
+    }
+  } else if (document.activeElement === last || !modal.contains(document.activeElement)) {
+    event.preventDefault();
+    first.focus();
+  }
+}
+
+function closeLearnDetailModal() {
+  const modal = $("#learn-detail-modal");
+  if (!modal || modal.classList.contains("hidden")) return;
+  modal.removeEventListener("keydown", handleLearnModalTabTrap);
+  modal.classList.add("hidden");
+  setBackgroundInert(false);
+  document.body.style.overflow = "";
+  state.learnActiveItem = null;
+  if (state.learnOpenerEl && typeof state.learnOpenerEl.focus === "function") {
+    state.learnOpenerEl.focus();
+  }
+  state.learnOpenerEl = null;
+}
+
+function openLearnDetailModal(item, openerEl = null) {
+  const modal = $("#learn-detail-modal");
+  const titleEl = $("#learn-detail-title");
+  const metaEl = $("#learn-detail-meta");
+  const bodyEl = $("#learn-detail-body");
+  if (!modal || !titleEl || !metaEl || !bodyEl || !item) return;
+  state.learnActiveItem = item;
+  state.learnOpenerEl = openerEl || document.activeElement;
+  titleEl.textContent = item.title || "Storybox Learn Lesson";
+  metaEl.textContent = `${item.topicLabel || item.topic || "Learn"} · ${item.ageLabel || item.ageBand || ""}${
+    item.runtimeLabel ? ` · ${item.runtimeLabel}` : ""
+  }`;
+
+  const videoUrl = sanitizeLearnHttpsUrl(item.videoUrl);
+  const captionsUrl = sanitizeLearnHttpsUrl(item.captionsUrl);
+  const deliverableUrl = sanitizeLearnHttpsUrl(item.deliverableUrl);
+  let canPlayInlineVideo = false;
+  if (videoUrl) {
+    try {
+      canPlayInlineVideo = new URL(videoUrl).origin === window.location.origin;
+    } catch {
+      canPlayInlineVideo = false;
+    }
+  }
+  let captionsIsVtt = false;
+  if (captionsUrl) {
+    try {
+      captionsIsVtt = new URL(captionsUrl).pathname.toLowerCase().endsWith(".vtt");
+    } catch {
+      captionsIsVtt = false;
+    }
+  }
+  const standardsHtml = (item.standardsAlignments || [])
+    .map((entry) => {
+      const safeUrl = sanitizeLearnHttpsUrl(entry.sourceUrl);
+      const nameHtml = safeUrl
+        ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+            entry.frameworkName
+          )}</a>`
+        : escapeHtml(entry.frameworkName);
+      return `<li><strong>${nameHtml}${entry.code ? ` (${escapeHtml(entry.code)})` : ""}:</strong> ${escapeHtml(
+        entry.description
+      )}</li>`;
+    })
+    .join("");
+  const sourcesHtml = (item.sourceNotes || [])
+    .map((note) => {
+      const safeUrl = sanitizeLearnHttpsUrl(note.url);
+      const linkHtml = safeUrl
+        ? `<a href="${escapeHtml(safeUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(
+            note.title
+          )}</a>`
+        : escapeHtml(note.title);
+      return `<li>${linkHtml} — ${escapeHtml(note.organization)}${
+        note.note ? ` (${escapeHtml(note.note)})` : ""
+      }</li>`;
+    })
+    .join("");
+  const criteriaHtml = (item.qualityReview?.criteria || [])
+    .map((label) => `<li>✓ ${escapeHtml(label)}</li>`)
+    .join("");
+  const guide = item.parentGuide || {};
+  const offline = item.offlineCompanion || null;
+
+  bodyEl.innerHTML = `
+    <div class="learn-detail-media">
+      ${
+        canPlayInlineVideo
+          ? `<video controls playsinline preload="metadata"${
+              item.thumbnailUrl ? ` poster="${escapeHtml(item.thumbnailUrl)}"` : ""
+            }>
+              <source src="${escapeHtml(videoUrl)}" type="video/mp4">
+              ${
+                captionsIsVtt
+                  ? `<track kind="captions" src="${escapeHtml(captionsUrl)}" srclang="en" label="English captions" default>`
+                  : ""
+              }
+            </video>`
+          : item.thumbnailUrl
+            ? `<div class="learn-card-thumb"><img src="${escapeHtml(item.thumbnailUrl)}" alt="${escapeHtml(item.title || "Lesson artwork")}"></div>`
+            : ""
+      }
+      <div class="learn-detail-links">
+        ${
+          videoUrl
+            ? `<a class="${canPlayInlineVideo ? "secondary-button" : "primary-button"} compact button-link" href="${escapeHtml(
+                videoUrl
+              )}" target="_blank" rel="noopener noreferrer">${canPlayInlineVideo ? "Open video" : "Watch video"}</a>`
+            : ""
+        }
+        ${
+          captionsUrl
+            ? `<a class="quiet-button compact button-link" href="${escapeHtml(
+                captionsUrl
+              )}" target="_blank" rel="noopener noreferrer">Captions</a>`
+            : ""
+        }
+        ${
+          deliverableUrl
+            ? `<a class="secondary-button compact button-link" href="${escapeHtml(
+                deliverableUrl
+              )}" target="_blank" rel="noopener noreferrer">Open companion file</a>`
+            : ""
+        }
+      </div>
+    </div>
+
+    <div class="learn-detail-goal">
+      <strong>Learning goal</strong>
+      <p>${escapeHtml(item.learningGoal || "")}</p>
+    </div>
+
+    ${
+      offline
+        ? `<section class="learn-offline-card" aria-label="Take it offline paper companion">
+            <div class="learn-offline-header">
+              <div>
+                <p class="eyebrow">Screen-free paper companion</p>
+                <h3>Take it offline: ${escapeHtml(offline.title)}</h3>
+              </div>
+              <button type="button" class="primary-button compact" id="learn-print-offline-btn">Print “Take it offline” page</button>
+            </div>
+            <p>${escapeHtml(offline.activity)}</p>
+            <div class="learn-offline-cols">
+              <div>
+                <strong>Simple materials</strong>
+                <ul>${(offline.materials || []).map((m) => `<li>${escapeHtml(m)}</li>`).join("")}</ul>
+              </div>
+              <div>
+                <strong>Talk &amp; wonder together</strong>
+                <ul>${(offline.prompts || []).map((p) => `<li>${escapeHtml(p)}</li>`).join("")}</ul>
+              </div>
+            </div>
+            ${
+              offline.drawingPrompt
+                ? `<p class="learn-offline-draw"><strong>Observation / drawing prompt:</strong> ${escapeHtml(
+                    offline.drawingPrompt
+                  )}</p>`
+                : ""
+            }
+          </section>`
+        : ""
+    }
+
+    <section class="learn-detail-section">
+      <h3>Parent guide</h3>
+      <p><strong>Why it matters:</strong> ${escapeHtml(guide.whyItMatters || "")}</p>
+      ${
+        Array.isArray(guide.talkAbout) && guide.talkAbout.length
+          ? `<p><strong>Talk about:</strong></p><ul>${guide.talkAbout
+              .map((p) => `<li>${escapeHtml(p)}</li>`)
+              .join("")}</ul>`
+          : ""
+      }
+      <p><strong>Try together:</strong> ${escapeHtml(guide.tryTogether || "")}</p>
+    </section>
+
+    <details class="learn-detail-transcript">
+      <summary>Read complete transcript</summary>
+      <pre class="editorial-preserve-lines">${escapeHtml(item.transcript || "")}</pre>
+    </details>
+
+    <section class="learn-detail-section">
+      <h3>Standards alignment &amp; source notes</h3>
+      <ul class="learn-standards-list">${standardsHtml}</ul>
+      ${sourcesHtml ? `<p><strong>Sources</strong></p><ul class="learn-sources-list">${sourcesHtml}</ul>` : ""}
+      <p class="learn-disclaimer">${escapeHtml(state.learnCatalog?.standardsDisclaimer || "")}</p>
+    </section>
+
+    <section class="learn-detail-section">
+      <h3>Storybox Quality Review passed${
+        item.qualityReview?.total ? ` (${escapeHtml(String(item.qualityReview.total))}/35)` : ""
+      }</h3>
+      <ul class="learn-criteria-list">${criteriaHtml}</ul>
+    </section>
+  `;
+
+  $("#learn-print-offline-btn")?.addEventListener("click", () => printLearnOfflineCompanion(item));
+  setBackgroundInert(true);
+  modal.classList.remove("hidden");
+  modal.removeEventListener("keydown", handleLearnModalTabTrap);
+  modal.addEventListener("keydown", handleLearnModalTabTrap);
+  document.body.style.overflow = "hidden";
+  $("#close-learn-detail")?.focus();
+}
+
+function renderLearnCatalog() {
+  const catalog = state.learnCatalog;
+  const topicWrap = $("#learn-topic-filters");
+  const ageWrap = $("#learn-age-filters");
+  const grid = $("#learn-catalog-grid");
+  const statusEl = $("#learn-status");
+  const pathsEl = $("#learn-math-paths");
+  const criteriaEl = $("#learn-criteria-list");
+  const disclaimerEl = $("#learn-standards-disclaimer");
+  if (!catalog || !topicWrap || !ageWrap || !grid || !statusEl) return;
+
+  const topics = catalog.topics || {};
+  const ageBands = catalog.ageBands || {};
+  topicWrap.innerHTML = [
+    `<button type="button" class="learn-pill${state.learnTopicFilter === "all" ? " active" : ""}" data-learn-topic="all" aria-pressed="${state.learnTopicFilter === "all"}">All topics</button>`,
+    ...Object.entries(topics).map(
+      ([id, info]) =>
+        `<button type="button" class="learn-pill${state.learnTopicFilter === id ? " active" : ""}" data-learn-topic="${escapeHtml(
+          id
+        )}" aria-pressed="${state.learnTopicFilter === id}">${escapeHtml(info.label)}</button>`
+    ),
+  ].join("");
+
+  ageWrap.innerHTML = [
+    `<button type="button" class="learn-pill${state.learnAgeFilter === "all" ? " active" : ""}" data-learn-age="all" aria-pressed="${state.learnAgeFilter === "all"}">All ages</button>`,
+    ...Object.entries(ageBands).map(
+      ([id, label]) =>
+        `<button type="button" class="learn-pill${state.learnAgeFilter === id ? " active" : ""}" data-learn-age="${escapeHtml(
+          id
+        )}" aria-pressed="${state.learnAgeFilter === id}">${escapeHtml(label)}</button>`
+    ),
+  ].join("");
+
+  topicWrap.querySelectorAll("[data-learn-topic]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.learnTopicFilter = btn.dataset.learnTopic || "all";
+      renderLearnCatalog();
+    });
+  });
+  ageWrap.querySelectorAll("[data-learn-age]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      state.learnAgeFilter = btn.dataset.learnAge || "all";
+      renderLearnCatalog();
+    });
+  });
+
+  const allItems = Array.isArray(catalog.items) ? catalog.items : [];
+  const filtered = allItems.filter((item) => {
+    if (state.learnTopicFilter !== "all" && item.topic !== state.learnTopicFilter) return false;
+    if (state.learnAgeFilter !== "all" && item.ageBand !== state.learnAgeFilter) return false;
+    return true;
+  });
+
+  if (!filtered.length) {
+    statusEl.textContent = allItems.length
+      ? "No published Learn pieces match this filter yet."
+      : "First human-reviewed Learn episodes are in editorial review.";
+    grid.innerHTML = `<div class="learn-empty-card">
+      <h3>${allItems.length ? "Nothing in this filter yet" : "Human-reviewed library launching"}</h3>
+      <p>${
+        allItems.length
+          ? "Try choosing All topics or All ages to see every published lesson."
+          : "Every piece in Storybox Learn passes our 7-part quality bar, standards alignment, transcript check, and printable Take it offline companion review before it publishes here."
+      }</p>
+    </div>`;
+  } else {
+    statusEl.textContent = `${filtered.length} published ${filtered.length === 1 ? "piece" : "pieces"}`;
+    grid.innerHTML = filtered
+      .map((item) => {
+        const thumb = item.thumbnailUrl
+          ? `<img src="${escapeHtml(item.thumbnailUrl)}" alt="${escapeHtml(item.title)}" loading="lazy">`
+          : `<div class="learn-card-placeholder" aria-hidden="true">${escapeHtml(
+              (item.title || "S").slice(0, 1).toUpperCase()
+            )}</div>`;
+        return `<article class="learn-card">
+          <div class="learn-card-thumb">${thumb}</div>
+          <div class="learn-card-body">
+            <div class="learn-card-meta">
+              <span class="learn-badge">${escapeHtml(item.topicLabel || item.topic)}</span>
+              <span>${escapeHtml(item.ageLabel || item.ageBand)}</span>
+              ${item.runtimeLabel ? `<span>${escapeHtml(item.runtimeLabel)}</span>` : ""}
+            </div>
+            <h3>${escapeHtml(item.title)}</h3>
+            ${item.hook ? `<p class="learn-card-hook">${escapeHtml(item.hook)}</p>` : ""}
+            <p class="learn-card-goal"><strong>Learning goal:</strong> ${escapeHtml(item.learningGoal || "")}</p>
+            <div class="learn-card-footer">
+              <span class="learn-quality-pill">✓ Quality reviewed · Printable companion</span>
+              <button type="button" class="primary-button compact" data-learn-open="${escapeHtml(item.id)}">Open lesson</button>
+            </div>
+          </div>
+        </article>`;
+      })
+      .join("");
+    grid.querySelectorAll("[data-learn-open]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = filtered.find((entry) => entry.id === btn.dataset.learnOpen);
+        if (target) openLearnDetailModal(target, btn);
+      });
+    });
+  }
+
+  if (pathsEl) {
+    pathsEl.innerHTML = (catalog.mathPaths || [])
+      .map((path) => {
+        const count = allItems.filter(
+          (item) => item.topic === "math" && item.ageBand === path.ageBand
+        ).length;
+        return `<article class="learn-path-card">
+          <div class="learn-path-meta">
+            <span class="learn-badge">${escapeHtml(path.ageLabel)}</span>
+            <span>${count ? `${count} published` : "In studio"}</span>
+          </div>
+          <h3>${escapeHtml(path.focus)}</h3>
+          <p>${escapeHtml(path.summary)}</p>
+          <p class="learn-path-frameworks">${escapeHtml((path.frameworks || []).join(" · "))}</p>
+          <button type="button" class="quiet-button compact" data-learn-path-age="${escapeHtml(path.ageBand)}">Filter ${escapeHtml(path.ageLabel)} math</button>
+        </article>`;
+      })
+      .join("");
+    pathsEl.querySelectorAll("[data-learn-path-age]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        state.learnTopicFilter = "math";
+        state.learnAgeFilter = btn.dataset.learnPathAge || "all";
+        renderLearnCatalog();
+        $("#view-learn")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      });
+    });
+  }
+
+  if (criteriaEl) {
+    criteriaEl.innerHTML = (catalog.qualityCriteria || [])
+      .map((label) => `<li>✓ ${escapeHtml(label)}</li>`)
+      .join("");
+  }
+  if (disclaimerEl) {
+    disclaimerEl.textContent = catalog.standardsDisclaimer || "";
+  }
+}
+
+async function loadLearnCatalog({ force = false } = {}) {
+  const statusEl = $("#learn-status");
+  if (!statusEl) return;
+  if (state.learnCatalog && !force) {
+    renderLearnCatalog();
+    return;
+  }
+  const requestId = ++state.learnRequestId;
+  setStatus(statusEl, "Loading Storybox Learn…", true);
+  try {
+    const response = await fetch("/api/learn");
+    const data = await response.json().catch(() => ({}));
+    if (requestId !== state.learnRequestId) return;
+    if (!response.ok) throw new Error(data.error || "Could not load Storybox Learn.");
+    state.learnCatalog = data;
+    setStatus(statusEl, "", false);
+    renderLearnCatalog();
+  } catch (err) {
+    if (requestId !== state.learnRequestId) return;
+    setStatus(statusEl, err.message || "Could not load Storybox Learn.", false);
+  }
+}
+
+$("#learn-refresh-btn")?.addEventListener("click", () => {
+  state.learnCatalog = null;
+  loadLearnCatalog({ force: true });
+});
+$("#close-learn-detail")?.addEventListener("click", closeLearnDetailModal);
+$("#learn-detail-modal")?.addEventListener("click", (event) => {
+  if (event.target === event.currentTarget) closeLearnDetailModal();
+});
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && state.learnActiveItem) {
+    closeLearnDetailModal();
+  }
 });
 
 document.querySelectorAll("[data-editorial-filter]").forEach((tab) => {

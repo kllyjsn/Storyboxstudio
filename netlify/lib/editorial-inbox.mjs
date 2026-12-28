@@ -1,5 +1,6 @@
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 import { getStore } from "@netlify/blobs";
+import { sanitizeLearnFields, sanitizeQualityReview } from "./learn-schema.mjs";
 
 const EDITORIAL_STORE = "storybox-editorial-inbox";
 const INDEX_KEY = "items-index";
@@ -296,6 +297,7 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     contentType,
     ageBand,
     learningGoal: cleanSingleLine(input.learningGoal ?? existing?.learningGoal ?? "", 240),
+    ...sanitizeLearnFields(input, existing),
     qualityScore: qualityRubric ? qualityScore : null,
     qualityRubric,
     runtimeLabel: cleanSingleLine(input.runtimeLabel ?? existing?.runtimeLabel ?? "", 32),
@@ -351,8 +353,27 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     editorNote: _editorNote,
     reviewedAt: _reviewedAt,
     revisionId: _revisionId,
-    ...revisionSource
+    topic: _topic,
+    transcript: _transcript,
+    parentGuide: _parentGuide,
+    offlineCompanion: _offlineCompanion,
+    standardsAlignments: _standardsAlignments,
+    sourceNotes: _sourceNotes,
+    ...baseRevisionSource
   } = item;
+  const revisionSource = {
+    ...baseRevisionSource,
+    ...(_topic ? { topic: _topic } : {}),
+    ...(_transcript ? { transcript: _transcript } : {}),
+    ...(_parentGuide ? { parentGuide: _parentGuide } : {}),
+    ...(_offlineCompanion ? { offlineCompanion: _offlineCompanion } : {}),
+    ...(Array.isArray(_standardsAlignments) && _standardsAlignments.length
+      ? { standardsAlignments: _standardsAlignments }
+      : {}),
+    ...(Array.isArray(_sourceNotes) && _sourceNotes.length
+      ? { sourceNotes: _sourceNotes }
+      : {}),
+  };
   const contentDigest = createHash("sha256")
     .update(JSON.stringify(revisionSource))
     .digest("hex");
@@ -410,6 +431,69 @@ export function sanitizeEditorialPatch(input, existing) {
     rights: rawClearances.rights === true,
     provider: rawClearances.provider === true,
   };
+  const qualityReview =
+    input.qualityReview === null
+      ? null
+      : input.qualityReview !== undefined
+        ? sanitizeQualityReview(input.qualityReview)
+        : existing.qualityReview
+          ? sanitizeQualityReview(existing.qualityReview)
+          : null;
+  let editorialOverrides = existing.editorialOverrides || null;
+  if (input.editorialOverrides === null) {
+    editorialOverrides = null;
+  } else if (
+    input.editorialOverrides &&
+    typeof input.editorialOverrides === "object" &&
+    !Array.isArray(input.editorialOverrides)
+  ) {
+    const prevOverrides =
+      existing.editorialOverrides && typeof existing.editorialOverrides === "object"
+        ? existing.editorialOverrides
+        : {};
+    const learnOverrides = sanitizeLearnFields(
+      input.editorialOverrides,
+      prevOverrides
+    );
+    const nextOverrides = {};
+    for (const key of [
+      "topic",
+      "transcript",
+      "parentGuide",
+      "offlineCompanion",
+      "standardsAlignments",
+      "sourceNotes",
+    ]) {
+      if (
+        Object.prototype.hasOwnProperty.call(input.editorialOverrides, key) ||
+        Object.prototype.hasOwnProperty.call(prevOverrides, key)
+      ) {
+        nextOverrides[key] = learnOverrides[key];
+      }
+    }
+    if (
+      Object.prototype.hasOwnProperty.call(input.editorialOverrides, "learningGoal") ||
+      Object.prototype.hasOwnProperty.call(prevOverrides, "learningGoal")
+    ) {
+      nextOverrides.learningGoal =
+        input.editorialOverrides.learningGoal !== undefined
+          ? cleanSingleLine(String(input.editorialOverrides.learningGoal || ""), 240)
+          : cleanSingleLine(String(prevOverrides.learningGoal || ""), 240);
+    }
+    editorialOverrides = Object.keys(nextOverrides).length ? nextOverrides : null;
+  }
+  const overridesChanged =
+    input.editorialOverrides !== undefined &&
+    JSON.stringify(editorialOverrides || null) !==
+      JSON.stringify(existing.editorialOverrides || null);
+  const reconfirmedPublish =
+    input.status === "published" &&
+    input.trustClearances &&
+    typeof input.trustClearances === "object" &&
+    input.qualityReview !== undefined;
+  if (overridesChanged && status === "published" && !reconfirmedPublish) {
+    status = "inbox";
+  }
 
   const now = new Date().toISOString();
   return {
@@ -418,6 +502,8 @@ export function sanitizeEditorialPatch(input, existing) {
     rating,
     editorNote,
     trustClearances,
+    qualityReview,
+    editorialOverrides,
     updatedAt: now,
     reviewedAt: now,
   };
@@ -562,6 +648,13 @@ function mergeEditorialReview(item, review) {
             rights: review.trustClearances?.rights === true,
             provider: review.trustClearances?.provider === true,
           },
+          qualityReview: review.qualityReview
+            ? sanitizeQualityReview(review.qualityReview)
+            : null,
+          editorialOverrides:
+            review.editorialOverrides && typeof review.editorialOverrides === "object"
+              ? review.editorialOverrides
+              : null,
         }
       : {
           status: "inbox",
@@ -569,11 +662,54 @@ function mergeEditorialReview(item, review) {
           editorNote: "",
           reviewedAt: null,
           trustClearances: { moderation: false, rights: false, provider: false },
+          qualityReview: null,
+          editorialOverrides: null,
         };
   const hasThumbnail = Boolean(item.thumbnailDataUrl);
   const { thumbnailDataUrl: _privateThumbnail, ...metadata } = item;
+  const overrides = safeReview.editorialOverrides;
+  const hasOverrides = Boolean(overrides && typeof overrides === "object");
+  const mergedLearnFields = hasOverrides
+    ? {
+        learningGoal:
+          overrides.learningGoal !== undefined
+            ? overrides.learningGoal
+            : metadata.learningGoal || "",
+        topic:
+          overrides.topic !== undefined ? overrides.topic : metadata.topic || "",
+        transcript:
+          overrides.transcript !== undefined
+            ? overrides.transcript
+            : metadata.transcript || "",
+        parentGuide:
+          overrides.parentGuide !== undefined
+            ? overrides.parentGuide
+            : metadata.parentGuide || null,
+        offlineCompanion:
+          overrides.offlineCompanion !== undefined
+            ? overrides.offlineCompanion
+            : metadata.offlineCompanion || null,
+        standardsAlignments:
+          overrides.standardsAlignments !== undefined
+            ? overrides.standardsAlignments
+            : metadata.standardsAlignments || [],
+        sourceNotes:
+          overrides.sourceNotes !== undefined
+            ? overrides.sourceNotes
+            : metadata.sourceNotes || [],
+      }
+    : {
+        learningGoal: metadata.learningGoal || "",
+        topic: metadata.topic || "",
+        transcript: metadata.transcript || "",
+        parentGuide: metadata.parentGuide || null,
+        offlineCompanion: metadata.offlineCompanion || null,
+        standardsAlignments: metadata.standardsAlignments || [],
+        sourceNotes: metadata.sourceNotes || [],
+      };
   return {
     ...metadata,
+    ...mergedLearnFields,
     ...safeReview,
     thumbnailUrl: hasThumbnail
       ? `/api/editorial-inbox?thumbnail=${encodeURIComponent(item.id)}`
@@ -615,12 +751,16 @@ export async function listEditorialInboxItems({ status = "all", store: overrideS
   return { items, counts, total: allItems.length };
 }
 
-export async function getEditorialInboxThumbnail(id, { store: overrideStore } = {}) {
+export async function getEditorialInboxThumbnail(
+  id,
+  { revisionId = "", store: overrideStore } = {}
+) {
   const safeId = sanitizeEditorialId(id);
   if (!safeId) return null;
   const store = getEditorialStore(overrideStore);
   const item = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
   if (!item || (await isDeletedRevision(store, safeId, item.revisionId))) return null;
+  if (revisionId && item.revisionId !== revisionId) return null;
   const dataUrl = typeof item?.thumbnailDataUrl === "string" ? item.thumbnailDataUrl : "";
   const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
   if (!match) return null;
@@ -708,8 +848,37 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
     reviewedAt: null,
     trustClearances: { moderation: false, rights: false, provider: false },
   };
+  const previousMerged = mergeEditorialReview(item, {
+    ...reviewBase,
+    revisionId: item.revisionId,
+  });
   const updatedReview = sanitizeEditorialPatch(patch, reviewBase);
-  validateEditorialApproval(item, updatedReview.status, updatedReview.trustClearances);
+  const effectiveItem = mergeEditorialReview(item, {
+    ...updatedReview,
+    revisionId: item.revisionId,
+  });
+  const pickLearnSnapshot = (entry) => ({
+    learningGoal: entry.learningGoal || "",
+    topic: entry.topic || "",
+    transcript: entry.transcript || "",
+    parentGuide: entry.parentGuide || null,
+    offlineCompanion: entry.offlineCompanion || null,
+    standardsAlignments: entry.standardsAlignments || [],
+    sourceNotes: entry.sourceNotes || [],
+  });
+  const effectiveLearnChanged =
+    patch.editorialOverrides !== undefined &&
+    JSON.stringify(pickLearnSnapshot(effectiveItem)) !==
+      JSON.stringify(pickLearnSnapshot(previousMerged));
+  if (
+    !effectiveLearnChanged &&
+    reviewBase.status === "published" &&
+    patch.status === undefined &&
+    updatedReview.status === "inbox"
+  ) {
+    updatedReview.status = "published";
+  }
+  validateEditorialApproval(effectiveItem, updatedReview.status, updatedReview.trustClearances);
   const reviewRecord = {
     revisionId: item.revisionId,
     status: updatedReview.status,
@@ -717,6 +886,8 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
     editorNote: updatedReview.editorNote,
     reviewedAt: updatedReview.reviewedAt,
     trustClearances: updatedReview.trustClearances,
+    qualityReview: updatedReview.qualityReview,
+    editorialOverrides: updatedReview.editorialOverrides,
   };
   await store.setJSON(reviewKey, reviewRecord);
   const { counts } = await listEditorialInboxItems({ store });
