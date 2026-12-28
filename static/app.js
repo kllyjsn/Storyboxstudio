@@ -5139,7 +5139,7 @@ $("#storybook-modal").addEventListener("click", (event) => {
   if (event.target === event.currentTarget) closeStorybookModal();
 });
 document.addEventListener("keydown", (event) => {
-  if (!modalState) return;
+  if (!modalState || pdfReadyState) return;
   if (event.key === "Escape") {
     closeStorybookModal();
     return;
