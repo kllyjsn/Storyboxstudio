@@ -14,6 +14,10 @@ const METRICS_STORE = "storybox-pilot-metrics";
 const FEEDBACK_NOTES_KEY = "feedback/notes";
 export const MAX_FEEDBACK_NOTE_LENGTH = 180;
 const MAX_RECENT_FEEDBACK_NOTES = 50;
+const FEEDBACK_PII_RE =
+  /([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|https?:\/\/\S+|\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b)/i;
+const FEEDBACK_ADDRESS_RE =
+  /\b\d{2,5}\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+(?:\s+(?!(?:the|a|an|crossing|along|across|down|up|on|in|by|near|of|to|from)\b)[a-z]+){0,2}\s+(?:street|st\.?|avenue|ave\.?|road|rd\.?|lane|ln\.?|drive|dr\.?|boulevard|blvd\.?|court|ct\.?|way)\b/i;
 const VIDEO_VOTE_COOKIE = "storybox-video-vote";
 const VIDEO_INTEREST_EVENTS = new Set(["video_interest_yes", "video_interest_no"]);
 const FEEDBACK_EVENTS = new Set([
@@ -73,6 +77,11 @@ export function sanitizeFeedbackNote(value) {
     .trim()
     .slice(0, MAX_FEEDBACK_NOTE_LENGTH)
     .trim();
+}
+
+export function containsFeedbackPii(note) {
+  if (typeof note !== "string" || !note) return false;
+  return FEEDBACK_PII_RE.test(note) || FEEDBACK_ADDRESS_RE.test(note);
 }
 
 export function normalizeFeedbackSentiment(sentiment, eventName = "") {
@@ -241,6 +250,12 @@ export default async (req, context) => {
   const cleanedNote = isFeedbackEvent ? sanitizeFeedbackNote(parsed.body?.note) : "";
   if (eventName === "story_feedback_note" && !cleanedNote) {
     return jsonResponse({ error: "Please enter a short feedback note." }, 400);
+  }
+  if (cleanedNote && containsFeedbackPii(cleanedNote)) {
+    return jsonResponse(
+      { error: "Please leave out emails, phone numbers, links, or personal details." },
+      400
+    );
   }
   const sentiment = isFeedbackEvent
     ? normalizeFeedbackSentiment(parsed.body?.sentiment, eventName)

@@ -2060,6 +2060,23 @@ test("pilot-metrics validates bounded anonymous feedback notes and surfaces them
   );
   assert.equal(emptyNoteRes.status, 400);
 
+  const piiNoteRes = await pilotMetrics(
+    new Request("https://storybox.example/api/pilot-metrics", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Origin: "https://storybox.example",
+      },
+      body: JSON.stringify({
+        event: "story_feedback_note",
+        sentiment: "positive",
+        note: "Email me at parent@example.com about this",
+      }),
+    }),
+    { ip: "127.0.0.1" }
+  );
+  assert.equal(piiNoteRes.status, 400);
+
   // Storage records bounded anonymous notes (no visitor_id) and returns newest first in admin dashboard
   const blobs = new Map();
   let version = 0;
