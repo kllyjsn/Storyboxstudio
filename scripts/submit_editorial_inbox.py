@@ -76,6 +76,11 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Submit a Storybox Director episode to the Editorial Inbox.")
     parser.add_argument("--endpoint", default=os.environ.get("STORYBOX_EDITORIAL_INBOX_URL", DEFAULT_ENDPOINT))
     parser.add_argument("--id", default="", help="Optional stable episode id for upsert (e.g. ep01-red-paper-boat)")
+    parser.add_argument(
+        "--submission-id",
+        default="",
+        help="Stable run id for idempotent retries; use a new value for every revision",
+    )
     parser.add_argument("--title", default="")
     parser.add_argument(
         "--check-feedback",
@@ -119,6 +124,11 @@ def main() -> int:
     )
     parser.add_argument("--art-settings", default="", help="Generation settings or human art process")
     parser.add_argument("--art-rights-record", default="", help="Rights or license record")
+    parser.add_argument(
+        "--scene-provenance-file",
+        default="",
+        help="JSON provenance record for all film scene art",
+    )
     parser.add_argument("--confirm-no-child-photo", action="store_true")
     parser.add_argument("--confirm-no-living-artist-imitation", action="store_true")
     parser.add_argument("--confirm-no-franchise", action="store_true")
@@ -196,6 +206,15 @@ def main() -> int:
     chapters_text = ""
     if args.chapters_file:
         chapters_text = Path(args.chapters_file).read_text(encoding="utf-8")
+    scene_provenance = None
+    if args.scene_provenance_file:
+        try:
+            scene_provenance = json.loads(
+                Path(args.scene_provenance_file).read_text(encoding="utf-8")
+            )
+        except (OSError, json.JSONDecodeError) as err:
+            print(f"Error: invalid scene provenance file: {err}", file=sys.stderr)
+            return 1
 
     payload = {
         "title": args.title,
@@ -205,6 +224,10 @@ def main() -> int:
     }
     if args.content_type:
         payload["contentType"] = args.content_type
+    if args.submission_id:
+        payload["submissionId"] = args.submission_id
+    if scene_provenance:
+        payload["sceneProvenance"] = scene_provenance
     optional_fields = {
         "episodeCode": args.episode_code,
         "hook": args.hook,

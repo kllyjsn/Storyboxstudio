@@ -182,6 +182,18 @@ test("editorial thumbnails require provenance and stay out of list responses", a
         livingArtistImitation: false,
         thirdPartyFranchise: false,
       },
+      sceneProvenance: {
+        model: "google/gemini-image",
+        prompt: "Series-wide original watercolor scene direction.",
+        sourceRecord: "factory/output/pattern-film/scene-manifest.json",
+        contentHash: "9".repeat(64),
+        license: "original-storybox",
+        generationSettings: "16:9 watercolor; no reference artist.",
+        rightsRecord: "factory/output/pattern-film/rights.json",
+        containsChildPhoto: false,
+        livingArtistImitation: false,
+        thirdPartyFranchise: false,
+      },
       videoUrl: `https://cdn.example.com/pattern-${videoHash.slice(0, 16)}.mp4`,
       captionsUrl: `https://cdn.example.com/pattern-${captionsHash.slice(0, 16)}.srt`,
       mediaIntegrity: {
@@ -235,6 +247,23 @@ test("editorial thumbnails require provenance and stay out of list responses", a
   );
   assert.equal(captionsOnlyUpdate.mediaIntegrity.videoSha256, videoHash);
   assert.equal(captionsOnlyUpdate.mediaIntegrity.captionsSha256, "f".repeat(64));
+  records.set(`deletion/pattern-film/${afterRevision.items[0].revisionId}`, {
+    revisionId: afterRevision.items[0].revisionId,
+    deletedAt: new Date().toISOString(),
+  });
+  assert.equal(await getEditorialInboxThumbnail("pattern-film", { store }), null);
+  assert.equal(await getEditorialFeedback("pattern-film", { store }), null);
+  assert.equal(
+    await updateEditorialInboxItem(
+      "pattern-film",
+      {
+        revisionId: afterRevision.items[0].revisionId,
+        status: "revisions",
+      },
+      { store }
+    ),
+    null
+  );
 
   const capacityIds = Array.from({ length: 120 }, (_, index) => `existing-${index}`);
   records.set("items-index", capacityIds);
@@ -257,7 +286,7 @@ test("editorial thumbnails require provenance and stay out of list responses", a
   );
   await assert.rejects(
     () => upsertEditorialInboxItem({ id: "replacement", title: "Replacement" }, { store }),
-    /Permanently delete/
+    /Remove an archived/
   );
   records.set("review/existing-0/revision-0", {
     revisionId: "revision-0",
@@ -280,6 +309,10 @@ test("editorial thumbnails require provenance and stay out of list responses", a
   await assert.doesNotReject(() =>
     upsertEditorialInboxItem({ id: "replacement", title: "Replacement" }, { store })
   );
+  await assert.rejects(
+    () => upsertEditorialInboxItem({ id: "existing-0", title: "Reactivated" }, { store }),
+    /Inbox is full/
+  );
 });
 
 test("editorial approval requires inspectable deliverables and captions for films", () => {
@@ -287,6 +320,18 @@ test("editorial approval requires inspectable deliverables and captions for film
   const videoHash = "c".repeat(64);
   const captionsHash = "d".repeat(64);
   const deliverableHash = "e".repeat(64);
+  const sceneProvenance = {
+    model: "google/gemini-image",
+    prompt: "Original watercolor scenes.",
+    sourceRecord: "factory/scene-manifest.json",
+    contentHash: "8".repeat(64),
+    license: "original-storybox",
+    generationSettings: "16:9 watercolor; no artist imitation.",
+    rightsRecord: "factory/rights.json",
+    containsChildPhoto: false,
+    livingArtistImitation: false,
+    thirdPartyFranchise: false,
+  };
   assert.throws(
     () => validateEditorialApproval({ contentType: "story-film" }, "approved", cleared),
     /video is required/
@@ -307,6 +352,7 @@ test("editorial approval requires inspectable deliverables and captions for film
         videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
         captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
         mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+        sceneProvenance,
       },
       "approved",
       cleared
@@ -344,6 +390,7 @@ test("editorial approval requires inspectable deliverables and captions for film
           videoUrl: `https://cdn.example.com/video-${videoHash.slice(0, 16)}.mp4`,
           captionsUrl: `https://cdn.example.com/video-${captionsHash.slice(0, 16)}.srt`,
           mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
+          sceneProvenance,
         },
         "approved",
         { moderation: true, rights: false, provider: true }
@@ -374,10 +421,32 @@ test("editorial reviews are revision-bound and Director feedback exposes only th
     },
     { store }
   );
+  const idempotent = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      submissionId: "run-one",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  const idempotentRetry = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      submissionId: "run-one",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  assert.equal(idempotent.revisionId, undefined);
+  assert.equal(idempotent.item.revisionId, idempotentRetry.item.revisionId);
   await assert.rejects(
     () =>
       deleteEditorialInboxItem("revision-bound", {
-        revisionId: created.item.revisionId,
+        revisionId: idempotentRetry.item.revisionId,
         store,
       }),
     /Only archived/
@@ -394,7 +463,7 @@ test("editorial reviews are revision-bound and Director feedback exposes only th
   await updateEditorialInboxItem(
     "revision-bound",
     {
-      revisionId: created.item.revisionId,
+      revisionId: idempotentRetry.item.revisionId,
       status: "revisions",
       editorNote: "Make the example more concrete.",
     },
@@ -491,6 +560,7 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(submitSource, /--art-source-record/);
   assert.match(submitSource, /--check-feedback/);
   assert.match(submitSource, /--confirm-no-child-photo/);
+  assert.match(submitSource, /--scene-provenance-file/);
   assert.match(submitSource, /default=None/);
 });
 

@@ -6198,6 +6198,15 @@ function renderEditorialInbox(data) {
                       : ""
                   }
                   ${
+                    item.sceneProvenance
+                      ? `<p><strong>Scene provenance:</strong> ${escapeHtml(
+                          item.sceneProvenance.model || "Unknown model"
+                        )} · ${escapeHtml(
+                          item.sceneProvenance.sourceRecord || "No source record"
+                        )}</p>`
+                      : ""
+                  }
+                  ${
                     item.mediaIntegrity
                       ? `<p><strong>Media integrity:</strong> ${escapeHtml(
                           item.mediaIntegrity.videoSha256 ||
@@ -6266,7 +6275,7 @@ function renderEditorialInbox(data) {
             <button type="button" class="quiet-button compact" data-editorial-action="archived">Archive</button>
             ${
               item.status === "archived"
-                ? '<button type="button" class="quiet-button compact editorial-delete-button" data-editorial-delete>Permanently delete</button>'
+                ? '<button type="button" class="quiet-button compact editorial-delete-button" data-editorial-delete>Remove from inbox</button>'
                 : ""
             }
           </div>
@@ -6351,7 +6360,7 @@ function renderEditorialInbox(data) {
   list.querySelectorAll("[data-editorial-delete]").forEach((button) => {
     button.addEventListener("click", () => {
       const card = button.closest("[data-editorial-id]");
-      if (!window.confirm("Permanently delete this archived delivery? This cannot be undone.")) {
+      if (!window.confirm("Remove this archived delivery from the Editorial Inbox?")) {
         return;
       }
       deleteEditorialItem(card);

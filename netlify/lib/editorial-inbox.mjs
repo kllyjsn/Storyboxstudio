@@ -193,6 +193,17 @@ export function sanitizeEditorialSubmission(input, existing = null) {
   if (input.id !== undefined && input.id !== null && String(input.id).trim() && !requestedId) {
     throw new Error("Episode id must use letters, numbers, hyphens, or underscores only.");
   }
+  const requestedSubmissionId = sanitizeEditorialId(input.submissionId);
+  if (
+    input.submissionId !== undefined &&
+    input.submissionId !== null &&
+    String(input.submissionId).trim() &&
+    !requestedSubmissionId
+  ) {
+    throw new Error("Submission id must use letters, numbers, hyphens, or underscores only.");
+  }
+  const submissionId =
+    requestedSubmissionId || `submission-${randomUUID().replaceAll("-", "").slice(0, 20)}`;
 
   for (const [field, label] of [
     ["videoUrl", "Video URL"],
@@ -247,6 +258,10 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     input.artProvenance !== undefined
       ? sanitizeArtProvenance(input.artProvenance)
       : existing?.artProvenance || null;
+  const sceneProvenance =
+    input.sceneProvenance !== undefined
+      ? sanitizeArtProvenance(input.sceneProvenance)
+      : existing?.sceneProvenance || null;
   if (thumbnailDataUrl && !artProvenance) {
     throw new Error(
       "Thumbnail art requires provenance with model, prompt, and sourceRecord."
@@ -262,6 +277,7 @@ export function sanitizeEditorialSubmission(input, existing = null) {
 
   const item = {
     id: requestedId || existing?.id || `ed-${randomUUID().slice(0, 12)}`,
+    submissionId,
     title,
     seriesTitle: cleanSingleLine(input.seriesTitle ?? existing?.seriesTitle ?? "Storybox Originals", 100) || "Storybox Originals",
     episodeCode: cleanSingleLine(input.episodeCode ?? existing?.episodeCode ?? "", 40),
@@ -277,6 +293,7 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     directorNote: cleanMultiLine(input.directorNote ?? existing?.directorNote ?? "", 1200),
     thumbnailDataUrl,
     artProvenance,
+    sceneProvenance,
     mediaIntegrity: sanitizeMediaIntegrity(input.mediaIntegrity, existing?.mediaIntegrity),
     videoUrl:
       input.videoUrl !== undefined
@@ -320,7 +337,10 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     contentDigest: createHash("sha256")
       .update(JSON.stringify(revisionSource))
       .digest("hex"),
-    revisionId: randomUUID().replaceAll("-", "").slice(0, 20),
+    revisionId:
+      existing?.submissionId === submissionId && existing?.revisionId
+        ? existing.revisionId
+        : randomUUID().replaceAll("-", "").slice(0, 20),
   };
 }
 
@@ -406,6 +426,9 @@ export function validateEditorialApproval(item, status, trustClearances = {}) {
         "Content-addressed video and caption hashes are required before approval."
       );
     }
+    if (!item.sceneProvenance) {
+      throw new Error("Scene art provenance is required before approving this film.");
+    }
     return;
   }
   if (!item?.videoUrl && !item?.deliverableUrl) {
@@ -422,6 +445,14 @@ export function validateEditorialApproval(item, status, trustClearances = {}) {
 
 function getEditorialStore(overrideStore) {
   return overrideStore || getStore(EDITORIAL_STORE);
+}
+
+async function isDeletedRevision(store, id, revisionId) {
+  if (!id || !revisionId) return false;
+  const marker = await store
+    .get(`deletion/${id}/${revisionId}`, { type: "json" })
+    .catch(() => null);
+  return Boolean(marker);
 }
 
 async function readIndex(store) {
@@ -532,6 +563,7 @@ export async function getEditorialInboxThumbnail(id, { store: overrideStore } = 
   if (!safeId) return null;
   const store = getEditorialStore(overrideStore);
   const item = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
+  if (!item || (await isDeletedRevision(store, safeId, item.revisionId))) return null;
   const dataUrl = typeof item?.thumbnailDataUrl === "string" ? item.thumbnailDataUrl : "";
   const match = /^data:image\/(png|jpeg|webp);base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
   if (!match) return null;
@@ -547,6 +579,7 @@ export async function getEditorialFeedback(id, { store: overrideStore } = {}) {
   const store = getEditorialStore(overrideStore);
   const item = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
   if (!item) return null;
+  if (await isDeletedRevision(store, safeId, item.revisionId)) return null;
   const review = item.revisionId
     ? await store
         .get(`review/${safeId}/${item.revisionId}`, { type: "json" })
@@ -569,12 +602,15 @@ export async function upsertEditorialInboxItem(payload, { store: overrideStore }
   const existing = requestedId
     ? await store.get(`item/${requestedId}`, { type: "json" }).catch(() => null)
     : null;
+  const existingIsDeleted = existing
+    ? await isDeletedRevision(store, requestedId, existing.revisionId)
+    : false;
   const item = sanitizeEditorialSubmission(payload, existing);
   let ids = await listItemIds(store);
   const { total: visibleTotal } = await listEditorialInboxItems({ store });
-  if (!existing && visibleTotal >= MAX_INBOX_ITEMS) {
+  if ((!existing || existingIsDeleted) && visibleTotal >= MAX_INBOX_ITEMS) {
     throw new Error(
-      `Editorial Inbox is full (${MAX_INBOX_ITEMS} items). Permanently delete an archived delivery before adding another.`
+      `Editorial Inbox is full (${MAX_INBOX_ITEMS} items). Remove an archived delivery before adding another.`
     );
   }
   await store.setJSON(`item/${item.id}`, item);
@@ -582,7 +618,11 @@ export async function upsertEditorialInboxItem(payload, { store: overrideStore }
     await writeIndex(store, [item.id, ...ids]);
   }
   const { counts } = await listEditorialInboxItems({ store });
-  return { item: mergeEditorialReview(item, null), counts, created: !existing };
+  return {
+    item: mergeEditorialReview(item, null),
+    counts,
+    created: !existing || existingIsDeleted,
+  };
 }
 
 export async function updateEditorialInboxItem(id, patch, { store: overrideStore } = {}) {
@@ -591,6 +631,7 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
   const store = getEditorialStore(overrideStore);
   const item = await store.get(`item/${safeId}`, { type: "json" }).catch(() => null);
   if (!item) return null;
+  if (await isDeletedRevision(store, safeId, item.revisionId)) return null;
   if (!patch?.revisionId || patch.revisionId !== item.revisionId) {
     const error = new Error(
       "A newer Director revision arrived. Refresh the inbox and review that version."
