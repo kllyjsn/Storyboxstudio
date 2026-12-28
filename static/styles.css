@@ -1552,7 +1552,9 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .editorial-details summary {
-  min-height: 28px;
+  display: flex;
+  align-items: center;
+  min-height: 44px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -1625,6 +1627,13 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
   align-items: center;
   justify-content: center;
   text-decoration: none;
+}
+
+.editorial-deliverable-warning {
+  margin: 10px 0 0;
+  color: #8c311b;
+  font-size: 13px;
+  font-weight: 700;
 }
 
 @media (max-width: 720px) {

@@ -6226,7 +6226,12 @@ function renderEditorialInbox(data) {
   list.querySelectorAll("[data-editorial-rating]").forEach((button) => {
     button.addEventListener("click", () => {
       const card = button.closest("[data-editorial-id]");
-      updateEditorialItem(card, { rating: Number(button.dataset.editorialRating) });
+      const note = card?.querySelector(".editorial-note-field textarea")?.value || "";
+      updateEditorialItem(
+        card,
+        { rating: Number(button.dataset.editorialRating), editorNote: note },
+        `[data-editorial-rating="${button.dataset.editorialRating}"]`
+      );
     });
   });
   list.querySelectorAll("[data-editorial-action]").forEach((button) => {
@@ -6265,8 +6270,9 @@ async function loadEditorialInbox({ force = false } = {}) {
   }
 }
 
-async function updateEditorialItem(card, patch) {
+async function updateEditorialItem(card, patch, focusSelector = "") {
   if (!card?.dataset.editorialId) return;
+  const itemId = card.dataset.editorialId;
   const status = card.querySelector(".editorial-item-status");
   if (status) status.textContent = "Saving…";
   card.querySelectorAll("button").forEach((button) => {
@@ -6282,6 +6288,13 @@ async function updateEditorialItem(card, patch) {
     if (!response.ok) throw new Error(data.error || "Could not save editorial review.");
     state.editorialInbox = null;
     await loadEditorialInbox({ force: true });
+    const refreshedCard = document.querySelector(
+      `[data-editorial-id="${CSS.escape(itemId)}"]`
+    );
+    const focusTarget = focusSelector
+      ? refreshedCard?.querySelector(focusSelector)
+      : document.querySelector('[data-editorial-filter][aria-selected="true"]');
+    focusTarget?.focus();
   } catch (err) {
     if (status) status.textContent = err.message || "Could not save editorial review.";
     card.querySelectorAll("button").forEach((button) => {
@@ -6300,6 +6313,17 @@ document.querySelectorAll("[data-editorial-filter]").forEach((tab) => {
     state.editorialInboxFilter = tab.dataset.editorialFilter || "inbox";
     state.editorialInbox = null;
     loadEditorialInbox({ force: true });
+  });
+  tab.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") return;
+    const tabs = [...document.querySelectorAll("[data-editorial-filter]")];
+    const currentIndex = tabs.indexOf(tab);
+    if (currentIndex < 0) return;
+    event.preventDefault();
+    const direction = event.key === "ArrowRight" ? 1 : -1;
+    const next = tabs[(currentIndex + direction + tabs.length) % tabs.length];
+    next?.focus();
+    next?.click();
   });
 });
 
