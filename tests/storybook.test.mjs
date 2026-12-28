@@ -425,6 +425,17 @@ test("editorial approval requires inspectable deliverables and captions for film
     mediaIntegrity: { videoSha256: videoHash, captionsSha256: captionsHash },
     sceneProvenance,
   });
+  const relocatedFilm = sanitizeEditorialSubmission(
+    {
+      id: "replacement-film",
+      submissionId: "cut-two",
+      title: "Replacement Film",
+      videoUrl: `https://backup.example.com/video-${videoHash.slice(0, 16)}.mp4`,
+      mediaIntegrity: { videoSha256: videoHash },
+    },
+    originalFilm
+  );
+  assert.deepEqual(relocatedFilm.sceneProvenance, originalFilm.sceneProvenance);
   const replacementFilm = sanitizeEditorialSubmission(
     {
       id: "replacement-film",
@@ -600,6 +611,10 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
     new URL("../scripts/submit_editorial_inbox.py", import.meta.url),
     "utf8"
   );
+  const factorySource = fs.readFileSync(
+    new URL("../scripts/build_youtube_episode.py", import.meta.url),
+    "utf8"
+  );
   assert.match(htmlSource, /id="editorial-inbox-list"/);
   assert.match(htmlSource, /data-editorial-filter="inbox"/);
   assert.match(htmlSource, /educational media from birth onward/);
@@ -627,8 +642,12 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(submitSource, /--check-feedback/);
   assert.match(submitSource, /--confirm-no-child-photo/);
   assert.match(submitSource, /--scene-provenance-file/);
+  assert.match(submitSource, /--scene-manifest-url/);
+  assert.match(submitSource, /scene_record\["scene_provenance"\]/);
   assert.match(submitSource, /--submission-id requires --id/);
   assert.match(submitSource, /default=None/);
+  assert.match(factorySource, /"scene_assets": scene_assets/);
+  assert.match(factorySource, /"scene_provenance": \{/);
 });
 
 test("approval starts missing media automatically and generation uses branded book art", () => {

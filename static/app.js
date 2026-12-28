@@ -6229,7 +6229,7 @@ function renderEditorialInbox(data) {
                           item.sceneProvenance.license || "Unspecified"
                         )} · ${escapeHtml(
                           item.sceneProvenance.rightsRecord || "No rights record"
-                        )}</p><p><strong>Scene manifest hash:</strong> ${escapeHtml(
+                        )}</p><p class="editorial-preserve-lines"><strong>Scene manifest hash:</strong> ${escapeHtml(
                           item.sceneProvenance.contentHash || "No hash"
                         )}</p><p class="editorial-preserve-lines"><strong>Scene prompt policy:</strong> ${escapeHtml(
                           item.sceneProvenance.prompt || ""

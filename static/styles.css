@@ -1693,10 +1693,12 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 
   .editorial-rating {
     width: 100%;
+    flex-wrap: wrap;
   }
 
   .editorial-rating button {
-    flex: 1 1 44px;
+    flex: 0 0 44px;
+    min-width: 44px;
   }
 
   .editorial-card-actions > * {
