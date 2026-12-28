@@ -131,9 +131,18 @@ export function sanitizeMediaIntegrity(value, existing = null) {
     return existing || null;
   }
   const sanitized = {
-    videoSha256: sanitizeSha256(value.videoSha256),
-    captionsSha256: sanitizeSha256(value.captionsSha256),
-    deliverableSha256: sanitizeSha256(value.deliverableSha256),
+    videoSha256:
+      value.videoSha256 !== undefined
+        ? sanitizeSha256(value.videoSha256)
+        : existing?.videoSha256 || "",
+    captionsSha256:
+      value.captionsSha256 !== undefined
+        ? sanitizeSha256(value.captionsSha256)
+        : existing?.captionsSha256 || "",
+    deliverableSha256:
+      value.deliverableSha256 !== undefined
+        ? sanitizeSha256(value.deliverableSha256)
+        : existing?.deliverableSha256 || "",
   };
   return Object.values(sanitized).some(Boolean) ? sanitized : existing || null;
 }
@@ -308,10 +317,10 @@ export function sanitizeEditorialSubmission(input, existing = null) {
   } = item;
   return {
     ...item,
-    revisionId: createHash("sha256")
+    contentDigest: createHash("sha256")
       .update(JSON.stringify(revisionSource))
-      .digest("hex")
-      .slice(0, 20),
+      .digest("hex"),
+    revisionId: randomUUID().replaceAll("-", "").slice(0, 20),
   };
 }
 
@@ -490,6 +499,12 @@ export async function listEditorialInboxItems({ status = "all", store: overrideS
   const loaded = await Promise.all(
     ids.map(async (id) => {
       const item = await store.get(`item/${id}`, { type: "json" }).catch(() => null);
+      const deleted = item?.revisionId
+        ? await store
+            .get(`deletion/${id}/${item.revisionId}`, { type: "json" })
+            .catch(() => null)
+        : null;
+      if (deleted) return null;
       const review = item?.revisionId
         ? await store
             .get(`review/${id}/${item.revisionId}`, { type: "json" })
@@ -556,7 +571,8 @@ export async function upsertEditorialInboxItem(payload, { store: overrideStore }
     : null;
   const item = sanitizeEditorialSubmission(payload, existing);
   let ids = await listItemIds(store);
-  if (!existing && ids.length >= MAX_INBOX_ITEMS) {
+  const { total: visibleTotal } = await listEditorialInboxItems({ store });
+  if (!existing && visibleTotal >= MAX_INBOX_ITEMS) {
     throw new Error(
       `Editorial Inbox is full (${MAX_INBOX_ITEMS} items). Permanently delete an archived delivery before adding another.`
     );
@@ -629,23 +645,10 @@ export async function deleteEditorialInboxItem(
     error.statusCode = 409;
     throw error;
   }
-  const reviewKeys = [reviewKey];
-  if (typeof store.list === "function") {
-    const result = await store.list({ prefix: `review/${safeId}/` });
-    reviewKeys.splice(
-      0,
-      reviewKeys.length,
-      ...(result?.blobs || []).map((blob) => blob.key).filter(Boolean)
-    );
-  }
-  await Promise.all([
-    store.delete(`item/${safeId}`),
-    ...reviewKeys.map((key) => store.delete(key)),
-  ]);
-  if (typeof store.list !== "function") {
-    const ids = await readIndex(store);
-    await writeIndex(store, ids.filter((entry) => entry !== safeId));
-  }
+  await store.setJSON(`deletion/${safeId}/${existing.revisionId}`, {
+    revisionId: existing.revisionId,
+    deletedAt: new Date().toISOString(),
+  });
   const { counts } = await listEditorialInboxItems({ store });
   return { deleted: safeId, counts };
 }

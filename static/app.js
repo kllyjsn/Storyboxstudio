@@ -6120,10 +6120,24 @@ function renderEditorialInbox(data) {
           )}</span></div>`;
       const reviewUrl = item.videoUrl || item.deliverableUrl || "";
       const videoTypes = new Set(["story-film", "science-film", "nature-film"]);
+      const videoHash = item.mediaIntegrity?.videoSha256 || "";
+      const captionsHash = item.mediaIntegrity?.captionsSha256 || "";
+      const deliverableHash = item.mediaIntegrity?.deliverableSha256 || "";
+      const videoBound =
+        Boolean(item.videoUrl && videoHash) &&
+        item.videoUrl.toLowerCase().includes(videoHash.slice(0, 16));
+      const captionsBound =
+        Boolean(item.captionsUrl && captionsHash) &&
+        item.captionsUrl.toLowerCase().includes(captionsHash.slice(0, 16));
+      const deliverableBound =
+        Boolean(item.deliverableUrl && deliverableHash) &&
+        item.deliverableUrl.toLowerCase().includes(deliverableHash.slice(0, 16));
       const missingReviewAsset =
         videoTypes.has(item.contentType)
-          ? !item.videoUrl || !item.captionsUrl
-          : !reviewUrl;
+          ? !videoBound || !captionsBound
+          : item.videoUrl
+            ? !videoBound
+            : !deliverableBound;
       const clearances = item.trustClearances || {};
       const missingTrustClearance =
         clearances.moderation !== true ||
@@ -6203,7 +6217,7 @@ function renderEditorialInbox(data) {
               ${[1, 2, 3, 4, 5]
                 .map(
                   (score) =>
-                    `<button type="button" data-editorial-rating="${score}" class="${score <= rating ? "selected" : ""}" aria-label="${score} out of 5">${score}</button>`
+                    `<button type="button" data-editorial-rating="${score}" class="${score <= rating ? "selected" : ""}" aria-label="${score} out of 5" aria-pressed="${score === rating ? "true" : "false"}">${score}</button>`
                 )
                 .join("")}
             </div>

@@ -225,11 +225,28 @@ test("editorial thumbnails require provenance and stay out of list responses", a
   assert.equal(afterRevision.items[0].status, "inbox");
   assert.equal(afterRevision.items[0].editorNote, "");
   assert.match(afterRevision.items[0].videoUrl, new RegExp(videoHash.slice(0, 16)));
-
-  records.set(
-    "items-index",
-    Array.from({ length: 120 }, (_, index) => `existing-${index}`)
+  const captionsOnlyUpdate = sanitizeEditorialSubmission(
+    {
+      id: afterRevision.items[0].id,
+      title: afterRevision.items[0].title,
+      mediaIntegrity: { captionsSha256: "f".repeat(64) },
+    },
+    afterRevision.items[0]
   );
+  assert.equal(captionsOnlyUpdate.mediaIntegrity.videoSha256, videoHash);
+  assert.equal(captionsOnlyUpdate.mediaIntegrity.captionsSha256, "f".repeat(64));
+
+  const capacityIds = Array.from({ length: 120 }, (_, index) => `existing-${index}`);
+  records.set("items-index", capacityIds);
+  capacityIds.forEach((id, index) => {
+    records.set(`item/${id}`, {
+      id,
+      title: `Existing ${index}`,
+      revisionId: `revision-${index}`,
+      createdAt: new Date(index).toISOString(),
+      updatedAt: new Date(index).toISOString(),
+    });
+  });
   await assert.rejects(
     () => upsertEditorialInboxItem({ id: "overflow", title: "Overflow" }, { store }),
     /Inbox is full/
@@ -242,15 +259,8 @@ test("editorial thumbnails require provenance and stay out of list responses", a
     () => upsertEditorialInboxItem({ id: "replacement", title: "Replacement" }, { store }),
     /Permanently delete/
   );
-  records.set("item/existing-0", {
-    id: "existing-0",
-    title: "Archived",
-    revisionId: "archived-revision",
-    createdAt: new Date(0).toISOString(),
-    updatedAt: new Date(0).toISOString(),
-  });
-  records.set("review/existing-0/archived-revision", {
-    revisionId: "archived-revision",
+  records.set("review/existing-0/revision-0", {
+    revisionId: "revision-0",
     status: "archived",
   });
   await assert.rejects(
@@ -262,9 +272,11 @@ test("editorial thumbnails require provenance and stay out of list responses", a
     /newer Director revision/
   );
   await deleteEditorialInboxItem("existing-0", {
-    revisionId: "archived-revision",
+    revisionId: "revision-0",
     store,
   });
+  assert.equal(records.has("item/existing-0"), true);
+  assert.equal(records.has("deletion/existing-0/revision-0"), true);
   await assert.doesNotReject(() =>
     upsertEditorialInboxItem({ id: "replacement", title: "Replacement" }, { store })
   );
@@ -364,6 +376,14 @@ test("editorial reviews are revision-bound and Director feedback exposes only th
   );
   await assert.rejects(
     () =>
+      deleteEditorialInboxItem("revision-bound", {
+        revisionId: created.item.revisionId,
+        store,
+      }),
+    /Only archived/
+  );
+  await assert.rejects(
+    () =>
       updateEditorialInboxItem(
         "revision-bound",
         { revisionId: "stale", status: "revisions", editorNote: "Try again." },
@@ -412,6 +432,19 @@ test("editorial reviews are revision-bound and Director feedback exposes only th
   assert.equal(current.items[0].revisionId, second.item.revisionId);
   assert.equal(current.items[0].status, "inbox");
   assert.equal(current.items[0].editorNote, "");
+
+  const reverted = await upsertEditorialInboxItem(
+    {
+      id: "revision-bound",
+      title: "Revision One",
+      contentType: "lesson",
+      deliverableUrl: "https://cdn.example.com/lesson.pdf",
+    },
+    { store }
+  );
+  assert.notEqual(reverted.item.revisionId, created.item.revisionId);
+  const revertedList = await listEditorialInboxItems({ store });
+  assert.equal(revertedList.items[0].status, "inbox");
 });
 
 test("director Editorial Inbox submissions require an exact bearer secret", () => {
@@ -449,6 +482,7 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(appSource, /event\.key !== "ArrowRight"/);
   assert.match(appSource, /revisionId: card\.dataset\.editorialRevision/);
   assert.match(appSource, /data-editorial-delete/);
+  assert.match(appSource, /aria-pressed=/);
   assert.match(endpointSource, /verifyDirectorBearerToken/);
   assert.match(endpointSource, /isYouTubeFactoryAdmin/);
   assert.match(endpointSource, /allowDirectorToken = method === "POST"/);
@@ -456,6 +490,7 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(submitSource, /endpoint\.scheme != "https"/);
   assert.match(submitSource, /--art-source-record/);
   assert.match(submitSource, /--check-feedback/);
+  assert.match(submitSource, /--confirm-no-child-photo/);
   assert.match(submitSource, /default=None/);
 });
 

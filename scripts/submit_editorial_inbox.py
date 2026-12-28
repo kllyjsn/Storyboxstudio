@@ -119,6 +119,9 @@ def main() -> int:
     )
     parser.add_argument("--art-settings", default="", help="Generation settings or human art process")
     parser.add_argument("--art-rights-record", default="", help="Rights or license record")
+    parser.add_argument("--confirm-no-child-photo", action="store_true")
+    parser.add_argument("--confirm-no-living-artist-imitation", action="store_true")
+    parser.add_argument("--confirm-no-franchise", action="store_true")
     parser.add_argument("--video-url", default="")
     parser.add_argument("--video-file", default="", help="Local final video used to bind the review URL")
     parser.add_argument("--deliverable-url", default="", help="Finished non-video artifact URL")
@@ -164,9 +167,12 @@ def main() -> int:
         and args.art_license
         and args.art_settings
         and args.art_rights_record
+        and args.confirm_no_child_photo
+        and args.confirm_no_living_artist_imitation
+        and args.confirm_no_franchise
     ):
         print(
-            "Error: --thumbnail requires model, prompt, source, license, settings, and rights provenance.",
+            "Error: --thumbnail requires complete provenance and all three explicit safety confirmations.",
             file=sys.stderr,
         )
         return 1
