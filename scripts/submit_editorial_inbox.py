@@ -142,6 +142,11 @@ def main() -> int:
         default="",
         help="Immutable HTTPS URL for the uploaded factory scene manifest",
     )
+    parser.add_argument(
+        "--deliverable-art-provenance-file",
+        default="",
+        help="JSON visual provenance for a finished lesson or parent-guide artifact",
+    )
     parser.add_argument("--confirm-no-child-photo", action="store_true")
     parser.add_argument("--confirm-no-living-artist-imitation", action="store_true")
     parser.add_argument("--confirm-no-franchise", action="store_true")
@@ -238,6 +243,15 @@ def main() -> int:
                     raise ValueError(
                         "--scene-manifest-url is required with a factory manifest"
                     )
+                manifest_video_hash = str(scene_record.get("video_sha256") or "").lower()
+                submitted_video_hash = media_integrity.get("videoSha256", "")
+                if (
+                    len(manifest_video_hash) != 64
+                    or manifest_video_hash != submitted_video_hash
+                ):
+                    raise ValueError(
+                        "factory scene manifest does not match the submitted video"
+                    )
                 scene_hash = hashlib.sha256(scene_manifest_bytes).hexdigest()
                 require_content_addressed_url(
                     args.scene_manifest_url, scene_hash, "Scene manifest"
@@ -255,6 +269,23 @@ def main() -> int:
         except ValueError as err:
             print(f"Error: {err}", file=sys.stderr)
             return 1
+    deliverable_art_provenance = None
+    if args.deliverable_art_provenance_file:
+        try:
+            deliverable_art_provenance = json.loads(
+                Path(args.deliverable_art_provenance_file).read_text(encoding="utf-8")
+            )
+            if not isinstance(deliverable_art_provenance, dict):
+                raise ValueError("deliverable art provenance JSON must be an object")
+            deliverable_hash = media_integrity.get("deliverableSha256", "")
+            if not deliverable_hash:
+                raise ValueError(
+                    "--deliverable-art-provenance-file requires a deliverable file and URL"
+                )
+            deliverable_art_provenance["contentHash"] = deliverable_hash
+        except (OSError, json.JSONDecodeError, ValueError) as err:
+            print(f"Error: invalid deliverable art provenance file: {err}", file=sys.stderr)
+            return 1
 
     payload = {
         "title": args.title,
@@ -268,6 +299,8 @@ def main() -> int:
         payload["submissionId"] = args.submission_id
     if scene_provenance:
         payload["sceneProvenance"] = scene_provenance
+    if deliverable_art_provenance:
+        payload["deliverableArtProvenance"] = deliverable_art_provenance
     optional_fields = {
         "episodeCode": args.episode_code,
         "hook": args.hook,
