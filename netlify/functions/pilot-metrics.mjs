@@ -8,7 +8,7 @@ import {
   withRefreshedSession,
 } from "../lib/auth.mjs";
 import { checkRateLimit, jsonResponse, parseJsonBody } from "../lib/storybox.mjs";
-import { isYouTubeFactoryAdmin } from "../lib/youtube-factory.mjs";
+import { canReadPilotDashboard } from "../lib/youtube-factory.mjs";
 
 const METRICS_STORE = "storybox-pilot-metrics";
 const FEEDBACK_NOTES_KEY = "feedback/notes";
@@ -18,11 +18,11 @@ const FEEDBACK_PII_RE =
   /([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|https?:\/\/\S+|\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b)/i;
 const VIDEO_VOTE_COOKIE = "storybox-video-vote";
 const VIDEO_INTEREST_EVENTS = new Set(["video_interest_yes", "video_interest_no"]);
-const FEEDBACK_EVENTS = new Set([
-  "story_feedback_positive",
-  "story_feedback_negative",
-  "story_feedback_note",
-]);
+const FEEDBACK_NOTE_OPTIONS = {
+  positive: new Set(["Loved the story", "Loved the illustrations", "Loved the narration"]),
+  negative: new Set(["Story needs work", "Illustrations need work", "Narration needs work"]),
+};
+const VISITOR_ID_PATTERN = /^[a-f0-9-]{16,80}$/i;
 const FUNNEL_EVENTS = [
   "landing_visit",
   "create_opened",
@@ -168,7 +168,7 @@ export async function readDashboardData(store, now = new Date()) {
 export async function recordMetricEvent(store, eventName, visitorId = "", now = new Date()) {
   const date = now.toISOString().slice(0, 10);
   const dayKey = `day/${date}`;
-  const isTrackableFunnel = FUNNEL_EVENTS.includes(eventName) && /^[a-f0-9-]{16,80}$/i.test(visitorId);
+  const isTrackableFunnel = FUNNEL_EVENTS.includes(eventName) && VISITOR_ID_PATTERN.test(visitorId);
   const tasks = [incrementCounterKey(store, "totals", eventName)];
 
   if (isTrackableFunnel) {
@@ -214,7 +214,7 @@ async function readAdminDashboard(req) {
   if (!authEnabled()) return jsonResponse({ error: "Parent authentication is required." }, 503);
   const auth = await requireUser(req);
   if (auth.error) return jsonResponse({ error: "Sign in as the Storybox admin." }, 401);
-  if (!isYouTubeFactoryAdmin(auth.user)) {
+  if (!canReadPilotDashboard(auth.user)) {
     return withRefreshedSession(jsonResponse({ error: "Admin access required." }, 403), auth);
   }
   try {
@@ -231,33 +231,57 @@ async function readAdminDashboard(req) {
 
 export default async (req, context) => {
   if (req.method === "GET") return readAdminDashboard(req);
-  if (req.method !== "POST") return jsonResponse({ error: "Method not allowed." }, 405);
-  if (!isSameOrigin(req)) return jsonResponse({ error: "Invalid request." }, 403);
-  if (!(await checkRateLimit(req, context, { bucketName: "pilot-metrics", max: 60 }))) {
-    return jsonResponse({ error: "Too many pilot metric requests." }, 429);
+  if (req.method !== "POST" && req.method !== "DELETE") {
+    return jsonResponse({ error: "Method not allowed." }, 405);
   }
-  const parsed = await parseJsonBody(req);
+  if (!isSameOrigin(req)) return jsonResponse({ error: "Invalid request." }, 403);
+  if (req.method === "DELETE") {
+    const response = jsonResponse({ ok: true, cleared: true });
+    response.headers.append(
+      "Set-Cookie",
+      `${VIDEO_VOTE_COOKIE}=; Path=/api/pilot-metrics; HttpOnly; Secure; SameSite=Lax; Max-Age=0`
+    );
+    return response;
+  }
+  const parsed = await parseJsonBody(req, 2048);
   if (parsed.error) return parsed.error;
-  const eventName = typeof parsed.body?.event === "string" ? parsed.body.event.trim() : "";
-  const visitorId = typeof parsed.body?.visitor_id === "string" ? parsed.body.visitor_id.trim() : "";
+  const body = parsed.body;
+  if (!body || body.consent !== true) {
+    return jsonResponse({ error: "Explicit adult telemetry consent is required." }, 400);
+  }
+  const eventName = typeof body.event === "string" ? body.event.trim() : "";
   if (!ALLOWED_PILOT_EVENTS.has(eventName)) {
     return jsonResponse({ error: "Unsupported pilot event." }, 400);
   }
 
-  const isFeedbackEvent = FEEDBACK_EVENTS.has(eventName);
-  const cleanedNote = isFeedbackEvent ? sanitizeFeedbackNote(parsed.body?.note) : "";
-  if (eventName === "story_feedback_note" && !cleanedNote) {
-    return jsonResponse({ error: "Please enter a short feedback note." }, 400);
+  const isFunnelEvent = FUNNEL_EVENTS.includes(eventName);
+  const isFeedbackNote = eventName === "story_feedback_note";
+  const allowedKeys = ["event", "consent"];
+  if (isFunnelEvent) allowedKeys.push("visitor_id");
+  if (isFeedbackNote) allowedKeys.push("sentiment", "note");
+  if (Object.keys(body).some((key) => !allowedKeys.includes(key))) {
+    return jsonResponse({ error: "Unsupported pilot event fields." }, 400);
   }
-  if (cleanedNote && containsFeedbackPii(cleanedNote)) {
+  const visitorId = body.visitor_id;
+  if (Object.hasOwn(body, "visitor_id") &&
+      (typeof visitorId !== "string" || !VISITOR_ID_PATTERN.test(visitorId))) {
+    return jsonResponse({ error: "Invalid anonymous visitor ID." }, 400);
+  }
+
+  const sentiment = body.sentiment;
+  const trimmedNote = typeof body.note === "string" ? body.note.trim() : "";
+  if (isFeedbackNote &&
+      ((sentiment !== "positive" && sentiment !== "negative") ||
+        !trimmedNote || trimmedNote.length > MAX_FEEDBACK_NOTE_LENGTH ||
+        containsFeedbackPii(trimmedNote) || !FEEDBACK_NOTE_OPTIONS[sentiment].has(trimmedNote))) {
+    return jsonResponse({ error: "Choose a feedback option for your rating." }, 400);
+  }
+  if (!(await checkRateLimit(req, context, { bucketName: "pilot-metrics", max: 60 }))) {
     return jsonResponse(
-      { error: "Please leave out emails, phone numbers, links, or personal details." },
-      400
+      { error: "Too many pilot metric requests." },
+      429
     );
   }
-  const sentiment = isFeedbackEvent
-    ? normalizeFeedbackSentiment(parsed.body?.sentiment, eventName)
-    : "";
 
   const isVideoVote = VIDEO_INTEREST_EVENTS.has(eventName);
   if (isVideoVote && parseCookies(req)[VIDEO_VOTE_COOKIE] === "1") {
@@ -267,9 +291,9 @@ export default async (req, context) => {
   let counted = true;
   try {
     const store = getStore(METRICS_STORE, { consistency: "strong" });
-    await recordMetricEvent(store, eventName, isFeedbackEvent ? "" : visitorId);
-    if (cleanedNote) {
-      await recordFeedbackNote(store, { sentiment, note: cleanedNote });
+    await recordMetricEvent(store, eventName, visitorId);
+    if (isFeedbackNote) {
+      await recordFeedbackNote(store, { sentiment, note: trimmedNote });
     }
   } catch {
     counted = false;

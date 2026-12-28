@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import vm from "node:vm";
 import { createHash } from "node:crypto";
+import { WorkOS } from "@workos-inc/node";
 import {
   ALLOWED_AGES,
   ALLOWED_LEARNING_FOCUSES,
@@ -858,7 +859,7 @@ test("illustrate-chapter requires parent approval and a valid chapter index", as
   assert.equal(badIndex.status, 400);
 });
 
-test("pilot-metrics enforces same-origin and event allowlist", async () => {
+test("pilot-metrics enforces same-origin and event allowlist", async (t) => {
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_created"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("storybook_illustrated"));
   assert.ok(ALLOWED_PILOT_EVENTS.has("video_interest_yes"));
@@ -878,7 +879,7 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
         "Content-Type": "application/json",
         Origin: "https://evil.example",
       },
-      body: JSON.stringify({ event: "story_created" }),
+      body: JSON.stringify({ event: "story_created", consent: true }),
     })
   );
   assert.equal(crossOrigin.status, 403);
@@ -890,7 +891,7 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
         "Content-Type": "application/json",
         Origin: "https://storybox.example",
       },
-      body: JSON.stringify({ event: "child_name_leak" }),
+      body: JSON.stringify({ event: "child_name_leak", consent: true }),
     }),
     { ip: "127.0.0.1" }
   );
@@ -904,7 +905,7 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
         Origin: "https://storybox.example",
         Cookie: "storybox-video-vote=1",
       },
-      body: JSON.stringify({ event: "video_interest_yes" }),
+      body: JSON.stringify({ event: "video_interest_yes", consent: true }),
     }),
     { ip: "127.0.0.1" }
   );
@@ -941,6 +942,23 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
       new Request("https://storybox.example/api/pilot-metrics", { method: "GET" })
     );
     assert.equal(unauthDashboardRes.status, 401);
+    const { userManagement } = new WorkOS("sk_test_123");
+    const authenticate = t.mock.method(Object.getPrototypeOf(userManagement), "loadSealedSession", () => ({
+      authenticate: async () => ({ authenticated: true, user }),
+    }));
+    let user;
+    const request = () => new Request("https://storybox.example/api/pilot-metrics", {
+      headers: { Cookie: "storybox-session=mock-workos-session" },
+    });
+    try {
+      user = { email: "parent@example.com", emailVerified: true };
+      assert.equal((await pilotMetrics(request())).status, 403);
+      user = { email: "kllyjsn@gmail.com", emailVerified: false };
+      assert.equal((await pilotMetrics(request())).status, 403);
+      assert.equal(authenticate.mock.callCount(), 2);
+    } finally {
+      authenticate.mock.restore();
+    }
   } finally {
     if (prevClientId === undefined) delete process.env.WORKOS_CLIENT_ID;
     else process.env.WORKOS_CLIENT_ID = prevClientId;
@@ -1023,6 +1041,61 @@ test("pilot-metrics enforces same-origin and event allowlist", async () => {
   await assert.rejects(() => readDashboardData(brokenStore, day));
 });
 
+test("pilot-metrics rejects invalid payloads without reflecting input or setting the vote cookie", async () => {
+  const funnel = { event: "landing_visit", consent: true };
+  const detail = { event: "story_feedback_note", consent: true, sentiment: "positive", note: "Loved the story" };
+  for (const body of [
+    null, [], true, "landing_visit", 42, {},
+    { event: "landing_visit" }, { ...funnel, consent: false }, { ...funnel, consent: "true" },
+    { ...funnel, event: 1 }, { ...funnel, event: "unknown" },
+    { ...funnel, prompt: "Never echo this" }, { ...funnel, email: "Never echo this" },
+    { ...funnel, extra: null }, { ...funnel, note: "Never echo this" },
+    ...[null, {}, 1234, "a".repeat(15), "a".repeat(81), "g".repeat(16), " " + "a".repeat(16)]
+      .map((visitor_id) => ({ ...funnel, visitor_id })),
+    { event: "story_feedback_positive", consent: true, visitor_id: "a".repeat(16) },
+    { event: "story_feedback_negative", consent: true, sentiment: "negative" },
+    { event: "video_interest_yes", consent: true, note: "Never echo this" },
+    { event: "video_interest_yes", consent: false },
+    { event: "audio_created", consent: true, visitor_id: "a".repeat(16) },
+    ...[null, [], 7, "a".repeat(181), "Email me at parent@example.com", "Never echo this", "Story needs work"]
+      .map((note) => ({ ...detail, note })),
+    { ...detail, sentiment: " positive " }, { ...detail, sentiment: null },
+  ]) {
+    const res = await pilotMetrics(new Request("https://storybox.example/api/pilot-metrics", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }));
+    assert.equal(res.status, 400, JSON.stringify(body));
+    assert.equal(res.headers.get("set-cookie"), null);
+    assert.doesNotMatch(await res.text(), /Never echo this|parent@example\.com/);
+  }
+  for (const body of [
+    funnel, { ...funnel, event: " landing_visit ", visitor_id: "f".repeat(80) }, detail,
+  ]) {
+    const res = await pilotMetrics(new Request("https://storybox.example/api/pilot-metrics", {
+      method: "POST",
+      body: JSON.stringify(body),
+    }));
+    assert.equal(res.status, 200);
+    assert.equal((await res.json()).ok, true);
+  }
+});
+
+test("pilot-metrics clears the HttpOnly vote cookie only for a same-origin reset", async () => {
+  const reset = (origin) => pilotMetrics(new Request("https://storybox.example/api/pilot-metrics", {
+    method: "DELETE",
+    headers: { Origin: origin, Cookie: "storybox-video-vote=1" },
+  }));
+  const crossOrigin = await reset("https://other.example");
+  assert.equal(crossOrigin.status, 403);
+  assert.equal(crossOrigin.headers.get("Set-Cookie"), null);
+  const sameOrigin = await reset("https://storybox.example");
+  assert.equal(sameOrigin.status, 200);
+  assert.deepEqual(await sameOrigin.json(), { ok: true, cleared: true });
+  assert.equal(sameOrigin.headers.get("Set-Cookie"),
+    "storybox-video-vote=; Path=/api/pilot-metrics; HttpOnly; Secure; SameSite=Lax; Max-Age=0");
+});
+
 test("first-story onboarding, recovery, feedback, and accessibility controls are present", () => {
   const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
   const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
@@ -1035,7 +1108,7 @@ test("first-story onboarding, recovery, feedback, and accessibility controls are
   assert.match(html, /data-story-feedback="positive"/);
   assert.match(app, /function applyFirstStorySpark/);
   assert.match(app, /trackPilotEvent\("generation_failed"\)/);
-  assert.match(app, /JSON\.stringify\(\{\s*event:\s*`story_feedback_\$\{feedback\}`\s*\}\)/);
+  assert.match(app, /trackPilotEvent\(`story_feedback_\$\{feedback\}`\)/);
   assert.doesNotMatch(
     app,
     /startWritingStudio\(\);\s*if \(state\.currentStory\) invalidateApproval/
@@ -1147,7 +1220,7 @@ test("narrate validates chapter_index bounds when narrating per chapter", async 
 function loadWavHelpers() {
   const source = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
   const start = source.indexOf("function parseWavBuffer(");
-  const end = source.indexOf("function trackPilotEvent(");
+  const end = source.indexOf("const TELEMETRY_CONSENT_KEY");
   assert.ok(start > 0 && end > start);
   const context = { Blob, ArrayBuffer, DataView, Uint8Array, Math, Error, String };
   vm.runInNewContext(source.slice(start, end), context);
@@ -2903,10 +2976,10 @@ test("pilot-metrics validates bounded anonymous feedback notes and surfaces them
 
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_feedback_note"));
   assert.equal(MAX_FEEDBACK_NOTE_LENGTH, 180);
-  assert.match(html, /id="story-feedback-note"[^>]*maxlength="180"/);
+  assert.match(html, /<select id="story-feedback-note"[^>]*aria-label="Optional feedback detail"/);
   assert.match(html, /id="story-feedback-note-submit"/);
   assert.match(html, /id="admin-feedback-notes"/);
-  assert.match(app, /event:\s*"story_feedback_note"/);
+  assert.match(app, /trackPilotEvent\("story_feedback_note"/);
 
   // Sanitization strips control chars, collapses whitespace, and caps at 180 chars
   assert.equal(sanitizeFeedbackNote("  Loved\u0000 the\r\nwatercolor\tfox!\u007F  "), "Loved the watercolor fox!");
@@ -2929,7 +3002,7 @@ test("pilot-metrics validates bounded anonymous feedback notes and surfaces them
         "Content-Type": "application/json",
         Origin: "https://storybox.example",
       },
-      body: JSON.stringify({ event: "story_feedback_note", sentiment: "positive", note: " \u0000\n " }),
+      body: JSON.stringify({ event: "story_feedback_note", consent: true, sentiment: "positive", note: " \u0000\n " }),
     }),
     { ip: "127.0.0.1" }
   );
@@ -2944,6 +3017,7 @@ test("pilot-metrics validates bounded anonymous feedback notes and surfaces them
       },
       body: JSON.stringify({
         event: "story_feedback_note",
+        consent: true,
         sentiment: "positive",
         note: "Email me at parent@example.com about this",
       }),

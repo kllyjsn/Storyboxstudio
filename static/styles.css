@@ -643,7 +643,7 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .story-feedback-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .story-feedback-actions button { min-height: 44px; }
 .story-feedback-note-form { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 10px; }
-.story-feedback-note-form input {
+.story-feedback-note-form select {
   flex: 1 1 190px;
   min-width: 0;
   min-height: 44px;
@@ -1016,6 +1016,22 @@ footer {
 footer > div { display: flex; flex-wrap: wrap; gap: 18px; }
 footer a { color: #fff; text-decoration: none; }
 .footer-brand { color: #fff; font-weight: 800; }
+
+.telemetry-settings {
+  width: min(calc(100% - 32px), 750px);
+  margin: 32px auto;
+  padding: clamp(16px, 4vw, 24px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  scroll-margin-block-start: 100px;
+}
+.telemetry-settings h2 { font-size: 19px; margin: 0 0 12px; }
+.telemetry-opt-in { display: flex; align-items: flex-start; gap: 10px; font-weight: 700; }
+.telemetry-opt-in input { flex: none; width: 20px; height: 20px; padding: 0; margin: 2px 0 0; }
+.telemetry-settings p { color: var(--ink-soft); font-size: 14px; margin: 10px 0; }
+.telemetry-settings button { max-width: 100%; white-space: normal; }
+.telemetry-settings .status:empty { display: none; }
 
 .legal-page { max-width: 760px; min-height: calc(100vh - 172px); margin: 0 auto; padding: 70px 24px; }
 .legal-page h1 { margin-bottom: 12px; font-family: Georgia, serif; font-size: clamp(40px, 7vw, 64px); font-weight: 500; }
