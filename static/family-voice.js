@@ -197,12 +197,28 @@
   async function useFamilyVoiceStore(mode, operation, idb = globalScope.indexedDB) {
     const db = await openFamilyVoiceDb(idb);
     return new Promise((resolve, reject) => {
+      let settled = false;
+      let result;
+      const finishError = (err) => {
+        if (settled) return;
+        settled = true;
+        try { db.close(); } catch {}
+        reject(err);
+      };
       const transaction = db.transaction(FAMILY_VOICE_STORE_NAME, mode);
       const request = operation(transaction.objectStore(FAMILY_VOICE_STORE_NAME));
-      request.onsuccess = () => resolve(request.result);
-      request.onerror = () => reject(request.error);
-      transaction.oncomplete = () => db.close();
-      transaction.onerror = () => reject(transaction.error);
+      request.onsuccess = () => {
+        result = request.result;
+      };
+      request.onerror = () => finishError(request.error);
+      transaction.oncomplete = () => {
+        if (settled) return;
+        settled = true;
+        db.close();
+        resolve(result);
+      };
+      transaction.onabort = () => finishError(transaction.error || new Error("Storage transaction aborted."));
+      transaction.onerror = () => finishError(transaction.error || new Error("Storage transaction failed."));
     });
   }
 
@@ -250,6 +266,7 @@
     let segmentStartedAt = 0;
     let timerId = null;
     let cancelling = false;
+    let activeRequestId = 0;
 
     function computeElapsedSeconds() {
       const runningMs = status === "recording" && segmentStartedAt > 0 ? Math.max(0, now() - segmentStartedAt) : 0;
@@ -304,26 +321,34 @@
         return;
       }
       cancelling = false;
+      const requestId = ++activeRequestId;
       chunks = [];
       accumulatedMs = 0;
       segmentStartedAt = 0;
       status = "requesting";
       emitState();
+      let acquiredStream = null;
       try {
-        stream = await mediaDevices.getUserMedia({ audio: true });
+        acquiredStream = await mediaDevices.getUserMedia({ audio: true });
       } catch (error) {
+        if (requestId !== activeRequestId) return;
         status = "idle";
         emitState();
         onError(error, describeMicrophoneError(error));
         return;
       }
 
-      if (cancelling) {
-        releaseStream();
-        status = "idle";
-        emitState();
+      if (cancelling || requestId !== activeRequestId) {
+        try {
+          acquiredStream.getTracks().forEach((track) => track.stop());
+        } catch {}
+        if (requestId === activeRequestId) {
+          status = "idle";
+          emitState();
+        }
         return;
       }
+      stream = acquiredStream;
 
       activeMimeType = selectSupportedMimeType(MediaRecorderCtor);
       try {
@@ -454,6 +479,7 @@
 
     function cancel() {
       cancelling = true;
+      activeRequestId += 1;
       stopTimer();
       if (recorder && (status === "recording" || status === "paused")) {
         try {

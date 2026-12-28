@@ -1446,6 +1446,43 @@ test("StoryboxFamilyVoice supports detection, timer formatting, mic error messag
   assert.equal(completed.durationSeconds, 5);
   assert.equal(completed.mimeType, "audio/webm;codecs=opus");
   assert.ok(states.includes("recording") && states.includes("paused") && states.at(-1) === "idle");
+
+  // Cancel + retry before first getUserMedia resolves must release stale stream tracks
+  let resolveFirst;
+  let resolveSecond;
+  let staleStopped = 0;
+  let liveStopped = 0;
+  let callCount = 0;
+  const raceController = fv.createRecorderController({
+    mediaDevices: {
+      getUserMedia: () => {
+        callCount += 1;
+        if (callCount === 1) {
+          return new Promise((r) => {
+            resolveFirst = () => r({ getTracks: () => [{ stop: () => { staleStopped += 1; } }] });
+          });
+        }
+        return new Promise((r) => {
+          resolveSecond = () => r({ getTracks: () => [{ stop: () => { liveStopped += 1; } }] });
+        });
+      },
+    },
+    MediaRecorderCtor: FakeMediaRecorder,
+    now: () => currentNow,
+    setIntervalFn: () => 1,
+    clearIntervalFn: () => {},
+  });
+  const firstStart = raceController.start();
+  raceController.cancel();
+  const secondStart = raceController.start();
+  resolveFirst();
+  await firstStart;
+  assert.equal(staleStopped, 1);
+  resolveSecond();
+  await secondStart;
+  assert.equal(raceController.getState().status, "recording");
+  raceController.cancel();
+  assert.equal(liveStopped, 1);
 });
 
 test("Private on-device family voice UI hooks, Permissions-Policy, and privacy boundaries are wired cleanly", () => {
