@@ -272,20 +272,6 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     input.qualityRubric ?? existing?.qualityRubric ?? "",
     1200
   );
-  let qualityReview = existing?.qualityReview
-    ? sanitizeQualityReview(existing.qualityReview)
-    : null;
-  if (input.qualityReview !== undefined) {
-    if (input.qualityReview === null) {
-      qualityReview = null;
-    } else {
-      const sanitizedReview = sanitizeQualityReview(input.qualityReview);
-      qualityReview =
-        sanitizedReview.total > 0 || sanitizedReview.notes
-          ? sanitizedReview
-          : null;
-    }
-  }
   const thumbnailDataUrl =
     input.thumbnailDataUrl !== undefined
       ? sanitizeThumbnailDataUrl(String(input.thumbnailDataUrl || ""))
@@ -329,7 +315,6 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     ...sanitizeLearnFields(input, existing),
     qualityScore: qualityRubric ? qualityScore : null,
     qualityRubric,
-    qualityReview,
     runtimeLabel: cleanSingleLine(input.runtimeLabel ?? existing?.runtimeLabel ?? "", 32),
     estimatedCostUsd: cleanSingleLine(input.estimatedCostUsd ?? existing?.estimatedCostUsd ?? "", 32),
     directorNote: cleanMultiLine(input.directorNote ?? existing?.directorNote ?? "", 1200),
@@ -389,7 +374,6 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     offlineCompanion: _offlineCompanion,
     standardsAlignments: _standardsAlignments,
     sourceNotes: _sourceNotes,
-    qualityReview: _qualityReview,
     ...baseRevisionSource
   } = item;
   const revisionSource = {
@@ -404,7 +388,6 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     ...(Array.isArray(_sourceNotes) && _sourceNotes.length
       ? { sourceNotes: _sourceNotes }
       : {}),
-    ...(_qualityReview ? { qualityReview: _qualityReview } : {}),
   };
   const contentDigest = createHash("sha256")
     .update(JSON.stringify(revisionSource))
@@ -841,9 +824,6 @@ async function writeIndex(store, ids) {
 }
 
 function mergeEditorialReview(item, review) {
-  const baseQualityReview = item?.qualityReview
-    ? sanitizeQualityReview(item.qualityReview)
-    : null;
   const reviewMatchesRevision =
     review &&
     typeof review === "object" &&
@@ -863,11 +843,9 @@ function mergeEditorialReview(item, review) {
             rights: review.trustClearances?.rights === true,
             provider: review.trustClearances?.provider === true,
           },
-          qualityReview: Object.prototype.hasOwnProperty.call(review, "qualityReview")
-            ? review.qualityReview
-              ? sanitizeQualityReview(review.qualityReview)
-              : null
-            : baseQualityReview,
+          qualityReview: review.qualityReview
+            ? sanitizeQualityReview(review.qualityReview)
+            : null,
           editorialOverrides:
             review.editorialOverrides && typeof review.editorialOverrides === "object"
               ? review.editorialOverrides
@@ -879,7 +857,7 @@ function mergeEditorialReview(item, review) {
           editorNote: "",
           reviewedAt: null,
           trustClearances: { moderation: false, rights: false, provider: false },
-          qualityReview: baseQualityReview,
+          qualityReview: null,
           editorialOverrides: null,
         };
   const hasThumbnail = Boolean(item.thumbnailDataUrl);
@@ -1086,7 +1064,6 @@ export async function updateEditorialInboxItem(
     editorNote: "",
     reviewedAt: null,
     trustClearances: { moderation: false, rights: false, provider: false },
-    qualityReview: item.qualityReview || null,
   };
   const previousMerged = mergeEditorialReview(item, {
     ...reviewBase,

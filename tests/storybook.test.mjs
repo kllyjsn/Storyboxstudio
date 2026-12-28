@@ -3456,14 +3456,14 @@ test("Git-backed Editorial Inbox loads Day 1 in inbox state and layers Netlify B
   assert.ok(seeded.offlineCompanion?.materials?.length >= 3);
   assert.ok(seeded.standardsAlignments?.length >= 2);
   assert.ok(seeded.sourceNotes?.length >= 2);
-  assert.equal(seeded.qualityReview?.passed, true);
-  assert.ok(seeded.qualityReview?.total >= 32);
+  assert.equal("qualityReview" in seeded, false);
+  assert.ok(seeded.qualityRubric.includes("Accuracy & source integrity"));
 
   // Deterministic revisionId across repeated loads
   const reloaded = loadGitEditorialInboxItems({ strict: true, useCache: false });
   assert.equal(reloaded.get("ep01-red-paper-boat").revisionId, seeded.revisionId);
 
-  // Git items can never auto-publish even if JSON tries to set published/rating/note
+  // Git items can never auto-publish or pre-approve editorial qualityReview even if JSON tries
   const forcedInbox = sanitizeGitEditorialItem({
     id: "no-auto-publish",
     title: "Never Auto-Publish",
@@ -3471,11 +3471,24 @@ test("Git-backed Editorial Inbox loads Day 1 in inbox state and layers Netlify B
     status: "published",
     rating: 5,
     editorNote: "Should be ignored",
+    qualityReview: {
+      scores: {
+        accuracy: 5,
+        developmentalFit: 5,
+        learningDesign: 5,
+        craft: 5,
+        safety: 5,
+        accessibility: 5,
+        culturalCare: 5,
+      },
+      notes: "Producer self-score must never satisfy editorial review",
+    },
   });
   assert.equal(forcedInbox.status, "inbox");
   assert.equal(forcedInbox.rating, null);
   assert.equal(forcedInbox.editorNote, "");
   assert.equal(forcedInbox.reviewedAt, null);
+  assert.equal("qualityReview" in forcedInbox, false);
 
   // Thumbnail file path traversal is rejected
   assert.throws(
@@ -3525,7 +3538,7 @@ test("Git-backed Editorial Inbox loads Day 1 in inbox state and layers Netlify B
   assert.equal(day1.status, "inbox");
   assert.equal("thumbnailDataUrl" in day1, false);
   assert.equal(day1.thumbnailUrl, "/api/editorial-inbox?thumbnail=ep01-red-paper-boat");
-  assert.equal(day1.qualityReview?.passed, true);
+  assert.equal(day1.qualityReview, null);
 
   // Thumbnail endpoint serves the committed JPEG artwork
   const thumbRes = await handleEditorialInboxRequest(
@@ -3569,10 +3582,36 @@ test("Git-backed Editorial Inbox loads Day 1 in inbox state and layers Netlify B
     ratedJson.item.learningGoal,
     "Fold a square into triangles and count five stepping stones together."
   );
-  assert.equal(ratedJson.item.qualityReview?.passed, true);
+  assert.equal(ratedJson.item.qualityReview, null);
   assert.equal(records.has("item/ep01-red-paper-boat"), false);
 
-  // Admin approves then publishes Day 1 with trust clearances
+  // Publishing without an independent admin qualityReview never exposes Day 1 in public /api/learn
+  const publishWithoutQualityRes = await handleEditorialInboxRequest(
+    new Request("https://storybox-studio.netlify.app/api/editorial-inbox", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        id: "ep01-red-paper-boat",
+        revisionId: day1.revisionId,
+        status: "published",
+        trustClearances: { moderation: true, rights: true, provider: true },
+      }),
+    }),
+    { authorize: adminAuthorize, store }
+  );
+  assert.equal(publishWithoutQualityRes.status, 200);
+  const publicWithoutQuality = await (
+    await handleLearnRequest(
+      new Request("https://storybox-studio.netlify.app/api/learn"),
+      { store }
+    )
+  ).json();
+  assert.equal(
+    publicWithoutQuality.items.some((entry) => entry.id === "ep01-red-paper-boat"),
+    false
+  );
+
+  // Admin publishes Day 1 only after providing an explicit 7-part editorial qualityReview + trust clearances
   const publishRes = await handleEditorialInboxRequest(
     new Request("https://storybox-studio.netlify.app/api/editorial-inbox", {
       method: "PATCH",
@@ -3582,7 +3621,18 @@ test("Git-backed Editorial Inbox loads Day 1 in inbox state and layers Netlify B
         revisionId: day1.revisionId,
         status: "published",
         trustClearances: { moderation: true, rights: true, provider: true },
-        qualityReview: day1.qualityReview,
+        qualityReview: {
+          scores: {
+            accuracy: 5,
+            developmentalFit: 5,
+            learningDesign: 4,
+            craft: 5,
+            safety: 5,
+            accessibility: 5,
+            culturalCare: 4,
+          },
+          notes: "Independently reviewed by editorial.",
+        },
       }),
     }),
     { authorize: adminAuthorize, store }
