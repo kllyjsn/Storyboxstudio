@@ -62,11 +62,32 @@ def main() -> int:
     parser.add_argument("--episode-code", default="")
     parser.add_argument("--hook", default="")
     parser.add_argument("--synopsis", default="")
+    parser.add_argument(
+        "--content-type",
+        default="story-film",
+        choices=[
+            "story-film",
+            "science-film",
+            "language-play",
+            "math-adventure",
+            "nature-film",
+            "song",
+            "parent-guide",
+            "lesson",
+            "other",
+        ],
+    )
     parser.add_argument("--age-band", default="6-7")
+    parser.add_argument("--learning-goal", default="")
+    parser.add_argument("--quality-score", type=int)
+    parser.add_argument("--quality-rubric", default="")
     parser.add_argument("--runtime", default="")
     parser.add_argument("--cost", default="")
     parser.add_argument("--director-note", default="")
     parser.add_argument("--thumbnail", default="", help="Local JPEG/PNG/WebP thumbnail path (<=320KB)")
+    parser.add_argument("--art-model", default="", help="Model or artist responsible for thumbnail art")
+    parser.add_argument("--art-prompt", default="", help="Exact prompt or art direction used")
+    parser.add_argument("--art-source-record", default="", help="Manifest path or immutable provenance record")
     parser.add_argument("--video-url", default="")
     parser.add_argument("--captions-url", default="")
     parser.add_argument("--session-url", default="")
@@ -83,6 +104,12 @@ def main() -> int:
     if endpoint.scheme != "https" or not endpoint.netloc or endpoint.username or endpoint.password:
         print("Error: --endpoint must be a credential-free https:// URL.", file=sys.stderr)
         return 1
+    if args.thumbnail and not (args.art_model and args.art_prompt and args.art_source_record):
+        print(
+            "Error: --thumbnail also requires --art-model, --art-prompt, and --art-source-record.",
+            file=sys.stderr,
+        )
+        return 1
 
     chapters_text = ""
     if args.chapters_file:
@@ -91,6 +118,7 @@ def main() -> int:
     payload = {
         "title": args.title,
         "seriesTitle": args.series,
+        "contentType": args.content_type,
         "ageBand": args.age_band,
         "source": "Storybox Director",
     }
@@ -98,6 +126,8 @@ def main() -> int:
         "episodeCode": args.episode_code,
         "hook": args.hook,
         "synopsis": args.synopsis,
+        "learningGoal": args.learning_goal,
+        "qualityRubric": args.quality_rubric,
         "runtimeLabel": args.runtime,
         "estimatedCostUsd": args.cost,
         "directorNote": args.director_note,
@@ -109,8 +139,15 @@ def main() -> int:
         "chaptersText": chapters_text,
     }
     payload.update({key: value for key, value in optional_fields.items() if value})
+    if args.quality_score is not None:
+        payload["qualityScore"] = args.quality_score
     if args.thumbnail:
         payload["thumbnailDataUrl"] = load_thumbnail_data_url(args.thumbnail)
+        payload["artProvenance"] = {
+            "model": args.art_model,
+            "prompt": args.art_prompt,
+            "sourceRecord": args.art_source_record,
+        }
     if args.id:
         payload["id"] = args.id
 

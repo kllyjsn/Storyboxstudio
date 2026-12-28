@@ -6110,7 +6110,7 @@ function renderEditorialInbox(data) {
     .map((item) => {
       const qualityScore =
         Number.isInteger(item.qualityScore) && item.qualityScore >= 0
-          ? `<span class="editorial-quality-score">${escapeHtml(String(item.qualityScore))}/100 quality</span>`
+          ? `<span class="editorial-quality-score">${escapeHtml(String(item.qualityScore))}/100 Director preflight</span>`
           : "";
       const thumbnail = item.thumbnailUrl
         ? `<img class="editorial-card-thumbnail" src="${escapeHtml(item.thumbnailUrl)}" alt="" loading="lazy">`
@@ -6118,6 +6118,11 @@ function renderEditorialInbox(data) {
             (item.title || "S").slice(0, 1).toUpperCase()
           )}</span></div>`;
       const reviewUrl = item.videoUrl || item.sessionUrl || "";
+      const videoTypes = new Set(["story-film", "science-film", "nature-film"]);
+      const missingReviewAsset =
+        videoTypes.has(item.contentType)
+          ? !item.videoUrl || !item.captionsUrl
+          : !reviewUrl;
       const contentLabel = EDITORIAL_CONTENT_LABELS[item.contentType] || "Educational media";
       const ageLabel = EDITORIAL_AGE_LABELS[item.ageBand] || item.ageBand || "Age not set";
       const rating = Number.isInteger(item.rating) ? item.rating : 0;
@@ -6153,6 +6158,14 @@ function renderEditorialInbox(data) {
                   ${item.synopsis ? `<p>${escapeHtml(item.synopsis)}</p>` : ""}
                   ${item.directorNote ? `<p><strong>Director note:</strong> ${escapeHtml(item.directorNote)}</p>` : ""}
                   ${item.youtubeTitle ? `<p><strong>Launch title:</strong> ${escapeHtml(item.youtubeTitle)}</p>` : ""}
+                  ${item.qualityRubric ? `<p><strong>Director preflight rubric:</strong> ${escapeHtml(item.qualityRubric)}</p>` : ""}
+                  ${
+                    item.artProvenance
+                      ? `<p><strong>Art provenance:</strong> ${escapeHtml(item.artProvenance.model || "Unknown model")} · ${escapeHtml(
+                          item.artProvenance.sourceRecord || "No source record"
+                        )}</p><p class="editorial-preserve-lines">${escapeHtml(item.artProvenance.prompt || "")}</p>`
+                      : ""
+                  }
                   ${item.youtubeDescription ? `<p class="editorial-preserve-lines">${escapeHtml(item.youtubeDescription)}</p>` : ""}
                   ${item.chaptersText ? `<pre>${escapeHtml(item.chaptersText)}</pre>` : ""}
                 </details>`
@@ -6181,12 +6194,30 @@ function renderEditorialInbox(data) {
                 ? `<a class="primary-button compact editorial-review-link" href="${escapeHtml(reviewUrl)}" target="_blank" rel="noopener">Review ${item.videoUrl ? "video" : "director run"}</a>`
                 : ""
             }
-            <button type="button" class="primary-button compact" data-editorial-action="approved">Approve</button>
+            ${
+              item.captionsUrl
+                ? `<a class="secondary-button compact editorial-review-link" href="${escapeHtml(item.captionsUrl)}" target="_blank" rel="noopener">Review captions</a>`
+                : ""
+            }
+            <button type="button" class="primary-button compact" data-editorial-action="approved" ${
+              missingReviewAsset ? "disabled" : ""
+            }>Approve</button>
             <button type="button" class="secondary-button compact" data-editorial-action="revisions">Request revisions</button>
-            <button type="button" class="secondary-button compact" data-editorial-action="published">Mark published</button>
+            <button type="button" class="secondary-button compact" data-editorial-action="published" ${
+              missingReviewAsset ? "disabled" : ""
+            }>Mark published</button>
             <button type="button" class="quiet-button compact" data-editorial-action="archived">Archive</button>
           </div>
           <div class="editorial-item-status" role="status" aria-live="polite"></div>
+          ${
+            missingReviewAsset
+              ? `<p class="editorial-deliverable-warning">${
+                  videoTypes.has(item.contentType)
+                    ? "Video and captions must be reviewable before approval."
+                    : "A reviewable deliverable must be attached before approval."
+                }</p>`
+              : ""
+          }
         </div>
       </article>`;
     })

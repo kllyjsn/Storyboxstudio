@@ -78,6 +78,21 @@ export function sanitizeThumbnailDataUrl(value) {
   return trimmed;
 }
 
+export function sanitizeArtProvenance(value) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const model = cleanSingleLine(value.model, 160);
+  const prompt = cleanMultiLine(value.prompt, 2000);
+  const sourceRecord = cleanSingleLine(value.sourceRecord, 600);
+  if (!model || !prompt || !sourceRecord) return null;
+  return {
+    model,
+    prompt,
+    sourceRecord,
+    generatedAt: cleanSingleLine(value.generatedAt, 40),
+    contentHash: cleanSingleLine(value.contentHash, 128),
+  };
+}
+
 export function verifyDirectorBearerToken(req, configuredToken = process.env.STORYBOX_DIRECTOR_INBOX_TOKEN) {
   const secret = typeof configuredToken === "string" ? configuredToken.trim() : "";
   if (secret.length < 16) return false;
@@ -155,10 +170,23 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     Number.isInteger(rawQualityScore) && rawQualityScore >= 0 && rawQualityScore <= 100
       ? rawQualityScore
       : null;
+  const qualityRubric = cleanMultiLine(
+    input.qualityRubric ?? existing?.qualityRubric ?? "",
+    1200
+  );
   const thumbnailDataUrl =
     input.thumbnailDataUrl !== undefined
       ? sanitizeThumbnailDataUrl(String(input.thumbnailDataUrl || ""))
       : existing?.thumbnailDataUrl || "";
+  const artProvenance =
+    input.artProvenance !== undefined
+      ? sanitizeArtProvenance(input.artProvenance)
+      : existing?.artProvenance || null;
+  if (thumbnailDataUrl && !artProvenance) {
+    throw new Error(
+      "Thumbnail art requires provenance with model, prompt, and sourceRecord."
+    );
+  }
 
   return {
     id: requestedId || existing?.id || `ed-${randomUUID().slice(0, 12)}`,
@@ -170,11 +198,13 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     contentType,
     ageBand,
     learningGoal: cleanSingleLine(input.learningGoal ?? existing?.learningGoal ?? "", 240),
-    qualityScore,
+    qualityScore: qualityRubric ? qualityScore : null,
+    qualityRubric,
     runtimeLabel: cleanSingleLine(input.runtimeLabel ?? existing?.runtimeLabel ?? "", 32),
     estimatedCostUsd: cleanSingleLine(input.estimatedCostUsd ?? existing?.estimatedCostUsd ?? "", 32),
     directorNote: cleanMultiLine(input.directorNote ?? existing?.directorNote ?? "", 1200),
     thumbnailDataUrl,
+    artProvenance,
     videoUrl:
       input.videoUrl !== undefined
         ? sanitizeHttpsUrl(String(input.videoUrl || ""))
@@ -243,6 +273,23 @@ export function sanitizeEditorialPatch(input, existing) {
     updatedAt: now,
     reviewedAt: now,
   };
+}
+
+export function validateEditorialApproval(item, status) {
+  if (status !== "approved" && status !== "published") return;
+  const videoTypes = new Set(["story-film", "science-film", "nature-film"]);
+  if (videoTypes.has(item?.contentType)) {
+    if (!item.videoUrl) {
+      throw new Error("A reviewable video is required before approving this film.");
+    }
+    if (!item.captionsUrl) {
+      throw new Error("Captions are required before approving this film.");
+    }
+    return;
+  }
+  if (!item?.videoUrl && !item?.sessionUrl) {
+    throw new Error("A reviewable deliverable is required before approval.");
+  }
 }
 
 function getEditorialStore(overrideStore) {
@@ -367,6 +414,7 @@ export async function updateEditorialInboxItem(id, patch, { store: overrideStore
     reviewedAt: null,
   };
   const updatedReview = sanitizeEditorialPatch(patch, reviewBase);
+  validateEditorialApproval(item, updatedReview.status);
   const reviewRecord = {
     status: updatedReview.status,
     rating: updatedReview.rating,
