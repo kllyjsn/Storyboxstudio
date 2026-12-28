@@ -170,6 +170,12 @@ def main() -> int:
     if not args.title.strip():
         print("Error: --title is required when submitting a delivery.", file=sys.stderr)
         return 1
+    if args.submission_id and not args.id:
+        print(
+            "Error: --submission-id requires --id so retries target the same inbox item.",
+            file=sys.stderr,
+        )
+        return 1
     if args.thumbnail and not (
         args.art_model
         and args.art_prompt

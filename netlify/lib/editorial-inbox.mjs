@@ -322,6 +322,14 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     updatedAt: now,
     reviewedAt: null,
   };
+  const videoChanged =
+    Boolean(existing) &&
+    (item.videoUrl !== (existing.videoUrl || "") ||
+      (item.mediaIntegrity?.videoSha256 || "") !==
+        (existing.mediaIntegrity?.videoSha256 || ""));
+  if (videoChanged && input.sceneProvenance === undefined) {
+    item.sceneProvenance = null;
+  }
   const {
     createdAt: _createdAt,
     updatedAt: _updatedAt,
@@ -332,13 +340,16 @@ export function sanitizeEditorialSubmission(input, existing = null) {
     revisionId: _revisionId,
     ...revisionSource
   } = item;
+  const contentDigest = createHash("sha256")
+    .update(JSON.stringify(revisionSource))
+    .digest("hex");
   return {
     ...item,
-    contentDigest: createHash("sha256")
-      .update(JSON.stringify(revisionSource))
-      .digest("hex"),
+    contentDigest,
     revisionId:
-      existing?.submissionId === submissionId && existing?.revisionId
+      existing?.submissionId === submissionId &&
+      existing?.contentDigest === contentDigest &&
+      existing?.revisionId
         ? existing.revisionId
         : randomUUID().replaceAll("-", "").slice(0, 20),
   };
@@ -428,6 +439,17 @@ export function validateEditorialApproval(item, status, trustClearances = {}) {
     }
     if (!item.sceneProvenance) {
       throw new Error("Scene art provenance is required before approving this film.");
+    }
+    if (
+      !sanitizeHttpsUrl(item.sceneProvenance.sourceRecord) ||
+      !urlBindsHash(
+        item.sceneProvenance.sourceRecord,
+        item.sceneProvenance.contentHash
+      )
+    ) {
+      throw new Error(
+        "Scene provenance must use a content-addressed source manifest before approval."
+      );
     }
     return;
   }
@@ -618,8 +640,11 @@ export async function upsertEditorialInboxItem(payload, { store: overrideStore }
     await writeIndex(store, [item.id, ...ids]);
   }
   const { counts } = await listEditorialInboxItems({ store });
+  const review = await store
+    .get(`review/${item.id}/${item.revisionId}`, { type: "json" })
+    .catch(() => null);
   return {
-    item: mergeEditorialReview(item, null),
+    item: mergeEditorialReview(item, review),
     counts,
     created: !existing || existingIsDeleted,
   };
