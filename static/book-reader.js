@@ -191,7 +191,7 @@
     <h1>${safeTitle}</h1>
     ${coverImage ? `<figure class="cover-art"><img src="${coverImage}" alt="${safeTitle} cover illustration"></figure>` : ""}
     ${safeSummary ? `<p class="cover-summary">${safeSummary}</p>` : ""}
-    <div class="cover-meta">${minutes}-minute family picture book · ${interiorPages.length} ${interiorPages.length === 1 ? "page" : "pages"}</div>
+    <div class="cover-meta">${minutes}-minute family picture book · ${interiorPages.length} story ${interiorPages.length === 1 ? "page" : "pages"} · ${totalPages} pages total</div>
   </section>
   ${spreadPages}
   <section class="book-page back-page">
@@ -216,8 +216,25 @@
     pushBytes(new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2d, 0x31, 0x2e, 0x34, 0x0a, 0x25, 0xe2, 0xe3, 0xcf, 0xd3, 0x0a]));
     const offsets = [0];
     const pageList = Array.isArray(pages) ? pages : [];
-    const totalObjs = 2 + pageList.length * 3;
+    const totalObjs = 3 + pageList.length * 3;
+    const fontObj = totalObjs;
     const kidRefs = pageList.map((_, idx) => `${3 + idx * 3} 0 R`).join(" ");
+
+    const pdfTextLines = (value) => {
+      const ascii = String(value || "")
+        .replace(/[“”]/g, '"')
+        .replace(/[‘’]/g, "'")
+        .replace(/[—–]/g, "-")
+        .replace(/…/g, "...")
+        .normalize("NFKD")
+        .replace(/[^\x20-\x7e\n]/g, "");
+      return ascii
+        .split(/\n+/)
+        .flatMap((line) => line.match(/.{1,110}(?:\s|$)|.{1,110}/g) || [""])
+        .map((line) => line.trim())
+        .filter(Boolean);
+    };
+    const pdfEscape = (value) => String(value).replace(/\\/g, "\\\\").replace(/\(/g, "\\(").replace(/\)/g, "\\)");
 
     offsets[1] = offset;
     pushStr("1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
@@ -237,10 +254,36 @@
 
       offsets[pageObj] = offset;
       pushStr(
-        `${pageObj} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] /Resources << /XObject << /Im0 ${imageObj} 0 R >> >> /Contents ${contentObj} 0 R >>\nendobj\n`
+        `${pageObj} 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${ptW} ${ptH}] /Resources << /XObject << /Im0 ${imageObj} 0 R >> /Font << /F1 ${fontObj} 0 R >> >> /Contents ${contentObj} 0 R >>\nendobj\n`
       );
 
-      const streamStr = `q\n${ptW} 0 0 ${ptH} 0 0 cm\n/Im0 Do\nQ\n`;
+      const textRuns = Array.isArray(page.textRuns) ? page.textRuns : [];
+      const positionedText = textRuns
+        .map((run) => {
+          const line = pdfTextLines(run?.text).join(" ");
+          return line
+            ? {
+                line,
+                x: (Number(run?.x) || 0) * (ptW / pxW),
+                y: ptH - (Number(run?.y) || 0) * (ptH / pxH),
+                size: Math.max(6, (Number(run?.fontSize) || 16) * (ptH / pxH)),
+              }
+            : null;
+        })
+        .filter(Boolean)
+        .map(
+          ({ line, x, y, size }) =>
+            `BT\n/F1 ${size.toFixed(2)} Tf\n3 Tr\n1 0 0 1 ${x.toFixed(2)} ${y.toFixed(2)} Tm\n(${pdfEscape(line)}) Tj\nET\n`
+        )
+        .join("");
+      const accessibleLines = positionedText ? [] : pdfTextLines(page.accessibleText);
+      const fallbackText = accessibleLines.length
+        ? `BT\n/F1 10 Tf\n3 Tr\n36 ${Math.max(36, ptH - 36)} Td\n12 TL\n${accessibleLines
+            .map((line, lineIdx) => `${lineIdx ? "T*\n" : ""}(${pdfEscape(line)}) Tj`)
+            .join("\n")}\nET\n`
+        : "";
+      const textStream = positionedText || fallbackText;
+      const streamStr = `q\n${ptW} 0 0 ${ptH} 0 0 cm\n/Im0 Do\nQ\n${textStream}`;
       offsets[contentObj] = offset;
       pushStr(
         `${contentObj} 0 obj\n<< /Length ${streamStr.length} >>\nstream\n${streamStr}endstream\nendobj\n`
@@ -253,6 +296,9 @@
       pushBytes(jpegBytes);
       pushStr("\nendstream\nendobj\n");
     });
+
+    offsets[fontObj] = offset;
+    pushStr(`${fontObj} 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n`);
 
     const xrefOffset = offset;
     pushStr(`xref\n0 ${totalObjs + 1}\n`);
@@ -468,13 +514,21 @@
     };
 
     const jpegPages = [];
+    const centeredTextRun = (text, y, fontSize) => ({
+      text,
+      x: pageW / 2 - ctx.measureText(text).width / 2,
+      y,
+      fontSize,
+    });
 
     // 1. Cover page
     paintPageBase();
+    const coverTextRuns = [];
     ctx.textAlign = "center";
     ctx.fillStyle = "#a85a3b";
     ctx.font = "700 22px -apple-system, BlinkMacSystemFont, sans-serif";
     ctx.fillText("STORYBOX STUDIO KEEPSAKE BOOK", pageW / 2, 170);
+    coverTextRuns.push(centeredTextRun("STORYBOX STUDIO KEEPSAKE BOOK", 170, 22));
 
     ctx.fillStyle = "#2d251e";
     ctx.font = "600 58px Georgia, serif";
@@ -482,6 +536,7 @@
     let y = 260;
     for (const line of coverTitleLines) {
       ctx.fillText(line, pageW / 2, y);
+      coverTextRuns.push(centeredTextRun(line, y, 58));
       y += 68;
     }
 
@@ -501,28 +556,39 @@
       const summaryLines = wrapCanvasText(ctx, summary, contentW - 80);
       for (const line of summaryLines) {
         if (y > pageH - 170) break;
-        if (line) ctx.fillText(line, pageW / 2, y);
+        if (line) {
+          ctx.fillText(line, pageW / 2, y);
+          coverTextRuns.push(centeredTextRun(line, y, 28));
+        }
         y += 40;
       }
     }
 
     ctx.fillStyle = "#7a6d60";
     ctx.font = "500 24px -apple-system, BlinkMacSystemFont, sans-serif";
-    ctx.fillText(
-      `${minutes}-minute family picture book · ${finalInteriorPages.length} ${finalInteriorPages.length === 1 ? "page" : "pages"}`,
-      pageW / 2,
-      pageH - 120
-    );
-    jpegPages.push({ bytes: await canvasToJpegBytes(canvas), width: pageW, height: pageH });
+    const coverMeta = `${minutes}-minute family picture book · ${finalInteriorPages.length} story ${finalInteriorPages.length === 1 ? "page" : "pages"} · ${totalPages} pages total`;
+    ctx.fillText(coverMeta, pageW / 2, pageH - 120);
+    coverTextRuns.push(centeredTextRun(coverMeta, pageH - 120, 24));
+    jpegPages.push({
+      bytes: await canvasToJpegBytes(canvas),
+      width: pageW,
+      height: pageH,
+      textRuns: coverTextRuns,
+      accessibleText: [title, summary, `${minutes}-minute family picture book`, `${totalPages} pages total`]
+        .filter(Boolean)
+        .join("\n"),
+    });
 
     // 2. Interior spread pages
     for (let idx = 0; idx < finalInteriorPages.length; idx += 1) {
       const page = finalInteriorPages[idx];
       paintPageBase();
+      const pageTextRuns = [];
       ctx.textAlign = "left";
       ctx.fillStyle = "#a85a3b";
       ctx.font = "700 20px -apple-system, BlinkMacSystemFont, sans-serif";
       ctx.fillText(`CHAPTER ${page.chapterNum}`, margin, 136);
+      pageTextRuns.push({ text: `CHAPTER ${page.chapterNum}`, x: margin, y: 136, fontSize: 20 });
 
       ctx.fillStyle = "#2d251e";
       ctx.font = "600 42px Georgia, serif";
@@ -530,6 +596,7 @@
       let cursorY = 190;
       for (const line of headingLines) {
         ctx.fillText(line, margin, cursorY);
+        pageTextRuns.push({ text: line, x: margin, y: cursorY, fontSize: 42 });
         cursorY += 50;
       }
 
@@ -550,6 +617,7 @@
       for (const line of page.lines) {
         if (line) {
           ctx.fillText(line, margin, cursorY);
+          pageTextRuns.push({ text: line, x: margin, y: cursorY, fontSize });
           cursorY += lineHeight;
         } else {
           cursorY += Math.round(lineHeight * 0.6);
@@ -566,15 +634,31 @@
       ctx.fillStyle = "#7a6d60";
       ctx.font = "500 21px -apple-system, BlinkMacSystemFont, sans-serif";
       ctx.textAlign = "left";
-      ctx.fillText(title.slice(0, 52), margin, pageH - 72);
+      const footerTitle = title.slice(0, 52);
+      ctx.fillText(footerTitle, margin, pageH - 72);
+      pageTextRuns.push({ text: footerTitle, x: margin, y: pageH - 72, fontSize: 21 });
       ctx.textAlign = "right";
-      ctx.fillText(`Page ${idx + 2} of ${totalPages}`, pageW - margin, pageH - 72);
+      const pageNumber = `Page ${idx + 2} of ${totalPages}`;
+      ctx.fillText(pageNumber, pageW - margin, pageH - 72);
+      pageTextRuns.push({
+        text: pageNumber,
+        x: pageW - margin - ctx.measureText(pageNumber).width,
+        y: pageH - 72,
+        fontSize: 21,
+      });
 
-      jpegPages.push({ bytes: await canvasToJpegBytes(canvas), width: pageW, height: pageH });
+      jpegPages.push({
+        bytes: await canvasToJpegBytes(canvas),
+        width: pageW,
+        height: pageH,
+        textRuns: pageTextRuns,
+        accessibleText: [`Chapter ${page.chapterNum}`, page.heading, ...page.lines].filter(Boolean).join("\n"),
+      });
     }
 
     // 3. Back page ("The End")
     paintPageBase();
+    const backTextRuns = [];
     ctx.textAlign = "center";
     ctx.fillStyle = "#a85a3b";
     ctx.font = "400 54px Georgia, serif";
@@ -582,10 +666,20 @@
     ctx.fillStyle = "#2d251e";
     ctx.font = "600 68px Georgia, serif";
     ctx.fillText("The End", pageW / 2, pageH / 2 - 20);
+    backTextRuns.push(centeredTextRun("The End", pageH / 2 - 20, 68));
     ctx.fillStyle = "#6e6154";
     ctx.font = "italic 30px Georgia, serif";
     ctx.fillText("Made privately for our family with Storybox Studio", pageW / 2, pageH / 2 + 52);
-    jpegPages.push({ bytes: await canvasToJpegBytes(canvas), width: pageW, height: pageH });
+    backTextRuns.push(
+      centeredTextRun("Made privately for our family with Storybox Studio", pageH / 2 + 52, 30)
+    );
+    jpegPages.push({
+      bytes: await canvasToJpegBytes(canvas),
+      width: pageW,
+      height: pageH,
+      textRuns: backTextRuns,
+      accessibleText: "The End\nMade privately for our family with Storybox Studio",
+    });
 
     const pdfBytes = buildPdfFromJpegPages(jpegPages);
     return new Blob([pdfBytes], { type: "application/pdf" });
