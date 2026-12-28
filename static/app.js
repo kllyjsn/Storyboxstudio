@@ -4344,6 +4344,8 @@ $("#pdf-dedication-input")?.addEventListener("input", (event) => {
   const clean = reader?.sanitizePdfDedication ? reader.sanitizePdfDedication(raw) : String(raw || "").trim();
   saveLocalPdfDedication(pdfReadyState.story?.id, clean);
   updatePdfFormatUi(pdfReadyState.pendingFormat ?? pdfReadyState.format, clean);
+  setPdfReadyActionsBusy(true);
+  setStatus($("#pdf-ready-status"), "Updating PDF with your dedication…", true);
   if (pdfDedicationDebounceTimer) window.clearTimeout(pdfDedicationDebounceTimer);
   pdfDedicationDebounceTimer = window.setTimeout(() => {
     pdfDedicationDebounceTimer = null;
