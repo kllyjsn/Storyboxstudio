@@ -1,0 +1,464 @@
+{
+  "schemaVersion": 1,
+  "episodeId": "ep03-snowdrop-express",
+  "seriesId": "pippa-and-bramble",
+  "seriesBible": "factory/series/pippa-and-bramble.json",
+  "title": "Pippa & Bramble | The Snowdrop Sled Express",
+  "license": "original-storybox",
+  "originalIpAttestation": {
+    "containsChildPhoto": false,
+    "livingArtistImitation": false,
+    "thirdPartyFranchise": false,
+    "privateFamilyData": false
+  },
+  "visualBible": "Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks.",
+  "acts": [
+    {
+      "act": 1,
+      "timestamp": "00:00",
+      "title": "A Quiet White Morning"
+    },
+    {
+      "act": 2,
+      "timestamp": "02:47",
+      "title": "The First Snow Tracks"
+    },
+    {
+      "act": 3,
+      "timestamp": "06:58",
+      "title": "Baker Badger’s Warm Doorway"
+    },
+    {
+      "act": 4,
+      "timestamp": "10:08",
+      "title": "Homeward on a Soft Lane"
+    }
+  ],
+  "productionModels": {
+    "pipeline": "scripts/build_youtube_episode.py",
+    "providerRoute": "OpenRouter",
+    "scriptModel": "openai/gpt-5.4-mini",
+    "imageModel": "google/gemini-nano-banana-3",
+    "ttsModel": "google/gemini-3.8-flash-lite-tts",
+    "videoModel": "tbc/mischief-2",
+    "resolution": "1920x1080",
+    "runtimeLabel": "18:40"
+  },
+  "mediaIntegrity": {
+    "videoSha256": "3b9110dce84caa437960c1ec51f27dfe2445b84a45a8bacbd9ed3eb02c756466",
+    "captionsSha256": "09157ad417db3334739be05af4f5714346cb6784a0796556ef5535914ef16167",
+    "thumbnailDataUrlSha256": "40de225789d9709f01324f9bc47cf1a787c29a5baca95309766810ce9df2e7fc",
+    "originalThumbnailSha256": "0ffc9c4d07d9093e12e2b8d6905460448902b8dbaf51eb0e37bba36b0650e24f",
+    "contactSheetSha256": "43e2369a3257afb95d7336bd54b9abb00abb43b883c38e1af6e8fcfb32a1fbb7",
+    "youtubeMetadataSha256": "4c3980e88704b26248c9ca46d853ddd8409d35385a5498646e97440623330973"
+  },
+  "generatedAt": "2026-12-28T17:05:24Z",
+  "sceneAssets": [
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_04.mp4",
+      "sha256": "99d637ac09321ccfb8cf14e2417e9cc6d8aacc0c606936ede2ca5c8331732293",
+      "generation": {
+        "model": "tbc/mischief-2",
+        "prompt": "Gentle 2D hand-painted cold-press watercolor picture-book film transition. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Transition smoothly over 5 seconds without looping or cutting from Looking Toward Pine Hill into The First Snow Tracks. The camera glides from the warm cottage door out to the silver path, and the little sled begins to roll as if the whole hillside is inviting Pippa and Bramble onward. Strictly wholesome and child-safe. No text, letters, logos, or watermarks.",
+        "cost_usd": 0.1,
+        "duration_s": 5.17,
+        "content_hash": "dd4b7980cd102598",
+        "first_frame_sha256": "0ba4d1fddb63e1efd85e4cabe0c15abca33b96cd23625b8b46013125b75f3f93",
+        "last_frame_sha256": "d11d0bc5d54a06712b0793b2c74a2eab9331788b5def97d689dc8fc6e90fd708"
+      }
+    },
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_10.mp4",
+      "sha256": "ba6df41ec6bb0f18888092bc783057e04793a847fd40376f43e1caa38dd70d5d",
+      "generation": {
+        "model": "tbc/mischief-2",
+        "prompt": "Gentle 2D hand-painted cold-press watercolor picture-book film transition. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Transition smoothly over 5 seconds without looping or cutting from The Last Pair on the Sled into Baker Badger’s Warm Doorway. The camera moves in close on the last pair in the basket, then gently rises to reveal the baker’s chimney ahead, carrying the feeling of a small but important final delivery. Strictly wholesome and child-safe. No text, letters, logos, or watermarks.",
+        "cost_usd": 0.1,
+        "duration_s": 5.17,
+        "content_hash": "f827bed6a368c270",
+        "first_frame_sha256": "08c2ea4ea9536248e564ac2e0ba92d2ec60f5ec58aec6cf6277492ea5d44ce06",
+        "last_frame_sha256": "09f2d3065e2f839890acd1e379a32db6a1d434edb85c7224984579fadcb959b6"
+      }
+    },
+    {
+      "kind": "scene-bridge",
+      "file": "bridge_15.mp4",
+      "sha256": "4f9695e0b7ebfa0f4a044065489f326b4234c3aa221b15f7e10b6e6faea28333",
+      "generation": {
+        "model": "tbc/mischief-2",
+        "prompt": "Gentle 2D hand-painted cold-press watercolor picture-book film transition. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Transition smoothly over 5 seconds without looping or cutting from Counting the Lovely Way Back into Homeward on a Soft Lane. The scene softens from the warm kitchen window to the snow outside, and the last drifting flakes carry the feeling of returning home with a full heart and an empty basket. Strictly wholesome and child-safe. No text, letters, logos, or watermarks.",
+        "cost_usd": 0.1,
+        "duration_s": 5.17,
+        "content_hash": "ca97f8caf2d9dd6c",
+        "first_frame_sha256": "c316d10ea3a931b8c75abad34f599d4f8ab1573a49bcc0fa0cc71e6d3a05e93b",
+        "last_frame_sha256": "0cbe3a987a543cfd087d373779dd0417c7676ad15a1a1eca4805a48d9bd29d00"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_01.png",
+      "sha256": "0a58d7c77729a813d32915d13d5d0dbd4b4863aaa0d961bb4d77bfe5e41613d3",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: A hush of fresh snow rests on the cottage roof and the garden fence, painted in soft washes of slate blue and pearl white. Pippa stands at the doorway in her ochre beanie and sage cardigan while Bramble presses close, both framed by warm cottage light and a still winter yard.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "1ade06ddc694afff",
+        "generated_at_utc": "2026-12-28T17:03:59Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_02.png",
+      "sha256": "deebb537e79badb5cbe22e8166839121b68f35d96fc9d343679e755ae8adc873",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: Inside the cozy kitchen, warm light glows over a wooden table with a linen cloth, a round basket, and six golden cinnamon scones arranged as three neat pairs. Pippa’s small hands hover near the basket while Bramble sits at her boots, watching the scones with patient, hopeful eyes.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "3975a392803fea41",
+        "generated_at_utc": "2026-12-28T17:03:58Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_03.png",
+      "sha256": "d3c6444ba2d687849254f72c1e93acf506a401cbd90919cd757f058ec8ab75a2",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: Close on the tiny wooden sled beside the cottage step, its runners dusted with snow and its cords looped neatly around the basket. Pippa kneels to fasten the rope while Bramble noses the sled rim, the scene balanced with simple shapes and clear, child-friendly proportions.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "47f76fba9d718187",
+        "generated_at_utc": "2026-12-28T17:04:00Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_04.png",
+      "sha256": "0ba4d1fddb63e1efd85e4cabe0c15abca33b96cd23625b8b46013125b75f3f93",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: A wide watercolor view shows the cottage lane leading toward Pine Hill, with frosted pines, a pale path, and three distant cozy homes tucked among the trees. Pippa and Bramble stand at the edge of the yard beside the loaded sled, the scene open and airy under a cold but gentle winter sky.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "c4d0231c4c44f395",
+        "generated_at_utc": "2026-12-28T17:04:02Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_05.png",
+      "sha256": "d11d0bc5d54a06712b0793b2c74a2eab9331788b5def97d689dc8fc6e90fd708",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: At a fork in the snowy path, delicate animal tracks cross and overlap in the powdery surface, clearly visible beside a pine root and a turning drift. Pippa kneels with Bramble at her side, studying the marks under calm winter light while the sled waits just behind them.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "3ce448a60d24f44c",
+        "generated_at_utc": "2026-12-28T17:04:14Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_06.png",
+      "sha256": "c56fa6fb505a77e8bb4dbbdac67b7009d5f1eb58ef523bb1cabd852cec5e3288",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: The path opens into a softly rolling hillside with the left fork dipping past berry bushes and the right fork climbing toward taller pines. Pippa stands centered between the routes, one hand on the sled rope, while Bramble looks from one trail to the other in the muted blue-white hush.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "1b1ef8f24a6c9771",
+        "generated_at_utc": "2026-12-28T17:04:13Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_07.png",
+      "sha256": "3bb3ab02b383e425371ccb419c3b717a0a522884bb35cfa62fe05873a9e7d76b",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: A snug hedge house appears beside a snow-dusted elderberry bush, with warm window glow and a tiny front step cleared neatly in the snow. Pippa offers one pair of golden scones to a friendly hedgehog neighbor, while Bramble sits politely beside the sled, all in soft watercolor detail.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "b443ebed67320d02",
+        "generated_at_utc": "2026-12-28T17:04:09Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_08.png",
+      "sha256": "e01c2d7afcf47c03f3a176e8bd183a1e34f97ba2a3fd3e68d23c4e22cfb92162",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: Pippa and Bramble travel along a sloping snow path under tall pine trunks dusted white, the sled leaving a soft ribbon-like trail behind them. The remaining scones are visible in two tidy pairs inside the basket, and the winter landscape feels open, still, and luminous.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "688e39b6055f4b4b",
+        "generated_at_utc": "2026-12-28T17:04:18Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_09.png",
+      "sha256": "b877ad9bec98eeb20345740177eaa70be6f9afa03805f0ef4739833808306acf",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: A mossy wooden gate stands beneath a snow-laden arch of branches, with a lantern hanging nearby and a tidy stone path leading to a small nestlike home. Pippa hands over the second pair of scones to a gentle squirrel neighbor, while Bramble watches from the sled harness with bright, friendly eyes.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "99631827cbdd76c5",
+        "generated_at_utc": "2026-12-28T17:04:18Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_10.png",
+      "sha256": "08c2ea4ea9536248e564ac2e0ba92d2ec60f5ec58aec6cf6277492ea5d44ce06",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: Close on the sled basket now holding the final two scones, wrapped neatly in a soft cloth, with Pine Hill rising ahead in layered blue hills and white pines. Pippa’s mitten rests lightly on the handle while Bramble looks up at her, the next stop waiting just beyond a bend in the trail.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "d958a3b5f99ac16d",
+        "generated_at_utc": "2026-12-28T17:04:24Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_11.png",
+      "sha256": "09f2d3065e2f839890acd1e379a32db6a1d434edb85c7224984579fadcb959b6",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: A cozy baker’s cottage appears at the top of Pine Hill, with a glowing window, stacked firewood, and a round stone step brushed clear of snow. Baker Badger welcomes Pippa and Bramble at the door while the final pair of scones rests in the basket, painted in comforting golds and browns.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "3948a41a14feb34d",
+        "generated_at_utc": "2026-12-28T17:04:26Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_12.png",
+      "sha256": "c2017f5dd5aac5f9c71b99fc035b6a8b507bcae0914bc827068dfe9f7ac3e63a",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: At a fork beyond the baker’s cottage, snow tracks spread in gentle patterns around a bent twig and a shallow drift, easy to compare side by side. Pippa crouches near the prints with Bramble beside her, the scene inviting quiet observation and soft winter curiosity.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "a94abf050b6337a0",
+        "generated_at_utc": "2026-12-28T17:04:29Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_13.png",
+      "sha256": "3101d872b01dd12b09948b7f2d21befd00c39743adda2f55661fe9176deba722",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: A close watercolor view shows a low branch with a dusting of snow fallen from one side, matching the fresher tracks below. Pippa points softly while Bramble stands alert, the forked path and the tiny clue framed with clear, readable shapes.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "1095ed362966de95",
+        "generated_at_utc": "2026-12-28T17:04:30Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_14.png",
+      "sha256": "3a0747d25195f7829aecb4b155972f7cdc2b8cdd24cc188936fc7695cfb9497c",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: Inside the baker’s warm kitchen, steam rises from a teapot beside a plate now empty of scones, while snow glows softly beyond the window. Pippa, Bramble, and Baker Badger sit near the hearth with rounded mugs and a calm stillness, all painted in honey gold and slate blue.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "83eb0930a9ed26bb",
+        "generated_at_utc": "2026-12-28T17:04:34Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_15.png",
+      "sha256": "c316d10ea3a931b8c75abad34f599d4f8ab1573a49bcc0fa0cc71e6d3a05e93b",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: A close, cozy composition shows Pippa’s mittened hands resting in her lap, with Bramble’s head tucked near her knee and the empty basket beside the hearth. Outside the window, snow drifts slowly down over the pine branches, while the room glows with calm amber light.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "e83266dd33c966a3",
+        "generated_at_utc": "2026-12-28T17:04:39Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_16.png",
+      "sha256": "0cbe3a987a543cfd087d373779dd0417c7676ad15a1a1eca4805a48d9bd29d00",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: The lane home stretches gently through the woods under falling snow, with the cottage glow far ahead and bare branches painted in soft silver-gray. Pippa and Bramble walk beside the empty sled at an easy pace, the whole scene hushed and drowsy in twilight blue.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "2f2f4bfcd55ead75",
+        "generated_at_utc": "2026-12-28T17:04:43Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_17.png",
+      "sha256": "22e5e094c33c1aaebe4a62deb30795e5621e9ff53d1d44be4cc11c0d7129f618",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: Back at the cottage yard, the tiny wooden sled rests beside the door with its basket now empty and neatly folded cloth inside. Pippa kneels to loosen the rope while Bramble sits close, both framed by a snow-dusted step and the warm glow from the kitchen window.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "37094e3043eb795e",
+        "generated_at_utc": "2026-12-28T17:04:39Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_18.png",
+      "sha256": "db0f53c72b101bf281ab60ee3fdd2285347dded6f5173e7480cf33b317f6b252",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: Inside the warm cottage room, a window reveals slow-falling snow beyond dark pines, while a small lamp glows on a table beside folded mittens and a mug of tea. Pippa and Bramble stand near the window in a restful pose, the watercolor palette deepening toward midnight blue and soft gold.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "35a091533edade74",
+        "generated_at_utc": "2026-12-28T17:04:42Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_19.png",
+      "sha256": "faba21d937bf3841c5daedb633db70258aa058cfd9bf5c1b87fe691496f98f6f",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: Bramble curls into a small warm circle on a woven rug near the hearth, his red neckerchief tucked neatly beneath his chin. Pippa kneels beside him with a loving smile, and the firelight paints the room in soft amber, mossy green, and cream.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "64b2f57f21b7b2f1",
+        "generated_at_utc": "2026-12-28T17:04:51Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_20.png",
+      "sha256": "9e4889130bcf9ac77483be9f45aa21e2a4fd213104042231179fea5de84b3bb4",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: On a small wooden table, Pippa arranges three tiny napkins in a row, each beside an imaginary pair-shaped space, while the empty basket rests nearby. The composition is simple and clear, with soft candlelight, rounded forms, and a feeling of settled order.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "151ee49444f41ccb",
+        "generated_at_utc": "2026-12-28T17:04:51Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_21.png",
+      "sha256": "9c433d47183915ff7b80163ea0a4a018d6a4fcdd67ef575de663194c585fd860",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: Pippa stands in the doorway of her cozy room, looking out at the moonlit snow beyond the cottage eaves. The hallway glows behind her in muted gold, and her beanie hangs on a peg beside the door, with Bramble’s small bed waiting nearby.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "92ac157224e349ac",
+        "generated_at_utc": "2026-12-28T17:05:04Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_22.png",
+      "sha256": "45a5c7db3c83bfc50511ac4405fef840c0a5ef0256eb1159e7febf3ca53a5d6f",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: A bedside table holds a tiny cup of warm milk and a low lamp, casting honey-colored light over a neatly made bed with a patchwork quilt. Pippa sits on the edge in her cream shirt and sage cardigan, while Bramble sleeps nearby in a woven basket, the room calm and tender.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "ecbef2f1621e4f67",
+        "generated_at_utc": "2026-12-28T17:04:54Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_23.png",
+      "sha256": "4b11251d4a6340f9b67f15176b4e622d44ebce9e25362e901ba7ba499d863b0a",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: Outside the cottage window, the roofline and pine boughs are layered with fresh snow beneath a deepening blue sky and a round pale moon. Inside, only the edge of a curtain and the soft glow from the room are visible, creating a calm contrast between winter night and home warmth.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "2ed9c0abc2693c98",
+        "generated_at_utc": "2026-12-28T17:05:04Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_24.png",
+      "sha256": "cb446c95d445b6e0c6985b17fd235ef7863f3b49f1dd6e878e4af68b70920eb2",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: A gentle bedside close-up shows Pippa’s hand resting atop the quilt with Bramble’s ear just visible near the pillow, while the room fades into warm shadow. The colors soften into cream, slate blue, and honey gold, with the feeling of sleep drawing close.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "f8bcbd9753292267",
+        "generated_at_utc": "2026-12-28T17:05:07Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_25.png",
+      "sha256": "861d8bdd21dcff819e9c0571a7dadb361fc6db970acdbdacaef745df2830cec3",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: A final wide view from outside the cottage shows the warmly lit windows glowing under the snowy roof, with Pine Hill sleeping in the background and stars appearing in the dark blue sky. The cottage, sled, and garden fence sit in peaceful balance, rendered in soft watercolor washes with no text or signs.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "c6529bcce9021ec3",
+        "generated_at_utc": "2026-12-28T17:05:13Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_26.png",
+      "sha256": "63725d948861b4e7cb6768267b3d95b24ab9576ec24360d09cb785f8a2253cd1",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: Inside the darkening room, Bramble’s tail gives one last tiny wag as he sleeps beside Pippa, whose eyes are fully closed now. The lamp glows faintly, and the watercolor scene is soft and still, with rounded edges and deep comfort.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "5c05549e96418f7e",
+        "generated_at_utc": "2026-12-28T17:05:16Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_27.png",
+      "sha256": "353dd95f1e8e9c0367c59d9dcd4b8d85c82dba5d3e49d76eef524515274e5663",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: A dreamy, softly blurred watercolor view shows Pippa and Bramble asleep while three little pairs of scones seem to echo as gentle shapes in the air above them, like a happy memory rather than a literal scene. The room is bathed in moonlit blue and warm candle-gold, with no sharp edges and a restful, floating feeling.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "e40d745280f81023",
+        "generated_at_utc": "2026-12-28T17:05:15Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_28.png",
+      "sha256": "e40fcd1655df1a2a8ff36c9e4a06014a124da9e8d63c7982cce2422faf7c9ae3",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: The final frame opens to the full cottage exterior under a starry winter sky, with the softly lit bedroom window above and the snowy garden below. Pippa, Bramble, the sled, and the hill feel peacefully connected by the same gentle watercolor hush, ending on a serene, cozy nighttime image.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "fc60b4b9e6c80b03",
+        "generated_at_utc": "2026-12-28T17:05:18Z"
+      }
+    }
+  ]
+}
