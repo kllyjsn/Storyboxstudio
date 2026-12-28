@@ -4183,14 +4183,23 @@ function getModalChapterAudioStarts() {
   return modalState.story?.chapterAudioStarts || null;
 }
 
+function getModalAudioDuration(audio) {
+  if (audio && Number.isFinite(audio.duration) && audio.duration > 0) return audio.duration;
+  if (modalState?.voiceSource === "family" && Number.isFinite(modalState.familyDurationSeconds) && modalState.familyDurationSeconds > 0) {
+    return modalState.familyDurationSeconds;
+  }
+  return 0;
+}
+
 function getModalSpreadWindow(index) {
   if (!modalState) return { start: 0, end: 10 };
   if (modalState.hasAudio) {
     const audio = $("#storybook-audio");
-    if (audio && Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = spreadStartTimes(modalState.spreads, audio.duration, getModalChapterAudioStarts());
+    const duration = getModalAudioDuration(audio);
+    if (duration > 0) {
+      const starts = spreadStartTimes(modalState.spreads, duration, getModalChapterAudioStarts());
       const start = starts[index] || 0;
-      const end = starts[index + 1] ?? audio.duration;
+      const end = starts[index + 1] ?? duration;
       return { start, end: Math.max(start + 0.5, end) };
     }
   }
@@ -4501,9 +4510,10 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
 
   if (seekAudio && modalState.hasAudio) {
     const audio = $("#storybook-audio");
-    if (Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = spreadStartTimes(spreads, audio.duration, getModalChapterAudioStarts());
-      const target = clamped === 0 ? 0 : Math.min(Math.max(0, audio.duration - 0.05), (starts[clamped] || 0) + 0.05);
+    const duration = getModalAudioDuration(audio);
+    if (duration > 0) {
+      const starts = spreadStartTimes(spreads, duration, getModalChapterAudioStarts());
+      const target = clamped === 0 ? 0 : Math.min(Math.max(0, duration - 0.05), (starts[clamped] || 0) + 0.05);
       audio.currentTime = target;
     }
   } else if (!modalState.hasAudio && modalState.playing && modalState.preferMovie) {
@@ -4598,6 +4608,7 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
     hasAiAudio: Boolean(modalAudioUrl),
     hasFamilyAudio: Boolean(modalFamilyAudioUrl),
     familyReaderLabel: familyRecord?.readerLabel || "",
+    familyDurationSeconds: Number(familyRecord?.durationSeconds) || 0,
     completedTracked: false,
   };
   syncStorybookVoiceToggleUi();
@@ -4643,16 +4654,17 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
     $("#storybook-status"),
     modalState.hasAudio
       ? modalState.voiceSource === "family"
-        ? `Synced with your private family voice${modalState.familyReaderLabel ? ` (${modalState.familyReaderLabel})` : ""}. Press Play to watch and listen together.`
+        ? `Playing your private family voice${modalState.familyReaderLabel ? ` (${modalState.familyReaderLabel})` : ""}. Pages turn gently at an estimated pace—tap Next or Previous anytime.`
         : "Synced with your saved narration. Press Play to watch and listen together."
       : "Read-aloud picture book mode. Press Play for gentle page turns, or add narration in Create."
   );
 
   if (modalState.hasAudio && startIndex > 0) {
     const seekToStart = () => {
-      if (!modalState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-      const starts = spreadStartTimes(spreads, audio.duration, getModalChapterAudioStarts());
-      const target = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
+      const duration = getModalAudioDuration(audio);
+      if (!modalState || duration <= 0) return;
+      const starts = spreadStartTimes(spreads, duration, getModalChapterAudioStarts());
+      const target = Math.min(Math.max(0, duration - 0.05), (starts[modalState.index] || 0) + 0.05);
       audio.currentTime = target;
     };
     if (audio.readyState >= 1) seekToStart();
@@ -4831,9 +4843,10 @@ async function switchStorybookVoiceSource(nextSource) {
     audio.src = nextUrl;
     audio.load();
     const seekAfterLoad = () => {
-      if (!modalState || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-      const starts = spreadStartTimes(modalState.spreads, audio.duration, getModalChapterAudioStarts());
-      const target = modalState.index === 0 ? 0 : Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
+      const duration = getModalAudioDuration(audio);
+      if (!modalState || duration <= 0) return;
+      const starts = spreadStartTimes(modalState.spreads, duration, getModalChapterAudioStarts());
+      const target = modalState.index === 0 ? 0 : Math.min(Math.max(0, duration - 0.05), (starts[modalState.index] || 0) + 0.05);
       audio.currentTime = target;
     };
     if (audio.readyState >= 1) seekAfterLoad();
@@ -4843,7 +4856,7 @@ async function switchStorybookVoiceSource(nextSource) {
   setStatus(
     $("#storybook-status"),
     nextSource === "family"
-      ? `Synced with your private family voice${modalState.familyReaderLabel ? ` (${modalState.familyReaderLabel})` : ""}. Press Play to watch and listen together.`
+      ? `Playing your private family voice${modalState.familyReaderLabel ? ` (${modalState.familyReaderLabel})` : ""}. Pages turn gently at an estimated pace—tap Next or Previous anytime.`
       : "Synced with your saved narration. Press Play to watch and listen together."
   );
 
@@ -4873,9 +4886,10 @@ $("#storybook-play").addEventListener("click", async () => {
   }
   if (modalState.hasAudio) {
     const audio = $("#storybook-audio");
-    if (audio.currentTime === 0 && modalState.index > 0 && Number.isFinite(audio.duration) && audio.duration > 0) {
-      const starts = spreadStartTimes(modalState.spreads, audio.duration, getModalChapterAudioStarts());
-      audio.currentTime = Math.min(Math.max(0, audio.duration - 0.05), (starts[modalState.index] || 0) + 0.05);
+    const duration = getModalAudioDuration(audio);
+    if (audio.currentTime === 0 && modalState.index > 0 && duration > 0) {
+      const starts = spreadStartTimes(modalState.spreads, duration, getModalChapterAudioStarts());
+      audio.currentTime = Math.min(Math.max(0, duration - 0.05), (starts[modalState.index] || 0) + 0.05);
     }
     try {
       await audio.play();
@@ -4909,8 +4923,9 @@ $("#storybook-play").addEventListener("click", async () => {
 $("#storybook-audio").addEventListener("timeupdate", () => {
   if (!modalState || !modalState.hasAudio) return;
   const audio = $("#storybook-audio");
-  if (audio.paused || !Number.isFinite(audio.duration) || audio.duration <= 0) return;
-  const starts = spreadStartTimes(modalState.spreads, audio.duration, getModalChapterAudioStarts());
+  const duration = getModalAudioDuration(audio);
+  if (audio.paused || duration <= 0) return;
+  const starts = spreadStartTimes(modalState.spreads, duration, getModalChapterAudioStarts());
   let active = 0;
   for (let i = 0; i < starts.length; i += 1) {
     if (audio.currentTime + 0.04 >= starts[i]) active = i;
