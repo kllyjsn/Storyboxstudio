@@ -966,8 +966,8 @@ footer a { color: #fff; text-decoration: none; }
   .story-making-book { width: 116px; }
   .watercolor-canvas { width: 112px; }
   .saved-preferences-panel { align-items: stretch; flex-direction: column; }
-  .story-spark-grid { grid-template-columns: 1fr; }
-  .story-spark { min-height: 64px; }
+  .story-spark-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .story-spark { min-height: 64px; padding: 10px; }
   .first-story-steps { align-items: flex-start; }
   .first-story-steps li { align-items: flex-start; flex-direction: column; line-height: 1.2; }
   .first-story-steps li::after { display: none; }
