@@ -1,10 +1,10 @@
+import contextlib
 import importlib.util
 import io
 import json
 import tempfile
 import threading
 import unittest
-import urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -54,26 +54,33 @@ class FactoryBearerTokenTests(unittest.TestCase):
             self.assertFalse(factory.openrouter_request(url).has_header("Authorization"), url)
 
     def test_json_calls_to_other_origins_are_refused_before_any_request(self):
-        with mock.patch.object(urllib.request, "urlopen") as urlopen:
+        with mock.patch.object(factory.API_OPENER, "open") as opener_open:
             for url in EVIL_URLS:
                 with self.assertRaisesRegex(RuntimeError, "non-allowlisted"):
                     factory.http_json(url)
-            urlopen.assert_not_called()
+            opener_open.assert_not_called()
 
-    def test_redirects_never_carry_the_token(self):
+    def serve_redirects(self):
         seen = []
 
         class Handler(BaseHTTPRequestHandler):
             def do_GET(self):
                 seen.append((self.path, self.headers.get("Authorization")))
-                if self.path == "/start":
+                port = self.server.server_port
+                location = {
+                    "/same-origin": f"http://127.0.0.1:{port}/elsewhere",
+                    "/other-origin": f"http://localhost:{port}/elsewhere",
+                }.get(self.path)
+                if location:
                     self.send_response(302)
-                    self.send_header("Location", f"http://localhost:{self.server.server_port}/elsewhere")
+                    self.send_header("Location", location)
                     self.end_headers()
                     return
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(b"{}")
+
+            do_POST = do_GET
 
             def log_message(self, *args):
                 pass
@@ -83,9 +90,49 @@ class FactoryBearerTokenTests(unittest.TestCase):
         self.addCleanup(httpd.server_close)
         self.addCleanup(httpd.shutdown)
         base = f"http://127.0.0.1:{httpd.server_port}"
-        with mock.patch.object(factory, "OR_BASE", base), mock.patch.dict("os.environ", {"no_proxy": "*"}):
-            factory.http_json(f"{base}/start")
-        self.assertEqual(seen, [("/start", TOKEN), ("/elsewhere", None)])
+        for patcher in (
+            mock.patch.object(factory, "OR_BASE", base),
+            mock.patch.dict("os.environ", {"no_proxy": "*"}),
+        ):
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        return base, seen
+
+    def test_allowlisted_redirects_are_followed_without_the_token(self):
+        base, seen = self.serve_redirects()
+        factory.http_json(f"{base}/same-origin")
+        self.assertEqual(seen, [("/same-origin", TOKEN), ("/elsewhere", None)])
+
+    def test_json_and_download_redirects_off_the_allowlist_are_never_followed(self):
+        base, seen = self.serve_redirects()
+        for payload in (None, {"model": "m"}):
+            with self.assertRaisesRegex(RuntimeError, "Refusing redirect"):
+                factory.http_json(f"{base}/other-origin", payload)
+        with self.assertRaisesRegex(RuntimeError, "Refusing redirect"):
+            factory.DOWNLOAD_OPENER.open(factory.openrouter_request(f"{base}/other-origin"), timeout=5)
+        self.assertEqual([path for path, _ in seen], ["/other-origin"] * 3)
+
+    def test_redirect_policy_for_https_sources(self):
+        def redirect(opener, newurl):
+            handler = next(h for h in opener.handlers if isinstance(h, factory._CheckedRedirectHandler))
+            req = factory.openrouter_request("https://openrouter.ai/api/v1/videos/1")
+            return handler.redirect_request(req, io.BytesIO(), 302, "Found", {}, newurl)
+
+        for opener, url in (
+            (factory.API_OPENER, "https://evil.example/poll"),
+            (factory.API_OPENER, "http://openrouter.ai/poll"),
+            (factory.DOWNLOAD_OPENER, "http://cdn.example/clip.mp4"),
+            (factory.DOWNLOAD_OPENER, "http://openrouter.ai/clip.mp4"),
+            (factory.DOWNLOAD_OPENER, "ftp://cdn.example/clip.mp4"),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Refusing redirect", msg=url):
+                redirect(opener, url)
+        with mock.patch.object(factory, "OR_BASE", "http://127.0.0.1:9"):
+            with self.assertRaisesRegex(RuntimeError, "Refusing redirect"):
+                redirect(factory.DOWNLOAD_OPENER, "http://127.0.0.1:9/clip.mp4")
+        followed = redirect(factory.DOWNLOAD_OPENER, "https://cdn.example/clip.mp4")
+        self.assertEqual(followed.full_url, "https://cdn.example/clip.mp4")
+        self.assertFalse(followed.has_header("Authorization"))
 
 
 class FactoryProviderCallTests(unittest.TestCase):
@@ -99,12 +146,19 @@ class FactoryProviderCallTests(unittest.TestCase):
         self.requests = []
 
     def fake_urlopen(self, responses):
-        def urlopen(req, timeout=None):
+        def open_url(req, timeout=None):
             self.requests.append(req)
             body = responses.pop(0)
             return io.BytesIO(body if isinstance(body, bytes) else json.dumps(body).encode())
 
-        return mock.patch.object(urllib.request, "urlopen", urlopen)
+        @contextlib.contextmanager
+        def patched():
+            with mock.patch.object(factory.API_OPENER, "open", open_url), mock.patch.object(
+                factory.DOWNLOAD_OPENER, "open", open_url
+            ):
+                yield
+
+        return patched()
 
     def sent_providers(self):
         return [json.loads(req.data)["provider"] for req in self.requests if req.data]

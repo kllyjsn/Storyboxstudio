@@ -168,6 +168,26 @@ def is_allowed_openrouter_url(url: str) -> bool:
     return url_origin(url) in {"https://openrouter.ai", url_origin(OR_BASE)}
 
 
+def is_allowed_download_url(url: str) -> bool:
+    return url.lower().startswith("https://") or is_allowed_openrouter_url(url)
+
+
+class _CheckedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, is_allowed):
+        self.is_allowed = is_allowed
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        downgrade = req.type == "https" and urllib.parse.urlsplit(newurl).scheme != "https"
+        if downgrade or not self.is_allowed(newurl):
+            fp.close()
+            raise RuntimeError(f"Refusing redirect to URL origin: {url_origin(newurl)!r}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+API_OPENER = urllib.request.build_opener(_CheckedRedirectHandler(is_allowed_openrouter_url))
+DOWNLOAD_OPENER = urllib.request.build_opener(_CheckedRedirectHandler(is_allowed_download_url))
+
+
 def openrouter_request(url: str, data: bytes | None = None, method: str = "GET") -> urllib.request.Request:
     headers = or_headers()
     authorization = headers.pop("Authorization")
@@ -183,7 +203,7 @@ def http_json(url: str, payload: dict[str, Any] | None = None, method: str | Non
         raise RuntimeError(f"Refusing to call non-allowlisted OpenRouter URL origin: {url_origin(url)!r}")
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
     req = openrouter_request(url, data=data, method=method or ("POST" if data is not None else "GET"))
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    with API_OPENER.open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -520,10 +540,10 @@ def generate_bridge_clip(
         status = st.get("status")
         if status == "completed":
             video_url = st["unsigned_urls"][0]
-            if urllib.parse.urlsplit(video_url).scheme != "https" and not is_allowed_openrouter_url(video_url):
+            if not is_allowed_download_url(video_url):
                 raise RuntimeError(f"Refusing non-HTTPS bridge download URL: {url_origin(video_url)!r}")
             req = openrouter_request(video_url)
-            with urllib.request.urlopen(req, timeout=120) as vr:
+            with DOWNLOAD_OPENER.open(req, timeout=120) as vr:
                 out_mp4.write_bytes(vr.read())
             cost = float((st.get("usage") or {}).get("cost") or EST_COST_PER_BRIDGE_USD)
             meta_path.write_text(
@@ -569,7 +589,7 @@ def synthesize_tts_line(text: str, voice_cfg: dict[str, str], out_wav: Path) -> 
         ).encode("utf-8"),
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=90) as resp:
+    with API_OPENER.open(req, timeout=90) as resp:
         raw_wav = out_wav.with_suffix(".raw.wav")
         raw_wav.write_bytes(resp.read())
     # Normalize every line to 48kHz stereo PCM so concatenation is seamless
