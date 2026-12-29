@@ -6206,12 +6206,15 @@ function renderEditorialInbox(data) {
       const videoHash = item.mediaIntegrity?.videoSha256 || "";
       const captionsHash = item.mediaIntegrity?.captionsSha256 || "";
       const deliverableHash = item.mediaIntegrity?.deliverableSha256 || "";
+      const mediaId = encodeURIComponent(item.id);
       const videoBound =
         Boolean(item.videoUrl && videoHash) &&
-        item.videoUrl.toLowerCase().includes(videoHash.slice(0, 16));
+        (item.videoUrl === `/api/editorial-inbox?video=${mediaId}` ||
+          item.videoUrl.toLowerCase().includes(videoHash.slice(0, 16)));
       const captionsBound =
         Boolean(item.captionsUrl && captionsHash) &&
-        item.captionsUrl.toLowerCase().includes(captionsHash.slice(0, 16));
+        (item.captionsUrl === `/api/editorial-inbox?captions=${mediaId}` ||
+          item.captionsUrl.toLowerCase().includes(captionsHash.slice(0, 16)));
       const deliverableBound =
         Boolean(item.deliverableUrl && deliverableHash) &&
         item.deliverableUrl.toLowerCase().includes(deliverableHash.slice(0, 16));
