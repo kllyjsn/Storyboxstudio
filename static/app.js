@@ -373,6 +373,7 @@ const PENDING_MOVIE_JOBS_KEY = "storybox-pending-movie-jobs";
 const MOVIE_NOTIFICATIONS_KEY = "storybox-movie-notifications-v1";
 const activeMovieProgress = new Map();
 let movieCompletionStoryId = "";
+let movieToastReturnFocusEl = null;
 
 function movieNotificationsStorageKey() {
   return `${MOVIE_NOTIFICATIONS_KEY}:${state.cloudOwner || "device"}`;
@@ -527,12 +528,29 @@ function showMovieCompletionToast(story) {
   $("#movie-complete-title").textContent = `“${story.title || "Your short film"}” is ready.`;
   const toast = $("#movie-complete-toast");
   toast?.classList.remove("hidden");
-  $("#movie-complete-watch")?.focus();
+  const active = document.activeElement;
+  const typing =
+    active &&
+    (active.tagName === "INPUT" ||
+      active.tagName === "TEXTAREA" ||
+      active.tagName === "SELECT" ||
+      active.isContentEditable);
+  if (!typing) {
+    movieToastReturnFocusEl = active instanceof HTMLElement ? active : null;
+    $("#movie-complete-watch")?.focus();
+  } else {
+    movieToastReturnFocusEl = null;
+  }
 }
 
 function dismissMovieCompletionToast() {
+  const wasInsideToast = $("#movie-complete-toast")?.contains(document.activeElement);
   movieCompletionStoryId = "";
   $("#movie-complete-toast")?.classList.add("hidden");
+  if (wasInsideToast && movieToastReturnFocusEl && document.contains(movieToastReturnFocusEl)) {
+    movieToastReturnFocusEl.focus();
+  }
+  movieToastReturnFocusEl = null;
 }
 
 function readPendingMovieJobs() {
@@ -3538,6 +3556,8 @@ async function resumePendingMovieJobs(story) {
         Boolean(entry.bridged)
       )
         .then(async () => {
+          const stillStored = getStories().find((item) => item.id === story.id);
+          if (!stillStored || storyContentDigest(stillStored) !== digest) return;
           const refreshed = await getStoryMovieClips(story.id, spreads.length, digest);
           const readyCount = heroShots.filter((idx) => Boolean(refreshed[idx])).length;
           updateMovieProgressCard(story, readyCount, totalScenes, resumedFailed);
@@ -3559,43 +3579,52 @@ async function resumePendingMovieJobs(story) {
     })
   );
 
-  const stored = getStories().find((item) => item.id === story.id);
-  if (!stored || storyContentDigest(stored) !== digest) {
-    updateMovieProgressCard(story, totalScenes, totalScenes);
+  const refreshed = await getStoryMovieClips(story.id, spreads.length, digest);
+  const storedAfterLookup = getStories().find((item) => item.id === story.id);
+  if (!storedAfterLookup || storyContentDigest(storedAfterLookup) !== digest) {
+    removeMovieNotification(story.id);
     return;
   }
-  const refreshed = await getStoryMovieClips(story.id, spreads.length, digest);
   const readyCount = heroShots.filter((idx) => Boolean(refreshed[idx])).length;
   const allReady = heroShots.length > 0 && readyCount === heroShots.length && resumedFailed === 0;
   updateMovieProgressCard(story, totalScenes, totalScenes);
 
   if (readyCount > 0) {
-    const updatedStory = saveStory({ ...stored, hasMovie: true, movieApproved: false });
-    if (state.currentStory?.id === story.id && isSameApprovedStory(state.currentStory, stored)) {
+    const updatedStory = saveStory({ ...storedAfterLookup, hasMovie: true, movieApproved: false });
+    if (state.currentStory?.id === story.id && isSameApprovedStory(state.currentStory, storedAfterLookup)) {
       state.currentStory = updatedStory;
     }
   }
   if (allReady) {
-    upsertMovieNotification(stored, {
+    upsertMovieNotification(storedAfterLookup, {
       status: "ready",
       completed: readyCount,
       total: totalScenes,
       unread: true,
     });
-    showMovieCompletionToast(stored);
-    if (state.currentStory?.id === story.id && isSameApprovedStory(state.currentStory, stored)) {
+    showMovieCompletionToast(storedAfterLookup);
+    if (state.currentStory?.id === story.id && isSameApprovedStory(state.currentStory, storedAfterLookup)) {
       setStatus($("#movie-status"), "Your movie is ready! Watch the animated short film, then approve it for My stories.");
       renderMoviePilotStudio(state.currentStory).catch(() => {});
     }
-  } else {
-    upsertMovieNotification(stored, {
+  } else if (resumedFailed > 0) {
+    upsertMovieNotification(storedAfterLookup, {
       status: "failed",
       completed: readyCount,
       total: totalScenes,
       unread: true,
     });
-    if (state.currentStory?.id === story.id && isSameApprovedStory(state.currentStory, stored)) {
+    if (state.currentStory?.id === story.id && isSameApprovedStory(state.currentStory, storedAfterLookup)) {
       setStatus($("#movie-status"), "Some resumed movie scenes could not finish. Tap Generate remaining scenes to retry.");
+      renderMoviePilotStudio(state.currentStory).catch(() => {});
+    }
+  } else {
+    removeMovieNotification(story.id);
+    if (state.currentStory?.id === story.id && isSameApprovedStory(state.currentStory, storedAfterLookup)) {
+      setStatus(
+        $("#movie-status"),
+        `${readyCount} of ${totalScenes} movie scene${totalScenes === 1 ? "" : "s"} finished before reload. Tap Generate remaining scenes to finish the movie.`
+      );
       renderMoviePilotStudio(state.currentStory).catch(() => {});
     }
   }
@@ -3753,14 +3782,21 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
           directorNotes: trimmedNotes,
         });
       }
-      upsertMovieNotification(startedStory, {
-        status: "processing",
-        completed,
-        total: toRun.length,
-        unread: false,
-      });
-      updateMovieProgressCard(startedStory, completed, toRun.length, failed);
-      if (state.currentStory?.id === story.id) {
+      const stillStored = getStories().find((item) => item.id === story.id);
+      const stillMatches =
+        stillStored &&
+        stillStored.approved === true &&
+        storyContentDigest(stillStored) === storyContentDigest(startedStory);
+      if (stillMatches) {
+        upsertMovieNotification(startedStory, {
+          status: "processing",
+          completed,
+          total: toRun.length,
+          unread: false,
+        });
+        updateMovieProgressCard(startedStory, completed, toRun.length, failed);
+      }
+      if (state.currentStory?.id === story.id && isSameApprovedStory(state.currentStory, startedStory)) {
         setStatus(
           $("#movie-status"),
           `Generated ${completed} of ${toRun.length} movie scenes${failed ? ` (${failed} needs retry)` : ""}…`,
@@ -3784,7 +3820,11 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
   const sameApprovedContent =
     latestStoredStory.approved === true &&
     storyContentDigest(latestStoredStory) === storyContentDigest(startedStory);
-  if (anyReady && sameApprovedContent) {
+  if (!sameApprovedContent) {
+    removeMovieNotification(story.id);
+    return;
+  }
+  if (anyReady) {
     const completedStory = saveStory({
       ...latestStoredStory,
       hasMovie: true,
@@ -3799,7 +3839,7 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
     }
   }
   updateMovieProgressCard(startedStory, toRun.length, toRun.length);
-  if (failed === 0 && sameApprovedContent) {
+  if (failed === 0) {
     upsertMovieNotification(latestStoredStory, {
       status: "ready",
       completed: toRun.length,
@@ -3807,7 +3847,7 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
       unread: true,
     });
     showMovieCompletionToast(latestStoredStory);
-  } else if (failed > 0) {
+  } else {
     upsertMovieNotification(latestStoredStory, {
       status: "failed",
       completed,
@@ -5494,7 +5534,7 @@ function renderStorybookChapter(index, { seekAudio = false } = {}) {
   const video = $("#storybook-video");
   const fallback = $("#storybook-fallback");
   const url = urls[clamped];
-  if (movieUrl && video && !url) {
+  if (preferMovie && movieUrl && video) {
     activateModalBridgeVideo(clamped);
   } else if (url) {
     if (video) {
@@ -5653,8 +5693,8 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
     });
   });
 
-  $("#storybook-caption").classList.remove("hidden");
-  $("#toggle-captions").textContent = "Hide text";
+  $("#storybook-caption").classList.toggle("hidden", Boolean(modalState.preferMovie));
+  $("#toggle-captions").textContent = modalState.preferMovie ? "Show text" : "Hide text";
   setStorybookWonderOpen(false);
   const readAlongBtn = $("#storybook-toggle-read-along");
   if (readAlongBtn) {
@@ -5677,11 +5717,15 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
   }
   setStatus(
     $("#storybook-status"),
-    modalState.hasAudio
-      ? modalState.voiceSource === "family"
-        ? `Playing your private family voice${modalState.familyReaderLabel ? ` (${modalState.familyReaderLabel})` : ""}. Pages turn gently at an estimated pace—tap Next or Previous anytime.`
-        : "Synced with your saved narration. Press Play to watch and listen together."
-      : "Read-aloud picture book mode. Press Play for gentle page turns, or add narration in Create."
+    modalState.preferMovie
+      ? modalState.hasAudio
+        ? "Animated short film mode. Press Play to watch your 1080p motion picture with narration."
+        : "Animated short film mode. Press Play to watch your 1080p motion picture."
+      : modalState.hasAudio
+        ? modalState.voiceSource === "family"
+          ? `Playing your private family voice${modalState.familyReaderLabel ? ` (${modalState.familyReaderLabel})` : ""}. Pages turn gently at an estimated pace—tap Next or Previous anytime.`
+          : "Synced with your saved narration. Press Play to watch and listen together."
+        : "Read-aloud picture book mode. Press Play for gentle page turns, or add narration in Create."
   );
 
   if (modalState.hasAudio && startIndex > 0) {
@@ -5700,6 +5744,9 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
   $("#storybook-modal").classList.remove("hidden");
   document.body.style.overflow = "hidden";
   renderStorybookChapter(startIndex);
+  if (modalState.preferMovie) {
+    $("#storybook-play")?.click();
+  }
   $("#close-storybook").focus();
 }
 

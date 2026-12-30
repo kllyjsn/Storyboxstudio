@@ -533,6 +533,16 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
         await new Promise((r) => setTimeout(r, 80));
         const returnedToCreate = document.querySelector('.view[data-view="create"]')?.classList.contains("active");
 
+        // Verify movie modal opens directly into video mode (not read-along) when movie clips exist
+        const videoBlob = await fetch("/art/storybox-preview-60s.mp4").then((r) => r.blob());
+        await saveLocalMovieClip(story.id, 0, videoBlob, { contentDigest: storyContentDigest(story) });
+        await openStorybookModal(story, 0, null, { preferMovie: true });
+        await new Promise((r) => setTimeout(r, 150));
+        const videoVisible = !document.querySelector("#storybook-video")?.classList.contains("hidden");
+        const captionHiddenInMovie = document.querySelector("#storybook-caption")?.classList.contains("hidden");
+        const movieModalStatus = document.querySelector("#storybook-status")?.textContent || "";
+        closeStorybookModal();
+
         // Verify failure notification state + removal on delete
         upsertMovieNotification(story, { status: "failed", completed: 1, total: 2, unread: true });
         const failedLabel = document.querySelector("#notification-list")?.textContent || "";
@@ -554,6 +564,9 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
           itemCount,
           badgeHiddenAfterOpen,
           returnedToCreate,
+          videoVisible,
+          captionHiddenInMovie,
+          movieModalStatus,
           failedLabel,
           clearedAfterDelete,
           notifAriaLabel,
@@ -575,6 +588,13 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
         notificationCheck.badgeCount === "1",
       "Completion overlay and unread badge appear while browsing another tab and dismiss cleanly",
       `${notificationCheck.toastTitle} (badge=${notificationCheck.badgeCount})`
+    );
+    assertCheck(
+      notificationCheck.videoVisible &&
+        notificationCheck.captionHiddenInMovie &&
+        notificationCheck.movieModalStatus.includes("Animated short film mode"),
+      "Watch film opens directly into the motion-picture video player with read-along text hidden",
+      notificationCheck.movieModalStatus
     );
     assertCheck(
       notificationCheck.panelOpen &&
