@@ -1615,13 +1615,12 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const pilot = state.moviePilot;
   const storyDigest = story?.id ? storyContentDigest(story) : "";
   const hasPendingMovieJob = Boolean(
-    state.account &&
-      story?.id &&
+    story?.id &&
       Object.values(readPendingMovieJobs()).some(
         (item) =>
           item?.storyId === story.id &&
           item?.contentDigest === storyDigest &&
-          (!item?.accountOwner || item.accountOwner === state.cloudOwner) &&
+          (!state.account || !item?.accountOwner || item.accountOwner === state.cloudOwner) &&
           typeof item?.jobToken === "string" &&
           Date.now() - Number(item.savedAt || 0) < 30 * 60 * 1000
       )
