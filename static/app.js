@@ -3702,8 +3702,8 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
     throw new Error("This browser cannot export a combined movie file yet. Try Safari 16+ or Chrome on desktop.");
   }
 
-  canvas.width = 1280;
-  canvas.height = 720;
+  canvas.width = 1920;
+  canvas.height = 1080;
   const ctx = canvas.getContext("2d");
   const objectUrls = [];
   const makeUrl = (blob) => {
@@ -3714,11 +3714,12 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
 
   let audioSource = null;
   let scoreSource = null;
+  let exportAudioDest = null;
   let recorder = null;
   let clipVideos = [];
   let imageBitmaps = [];
   let videoHost = null;
-  const mediaStream = canvas.captureStream(24);
+  const mediaStream = canvas.captureStream(30);
   const cinema = globalThis.StoryboxCinema;
   const mood = cinema ? cinema.inferStoryMood(story) : null;
   const particles = cinema ? cinema.createParticleField(mood, 30) : [];
@@ -3748,6 +3749,7 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
 
     if (audioCtx) {
       const dest = audioCtx.createMediaStreamDestination();
+      exportAudioDest = dest;
       if (decodedNarration) {
         audioSource = audioCtx.createBufferSource();
         audioSource.buffer = decodedNarration;
@@ -3771,7 +3773,7 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
           }
         }
       }
-      if (audioSource || scoreSource) {
+      if (audioSource || scoreSource || scoreAtExportStart) {
         dest.stream.getAudioTracks().forEach((track) => mediaStream.addTrack(track));
       }
     }
@@ -3813,6 +3815,19 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
         vid.setAttribute("webkit-playsinline", "");
         vid.src = makeUrl(blob);
         videoHost.append(vid);
+        if (audioCtx && exportAudioDest && scoreAtExportStart && typeof audioCtx.createMediaElementSource === "function") {
+          try {
+            const clipAudioSource = audioCtx.createMediaElementSource(vid);
+            const clipAudioGain = audioCtx.createGain();
+            clipAudioGain.gain.value = decodedNarration ? 0.14 : 0.35;
+            clipAudioSource.connect(clipAudioGain);
+            clipAudioGain.connect(exportAudioDest);
+            vid.muted = false;
+            vid.volume = 1;
+          } catch {
+            vid.muted = true;
+          }
+        }
         await new Promise((resolve) => {
           let settled = false;
           const finish = () => {
@@ -3836,10 +3851,19 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
     }
 
     const chunks = [];
+    const recorderOptions = {
+      ...(mimeType ? { mimeType } : {}),
+      videoBitsPerSecond: 10_000_000,
+      audioBitsPerSecond: 192_000,
+    };
     try {
-      recorder = new MediaRecorder(mediaStream, mimeType ? { mimeType } : undefined);
+      recorder = new MediaRecorder(mediaStream, recorderOptions);
     } catch {
-      recorder = new MediaRecorder(mediaStream);
+      try {
+        recorder = new MediaRecorder(mediaStream, mimeType ? { mimeType } : undefined);
+      } catch {
+        recorder = new MediaRecorder(mediaStream);
+      }
     }
     const recordingDone = new Promise((resolve, reject) => {
       recorder.ondataavailable = (event) => {
@@ -3862,7 +3886,7 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
     const getClipDuration = (vid) =>
       vid && Number.isFinite(vid.duration) && vid.duration > 0.5
         ? vid.duration
-        : state.moviePilot?.clipDurationSeconds || 5;
+        : state.moviePilot?.clipDurationSeconds || 8;
     const drawSceneVisual = (idx, sceneElapsed, sceneLength, alpha = 1) => {
       const vid = clipVideos[idx];
       const bmp = imageBitmaps[idx];
@@ -4923,7 +4947,7 @@ function scheduleNoAudioBridge() {
   if (!modalState.movieUrls?.[idx]) return;
   if (modalState.bridgeStartedForIndex === idx) return;
   const stepMs = Number(modalState.autoAdvanceStepMs) || 10000;
-  const bridgeMs = (state.moviePilot?.clipDurationSeconds || 5) * 1000;
+  const bridgeMs = (state.moviePilot?.clipDurationSeconds || 8) * 1000;
   const delayMs = Math.max(0, stepMs - bridgeMs);
   modalBridgeTimer = window.setTimeout(() => {
     if (modalState && modalState.playing && modalState.index === idx && modalState.bridgeStartedForIndex !== idx) {
@@ -4941,6 +4965,12 @@ function activateModalBridgeVideo(clamped) {
   if (!movieUrl || !video) return;
   modalState.bridgeStartedForIndex = clamped;
   video.loop = false;
+  if (cinemaScorePreferred) {
+    video.muted = false;
+    video.volume = modalState.hasAudio ? 0.16 : 0.36;
+  } else {
+    video.muted = true;
+  }
   video.onerror = () => {
     if (modalState && modalState.index === clamped) {
       video.pause();
@@ -4962,6 +4992,16 @@ function activateModalBridgeVideo(clamped) {
   video.classList.remove("hidden");
   if (modalState.playing) {
     video.play().catch(() => {
+      if (!video.muted) {
+        video.muted = true;
+        video.play().catch(() => {
+          if (modalState && modalState.index === clamped && video.error) {
+            video.classList.add("hidden");
+            if (modalState.urls?.[clamped]) img.classList.remove("hidden");
+          }
+        });
+        return;
+      }
       if (modalState && modalState.index === clamped && video.error) {
         video.classList.add("hidden");
         if (modalState.urls?.[clamped]) img.classList.remove("hidden");
@@ -5418,6 +5458,11 @@ $("#storybook-toggle-score")?.addEventListener("click", () => {
   const next = !modalCinemaScore.isEnabled();
   cinemaScorePreferred = next;
   modalCinemaScore.setEnabled(next);
+  const video = $("#storybook-video");
+  if (video) {
+    video.muted = !next;
+    if (next) video.volume = modalState?.hasAudio ? 0.16 : 0.36;
+  }
   $("#storybook-toggle-score").textContent = next ? "Music: On" : "Music: Off";
   if (modalState?.story?.id) invalidateExportedMovieCache(modalState.story.id);
 });
@@ -5583,7 +5628,7 @@ $("#storybook-audio").addEventListener("timeupdate", () => {
     const clipDur =
       video && Number.isFinite(video.duration) && video.duration > 0.5
         ? video.duration
-        : state.moviePilot?.clipDurationSeconds || 5;
+        : state.moviePilot?.clipDurationSeconds || 8;
     const bridgeTriggerAt = Math.max(spreadStart, spreadEnd - clipDur - 0.15);
     if (audio.currentTime >= bridgeTriggerAt) {
       activateModalBridgeVideo(active);

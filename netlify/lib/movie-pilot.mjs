@@ -2,10 +2,14 @@ import crypto from "node:crypto";
 import { getStore } from "@netlify/blobs";
 import { buildStorySpreads, cleanText, getOpenRouterKey, jsonResponse } from "./storybox.mjs";
 
-export const MOVIE_MODEL = process.env.MOVIE_MODEL || "tbc/mischief-2";
-export const MOVIE_RESOLUTION = process.env.MOVIE_RESOLUTION || "768p";
-const RAW_CLIP_DURATION = Number.parseInt(process.env.MOVIE_CLIP_DURATION_SECONDS || "5", 10);
-export const MOVIE_CLIP_DURATION_SECONDS = RAW_CLIP_DURATION === 10 ? 10 : 5;
+export const MOVIE_MODEL = process.env.MOVIE_MODEL || "google/veo-3.1-fast";
+export const MOVIE_RESOLUTION = process.env.MOVIE_RESOLUTION || "1080p";
+const ALLOWED_CLIP_DURATIONS = new Set([4, 5, 6, 8, 10]);
+const RAW_CLIP_DURATION = Number.parseInt(process.env.MOVIE_CLIP_DURATION_SECONDS || "8", 10);
+export const MOVIE_CLIP_DURATION_SECONDS = ALLOWED_CLIP_DURATIONS.has(RAW_CLIP_DURATION)
+  ? RAW_CLIP_DURATION
+  : 8;
+export const MOVIE_GENERATE_AUDIO = process.env.MOVIE_GENERATE_AUDIO !== "false";
 export const UNLIMITED_MOVIE_LENGTHS = [3, 5, 8, 10];
 export const MOVIE_PILOT_MAX_CLIPS_PER_USER =
   Number.parseInt(process.env.MOVIE_PILOT_MAX_CLIPS_PER_USER || "4", 10) || 4;
@@ -319,6 +323,61 @@ export function sanitizeDirectorNotes(value) {
   return cleaned;
 }
 
+function buildSceneDirection(spread, spreadIndex, totalSpreads) {
+  const text = String(spread?.text || "");
+  const lower = text.toLowerCase();
+
+  let cameraMove;
+  if (spreadIndex === 0) {
+    cameraMove =
+      "Camera: slow, welcoming theatrical establishing dolly-in with layered foreground/background parallax, inviting young viewers into the painted world.";
+  } else if (spreadIndex === totalSpreads - 1) {
+    cameraMove =
+      "Camera: unhurried, peaceful pull-back settling into a warm storybook closing tableau as light softens.";
+  } else if (/\b(walk|ran|run|sail|drift|glide|ski|climb|cross|follow|path|trail|journey|ride|skip|paddle)\b/.test(lower)) {
+    cameraMove =
+      "Camera: smooth, steady lateral tracking glide matching the character's unhurried forward movement with subtle depth parallax.";
+  } else if (/\b(whisper|smile|laugh|look|notice|discover|wonder|ask|said|hold|hug|listen|stare|eyes)\b/.test(lower)) {
+    cameraMove =
+      "Camera: intimate, gentle push-in framing character expression, natural eye blinks, subtle breathing, and warm body language.";
+  } else {
+    cameraMove =
+      "Camera: calm painterly dolly drift with soft multi-plane parallax and natural character micro-acting (blinking eyes, subtle head turn, gentle hand motion).";
+  }
+
+  const atmosphereCues = [];
+  const foleyCues = [];
+  if (/\b(creek|river|stream|water|pond|lake|boat|wave|rain|puddle|splash)\b/.test(lower)) {
+    atmosphereCues.push("glinting watercolor ripples and soft shifting reflections across the water");
+    foleyCues.push("gentle trickling water");
+  }
+  if (/\b(snow|winter|frost|ice|sled|ski|flake|cold|pinecone)\b/.test(lower)) {
+    atmosphereCues.push("delicate drifting snowflakes and crisp winter sunlight glinting across painted snow");
+    foleyCues.push("soft crunching snow and quiet winter air");
+  }
+  if (/\b(lantern|candle|fire|hearth|glow|warm|lamp|firefl|sun|golden|amber)\b/.test(lower)) {
+    atmosphereCues.push("warm flickering golden light bouncing softly across nearby faces and paper grain");
+    foleyCues.push("cozy quiet room warmth");
+  }
+  if (/\b(wind|breeze|tree|leaf|leaves|forest|willow|meadow|garden|flower|cloud|sky|bird)\b/.test(lower)) {
+    atmosphereCues.push("gentle breeze rustling painted leaves, grass, and clothing fabric");
+    foleyCues.push("soft breeze through leaves");
+  }
+  if (/\b(night|moon|star|twilight|bed|blanket|sleep|dream|owl|evening)\b/.test(lower)) {
+    atmosphereCues.push("serene twilight shimmer, soft moonbeams, and unhurried bedtime stillness");
+    foleyCues.push("peaceful evening stillness");
+  }
+
+  const atmosphere = atmosphereCues.length
+    ? `Atmosphere & physics: ${atmosphereCues.slice(0, 2).join("; ")}.`
+    : "Atmosphere & physics: soft natural daylight, subtle dust motes, and gentle swaying of clothing and foliage.";
+  const soundscape = foleyCues.length
+    ? `Soundscape: very soft ambient ${foleyCues.slice(0, 2).join(" and ")} only—strictly NO spoken dialogue, NO voices, NO singing, and NO loud music.`
+    : "Soundscape: quiet, gentle natural ambience only—strictly NO spoken dialogue, NO voices, NO singing, and NO loud music.";
+
+  return [cameraMove, atmosphere, soundscape].join(" ");
+}
+
 export function buildMovieClipPrompt({
   title,
   chapters,
@@ -337,36 +396,32 @@ export function buildMovieClipPrompt({
   const nextPassage = nextSpread ? cleanText(nextSpread.text, 240) : "";
   const guide = cleanText(visualBible, 360);
   const notes = sanitizeDirectorNotes(directorNotes);
-  const shotRoleMotion =
-    spreadIndex === 0
-      ? "Slow, welcoming establishing camera glide into the painted world, letting young viewers take in the setting without rush."
-      : spreadIndex === spreads.length - 1
-        ? "Gentle, unhurried camera pull-back settling into a warm, peaceful closing tableau."
-        : "Unhurried painterly camera drift or subtle push-in on character expression, blinking eyes, and soft natural movement (leaves, water, lantern light).";
+  const direction = buildSceneDirection(spread, spreadIndex, spreads.length);
   const fidelityRules =
-    "Preserve authentic hand-painted cold-press watercolor paper grain and stable character faces, hands, clothing, and proportions. Calm, low-stimulation pacing for young children: no frantic cartoon motion, morphing, flickering, warping, or sudden cuts. Strictly wholesome and child-safe. No text, letters, captions, logos, watermarks, or scary imagery.";
+    "Preserve authentic hand-painted cold-press watercolor paper grain, rich storybook lighting, and rock-solid character faces, hands, clothing, and proportions. Theatrical Studio-Ghibli-inspired calm, low-stimulation pacing for young children: natural secondary motion with zero morphing, flickering, warping, rubbery limbs, or sudden cuts. Strictly wholesome and child-safe. No text, letters, captions, logos, watermarks, or scary imagery.";
   if (nextSpread) {
     return [
-      "Gentle, calm 2D hand-painted cold-press watercolor picture-book film transition.",
+      "Theatrical 2D hand-painted cold-press watercolor animated short-film scene transition.",
       `Story: ${cleanText(title, 120)}.`,
-      `Transition smoothly over 5 seconds from Scene ${spreadIndex + 1} (${cleanText(spread.chapterTitle, 100)}) into Scene ${spreadIndex + 2} (${cleanText(nextSpread.chapterTitle, 100)}) without looping or sudden cuts.`,
+      `Transition smoothly over ${MOVIE_CLIP_DURATION_SECONDS} seconds from Scene ${spreadIndex + 1} (${cleanText(spread.chapterTitle, 100)}) into Scene ${spreadIndex + 2} (${cleanText(nextSpread.chapterTitle, 100)}) without looping or sudden cuts.`,
       guide ? `Keep character appearance and palette consistent: ${guide}.` : "",
       `Opening scene moment: ${passage}`,
       `Flowing naturally into the next scene: ${nextPassage}`,
       notes ? `Parent direction for this revision: ${notes}.` : "",
-      "Fluid continuous camera glide, natural character movement, warm painterly watercolor continuity, landing seamlessly on the exact composition of the next scene.",
+      direction,
+      "Fluid continuous camera choreography, expressive natural character acting, warm painterly watercolor continuity, landing seamlessly on the exact composition of the next scene.",
       fidelityRules,
     ]
       .filter(Boolean)
       .join(" ");
   }
   return [
-    "Gentle, calm 2D hand-painted cold-press watercolor picture-book animation.",
+    "Theatrical 2D hand-painted cold-press watercolor animated short film.",
     `Story: ${cleanText(title, 120)}. Scene: ${cleanText(spread.chapterTitle, 100)}.`,
     guide ? `Keep character appearance and palette consistent: ${guide}.` : "",
-    `One-shot natural 5-second storybook motion matching this moment (no looping): ${passage}`,
+    `One-shot natural ${MOVIE_CLIP_DURATION_SECONDS}-second storybook motion matching this moment (no looping): ${passage}`,
     notes ? `Parent direction for this revision: ${notes}.` : "",
-    shotRoleMotion,
+    direction,
     fidelityRules,
   ]
     .filter(Boolean)
@@ -566,7 +621,7 @@ export async function submitOpenRouterMovieClip({ prompt, frameDataUrl, nextFram
       duration: MOVIE_CLIP_DURATION_SECONDS,
       resolution: MOVIE_RESOLUTION,
       aspect_ratio: "16:9",
-      generate_audio: false,
+      generate_audio: MOVIE_GENERATE_AUDIO,
       frame_images: frameImages,
     }),
   });

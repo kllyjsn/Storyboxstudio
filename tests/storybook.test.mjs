@@ -1471,8 +1471,9 @@ test("sanitizeCloudStory preserves valid movieTargetMinutes (3, 5, 8, 10) and dr
   assert.equal(invalid.movieTargetMinutes, undefined);
 });
 
-test("Sakuga hybrid defaults to 5-second Mischief 2 clips and applies bounded parent directorNotes", () => {
-  assert.equal(MOVIE_CLIP_DURATION_SECONDS, 5);
+test("Short films default to 8-second 1080p Veo 3.1 Fast clips with scene-specific director prompts and bounded parent directorNotes", () => {
+  assert.equal(MOVIE_MODEL, "google/veo-3.1-fast");
+  assert.equal(MOVIE_CLIP_DURATION_SECONDS, 8);
   const prompt = buildMovieClipPrompt({
     title: "Pippa and the Lantern",
     chapters: [
@@ -1485,10 +1486,13 @@ test("Sakuga hybrid defaults to 5-second Mischief 2 clips and applies bounded pa
     visualBible: "Pippa in mustard sweater and blue boots.",
     directorNotes: "Warmer lantern glow and gentler river ripples " + "x".repeat(400),
   });
-  assert.match(prompt, /5-second storybook motion/);
+  assert.match(prompt, /8-second storybook motion/);
+  assert.match(prompt, /Camera:/);
+  assert.match(prompt, /Atmosphere & physics:/);
+  assert.match(prompt, /strictly NO spoken dialogue/i);
   assert.match(prompt, /Parent direction for this revision: Warmer lantern glow and gentler river ripples/);
   assert.match(prompt, /Strictly wholesome and child-safe/);
-  assert.ok(prompt.length < 1500);
+  assert.ok(prompt.length < 2200);
 
   assert.throws(
     () =>
@@ -1589,9 +1593,17 @@ test("buildMovieClipPrompt generates non-looping scene-to-scene transition promp
     visualBible: "Pippa in mustard sweater; Bramble with mossy scarf.",
     bridgeToNextScene: true,
   });
-  assert.match(bridgePrompt, /Transition smoothly over 5 seconds from Scene 1 \(Twilight Creek\) into Scene 2 \(Willow Bridge\)/);
+  assert.match(bridgePrompt, /Transition smoothly over 8 seconds from Scene 1 \(Twilight Creek\) into Scene 2 \(Willow Bridge\)/);
   assert.match(bridgePrompt, /without looping or sudden cuts/i);
   assert.match(bridgePrompt, /Flowing naturally into the next scene: Bramble waited/);
+  assert.match(bridgePrompt, /Camera:/);
+  assert.match(bridgePrompt, /Soundscape:/);
+
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  assert.match(app, /canvas\.width = 1920;\s*canvas\.height = 1080;/);
+  assert.match(app, /canvas\.captureStream\(30\)/);
+  assert.match(app, /videoBitsPerSecond: 10_000_000/);
+  assert.match(app, /audioBitsPerSecond: 192_000/);
 });
 
 test("YouTube Factory admin access is strictly restricted to kllyjsn@gmail.com", async () => {
@@ -2495,8 +2507,8 @@ test("Cinema and video quality upgrades pick dynamic hero shots, enforce anti-ar
     spreadIndex: 0,
     visualBible: "Warm watercolor world",
   });
-  assert.match(clipPrompt, /Slow, welcoming establishing camera glide/);
-  assert.match(clipPrompt, /stable character faces, hands, clothing, and proportions/);
+  assert.match(clipPrompt, /slow, welcoming theatrical establishing dolly-in/i);
+  assert.match(clipPrompt, /rock-solid character faces, hands, clothing, and proportions/);
   assert.match(clipPrompt, /low-stimulation pacing/);
 
   const illustrationPrompt = buildIllustrationPrompt({
