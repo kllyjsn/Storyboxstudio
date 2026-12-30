@@ -848,9 +848,13 @@ function applyFirstStorySpark(sparkName) {
   $$("[data-story-spark]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.storySpark === sparkName));
   });
+  const ideasDisclosure = $("#create-ideas-disclosure");
+  if (ideasDisclosure) ideasDisclosure.open = false;
+  const moreOptions = $("#create-more-options");
+  if (moreOptions && (spark.characters || spark.lesson)) moreOptions.open = true;
   setStatus(
     $("#form-status"),
-    `${spark.label || "Starting point"} spark ready. Add a nickname if you want, review the details, then confirm you are the parent or guardian.`
+    `${spark.label || "Starting point"} idea ready. Add a nickname if you want, review the details, then confirm you are the parent or guardian.`
   );
   trackPilotEvent("onboarding_recipe_used");
   $("#nickname").focus();
@@ -1092,6 +1096,17 @@ function preferencePayload(form = new FormData($("#story-form"))) {
   };
 }
 
+function syncCreateMoreOptionsDisclosure() {
+  const moreOptions = $("#create-more-options");
+  if (!moreOptions) return;
+  const hasOptionalValues = Boolean(
+    state.selectedCharacterIds.size > 0 ||
+    String($("#characters")?.value || "").trim() ||
+    String($("#lesson")?.value || "").trim()
+  );
+  if (hasOptionalValues) moreOptions.open = true;
+}
+
 function applyPreferences(preferences) {
   if (!preferences) return;
   $("#nickname").value = preferences.nickname || "";
@@ -1104,6 +1119,7 @@ function applyPreferences(preferences) {
   if (mood) mood.checked = true;
   if (minutes) minutes.checked = true;
   state.preferences = preferences;
+  syncCreateMoreOptionsDisclosure();
   $("#saved-preferences-panel").hidden = false;
 }
 
@@ -1383,11 +1399,15 @@ function renderStoryFeedback(story = state.currentStory) {
     button.hidden = Boolean(feedback);
   });
   const noteForm = $("#story-feedback-note-form");
+  const noteCount = $("#story-feedback-note-count");
   if (noteForm) {
     const showNoteForm = Boolean(feedback) && !noteSent;
     noteForm.classList.toggle("hidden", !showNoteForm);
     if ((!showNoteForm || feedbackNoteStoryId !== story.id) && noteInput) {
       noteInput.value = "";
+    }
+    if (noteCount) {
+      noteCount.textContent = `${String(noteInput?.value || "").length} / 500`;
     }
     feedbackNoteStoryId = story.id;
   }
@@ -1396,7 +1416,7 @@ function renderStoryFeedback(story = state.currentStory) {
     feedback && noteSent
       ? "Thank you. Your anonymous feedback and note were recorded."
       : feedback
-        ? "Thank you. Your anonymous feedback was recorded. You can add an optional 1-line note below."
+        ? "Thank you. Your anonymous feedback was recorded. You can add an optional note below."
         : ""
   );
 }
@@ -3035,6 +3055,20 @@ $$("[data-story-feedback]").forEach((button) => {
   });
 });
 
+$("#story-feedback-note")?.addEventListener("input", (event) => {
+  const countEl = $("#story-feedback-note-count");
+  if (countEl) {
+    countEl.textContent = `${String(event.currentTarget?.value || "").length} / 500`;
+  }
+});
+
+$("#story-feedback-note")?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    $("#story-feedback-note-form")?.requestSubmit();
+  }
+});
+
 $("#story-feedback-note-form")?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const story = state.currentStory;
@@ -3048,7 +3082,7 @@ $("#story-feedback-note-form")?.addEventListener("submit", async (event) => {
     .replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ")
     .replace(/\s+/g, " ")
     .trim()
-    .slice(0, 180)
+    .slice(0, 500)
     .trim();
   if (!note) {
     setStatus(
@@ -4581,9 +4615,13 @@ function closePdfReadyModal() {
   if (pdfReadyState?.url) {
     URL.revokeObjectURL(pdfReadyState.url);
   }
-  const trigger = pdfReadyState?.trigger || null;
+  const storyId = pdfReadyState?.story?.id || "";
+  let trigger = pdfReadyState?.trigger || null;
   pdfReadyState = null;
   setPdfReadyActionsBusy(false);
+  if (trigger && !trigger.isConnected && storyId) {
+    trigger = $$("[data-print-book]").find((btn) => btn.dataset.printBook === storyId) || null;
+  }
   trigger?.focus?.();
 }
 
@@ -4698,6 +4736,15 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
     if (statusEl) setStatus(statusEl, "Approve this story before printing a keepsake picture book.");
     return;
   }
+  if (state.illustratingStory?.id === story.id) {
+    if (statusEl) {
+      setStatus(
+        statusEl,
+        "Watercolor illustrations are still painting — wait a moment for them to finish so all artwork appears in your PDF."
+      );
+    }
+    return;
+  }
   const originalLabel = buttonEl?.textContent || "";
   if (buttonEl) {
     buttonEl.disabled = true;
@@ -4706,12 +4753,56 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
   if (statusEl) setStatus(statusEl, "Formatting your printable watercolor picture book…", true);
   try {
     const { layout, spreads } = getStoryDisplaySpreads(story);
-    const includeArt = story.illustrationsApproved === true;
-    const blobs = includeArt ? await getStoryIllustrations(story.id, spreads.length, layout) : [];
+    const hasCurrentArt = story.hasIllustrations === true;
+    const blobs = hasCurrentArt ? await getStoryIllustrations(story.id, spreads.length, layout) : [];
+    let includeArt = story.illustrationsApproved === true && hasCurrentArt;
+    if (hasCurrentArt && story.illustrationsApproved !== true) {
+      const missingBeforeApproval = blobs.filter((blob) => !blob).length;
+      if (missingBeforeApproval > 0) {
+        if (
+          !window.confirm(
+            `Only ${spreads.length - missingBeforeApproval} of ${spreads.length} watercolor illustrations are finished on this device. Export a text-only PDF for now?`
+          )
+        ) {
+          if (statusEl) {
+            setStatus(
+              statusEl,
+              "PDF export paused. Finish and approve every watercolor illustration before printing."
+            );
+          }
+          return;
+        }
+      } else {
+        if (
+          !window.confirm(
+            "Your watercolor illustrations are painted but not approved yet. Approve the artwork now so all illustrations are included in your PDF?"
+          )
+        ) {
+          if (statusEl) {
+            setStatus(
+              statusEl,
+              "PDF export paused. Review and approve the watercolor artwork above, then tap Print / Save PDF."
+            );
+          }
+          return;
+        }
+        story = saveStory({ ...story, illustrationsApproved: true });
+        if (state.currentStory?.id === story.id) {
+          state.currentStory = story;
+          await renderPreviewIllustrations(story);
+        }
+        await renderLibrary();
+        if (buttonEl && !buttonEl.isConnected) {
+          buttonEl = $$("[data-print-book]").find((btn) => btn.dataset.printBook === story.id) || buttonEl;
+        }
+        trackPilotEvent("storybook_illustrated");
+        includeArt = true;
+      }
+    }
     let missingArtCount = 0;
     const dataUrls = await Promise.all(
       spreads.map(async (_, idx) => {
-        const blob = blobs[idx];
+        const blob = includeArt ? blobs[idx] : null;
         if (!blob) {
           if (includeArt) missingArtCount += 1;
           return "";
@@ -4728,7 +4819,7 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
       includeArt && missingArtCount > 0
         ? ` Note: ${missingArtCount} of ${spreads.length} approved watercolor illustrations are saved on another device and were omitted.`
         : !includeArt
-          ? " Text-only edition (approve artwork on this device to include watercolor illustrations in the PDF)."
+          ? " Text-only edition (paint and approve artwork on this device to include watercolor illustrations in the PDF)."
           : "";
     if (
       includeArt &&
@@ -6206,12 +6297,15 @@ function renderEditorialInbox(data) {
       const videoHash = item.mediaIntegrity?.videoSha256 || "";
       const captionsHash = item.mediaIntegrity?.captionsSha256 || "";
       const deliverableHash = item.mediaIntegrity?.deliverableSha256 || "";
+      const mediaId = encodeURIComponent(item.id);
       const videoBound =
         Boolean(item.videoUrl && videoHash) &&
-        item.videoUrl.toLowerCase().includes(videoHash.slice(0, 16));
+        (item.videoUrl === `/api/editorial-inbox?video=${mediaId}` ||
+          item.videoUrl.toLowerCase().includes(videoHash.slice(0, 16)));
       const captionsBound =
         Boolean(item.captionsUrl && captionsHash) &&
-        item.captionsUrl.toLowerCase().includes(captionsHash.slice(0, 16));
+        (item.captionsUrl === `/api/editorial-inbox?captions=${mediaId}` ||
+          item.captionsUrl.toLowerCase().includes(captionsHash.slice(0, 16)));
       const deliverableBound =
         Boolean(item.deliverableUrl && deliverableHash) &&
         item.deliverableUrl.toLowerCase().includes(deliverableHash.slice(0, 16));
@@ -8192,6 +8286,7 @@ function renderCharacterStage() {
       state.selectedCharacterIds.add(character.id);
       renderCharacterStage();
       await renderCreateCastPicker();
+      syncCreateMoreOptionsDisclosure();
       showView("create");
       setStatus(
         $("#form-status"),
@@ -8358,6 +8453,7 @@ async function renderCharactersGallery() {
       }
       state.selectedCharacterIds.add(character.id);
       await renderCreateCastPicker();
+      syncCreateMoreOptionsDisclosure();
       showView("create");
       setStatus(
         $("#form-status"),
@@ -8687,7 +8783,14 @@ function closeStoryCircle({ restoreFocus = true } = {}) {
   $("#story-form")?.classList.remove("story-circle-active");
   $("#story-circle-panel")?.classList.add("hidden");
   $("#story-circle-launcher")?.classList.remove("hidden");
-  if (restoreFocus) $("#open-story-circle-btn")?.focus();
+  if (restoreFocus) {
+    const ideasDisclosure = $("#create-ideas-disclosure");
+    if (ideasDisclosure && !ideasDisclosure.open) {
+      ideasDisclosure.querySelector("summary")?.focus();
+    } else {
+      $("#open-story-circle-btn")?.focus();
+    }
+  }
 }
 
 function openStoryCircle() {
@@ -8706,6 +8809,8 @@ function openStoryCircle() {
   $(".workspace")?.classList.add("story-circle-active");
   $("#story-form")?.classList.add("story-circle-active");
   $("#story-circle-launcher")?.classList.add("hidden");
+  const ideasDisclosure = $("#create-ideas-disclosure");
+  if (ideasDisclosure) ideasDisclosure.open = false;
   $("#story-circle-panel")?.classList.remove("hidden");
   const speakBtn = $("#story-circle-speak-btn");
   if (speakBtn) {
@@ -9028,6 +9133,8 @@ async function applyStoryCircleToForm() {
 
   await renderCreateCastPicker();
   renderCharacterStage();
+  const moreOptions = $("#create-more-options");
+  if (moreOptions) moreOptions.open = true;
   trackPilotEvent("story_circle_completed");
   closeStoryCircle({ restoreFocus: false });
   setStatus(

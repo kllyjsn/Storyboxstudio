@@ -36,12 +36,9 @@
     </a>
     <nav aria-label="Main navigation">
       <button class="nav-link active" data-view-link="create">Create</button>
-      <button class="nav-link" data-view-link="learn">Learn</button>
-      <button class="nav-link" data-view-link="characters">Characters</button>
       <button class="nav-link" data-view-link="library">My stories</button>
-      <button class="nav-link" data-view-link="shop">Shop</button>
-      <button class="nav-link" data-view-link="safety">Parent safety</button>
-      <button class="nav-link hidden" id="nav-factory-btn" data-view-link="factory">YouTube Factory</button>
+      <button class="nav-link" data-view-link="learn">Learn</button>
+      <button class="nav-link hidden" id="nav-factory-btn" data-view-link="factory">Studio</button>
     </nav>
     <div class="account-controls" id="account-controls" hidden>
       <a class="secondary-button compact button-link" id="sign-in-link" href="/auth/login">Parent sign in</a>
@@ -58,10 +55,9 @@
         <div class="hero-copy">
           <p class="eyebrow">A private family storytelling studio</p>
           <h1>Turn their favorite ideas into stories worth keeping.</h1>
-          <p class="hero-lede">Share a few ingredients, review every word yourself, and turn tonight's story into a watercolor picture book—with narrated audio when enabled and invite-only animated shorts.</p>
+          <p class="hero-lede">Share one idea, review every word yourself, and turn tonight's story into a printable keepsake book—with watercolor illustrations and narrated audio when enabled.</p>
           <div class="hero-actions">
             <a class="primary-button compact button-link" href="#story-form">Start tonight's story</a>
-            <button type="button" class="text-button" data-view-link="characters">Meet the watercolor cast →</button>
           </div>
           <div class="trust-row" aria-label="Key privacy features">
             <span>Parent review required</span>
@@ -107,14 +103,50 @@
               <p>A few details are plenty. Use a nickname, not a full name.</p>
             </div>
           </div>
-          <section class="story-circle-launcher" id="story-circle-launcher" aria-labelledby="story-circle-launcher-title">
-            <div>
-              <p class="eyebrow">Make a story together · Swiss &amp; MA inquiry</p>
-              <h3 id="story-circle-launcher-title">Story Circle mode</h3>
-              <p>Sit with your child and answer 4 big picture questions together—from Waldkindergarten nature walks to pattern mysteries. You review every detail before anything is created.</p>
+          <details class="create-disclosure" id="create-ideas-disclosure">
+            <summary>Need a story idea? <span>Pick a starter or build one together</span></summary>
+            <div class="create-disclosure-body">
+              <section class="first-story-guide" id="first-story-guide" aria-labelledby="first-story-guide-title">
+                <div class="first-story-guide-copy">
+                  <h3 id="first-story-guide-title">Starter ideas</h3>
+                  <p>Tap one to fill the form, then change anything before creating.</p>
+                </div>
+                <div class="story-spark-grid">
+                  <button type="button" class="story-spark" data-story-spark="waldkindergarten">
+                    <strong>Forest nature walk</strong>
+                    <span>Mossy trails, animal tracks, and noticing nature up close</span>
+                  </button>
+                  <button type="button" class="story-spark" data-story-spark="pattern-detective">
+                    <strong>Pattern &amp; clue mystery</strong>
+                    <span>Small clues, rhythms, and testing clever ideas</span>
+                  </button>
+                  <button type="button" class="story-spark" data-story-spark="pestalozzi-courage">
+                    <strong>Quiet courage</strong>
+                    <span>Noticing a shy friend and building something kind</span>
+                  </button>
+                  <button type="button" class="story-spark" data-story-spark="world-words">
+                    <strong>Friendly greetings</strong>
+                    <span>Warm new words across sunny meadows</span>
+                  </button>
+                  <button type="button" class="story-spark" data-story-spark="moon">
+                    <strong>Moonlight rescue</strong>
+                    <span>A calm bedtime animal adventure</span>
+                  </button>
+                  <button type="button" class="story-spark" data-story-spark="garden">
+                    <strong>Secret garden</strong>
+                    <span>A gentle friendship tale</span>
+                  </button>
+                </div>
+              </section>
+              <section class="story-circle-launcher" id="story-circle-launcher" aria-labelledby="story-circle-launcher-title">
+                <div>
+                  <h3 id="story-circle-launcher-title">Make a story together</h3>
+                  <p>Sit with your child and answer 4 picture questions together. You review every detail before anything is created.</p>
+                </div>
+                <button class="secondary-button compact" type="button" id="open-story-circle-btn">Start Story Circle</button>
+              </section>
             </div>
-            <button class="secondary-button compact" type="button" id="open-story-circle-btn">Start Story Circle</button>
-          </section>
+          </details>
           <section class="story-circle-panel hidden" id="story-circle-panel" aria-labelledby="story-circle-heading">
             <div class="story-circle-topbar">
               <div>
@@ -142,50 +174,6 @@
             </div>
             <p class="status" id="story-circle-status" role="status" aria-live="polite"></p>
           </section>
-          <section class="first-story-guide" id="first-story-guide" aria-labelledby="first-story-guide-title">
-            <ol class="first-story-steps" aria-label="First story steps">
-              <li class="active" data-first-story-step="spark"><span>1</span>Pick a spark</li>
-              <li data-first-story-step="review"><span>2</span>Review the draft</li>
-              <li data-first-story-step="keep"><span>3</span>Approve and keep</li>
-            </ol>
-            <div class="first-story-guide-copy">
-              <p class="eyebrow">Swiss &amp; Massachusetts inquiry sparks · Start in seconds</p>
-              <h3 id="first-story-guide-title">Choose a story spark</h3>
-              <p>Curated early-learning starting points inspired by Swiss Waldkindergarten, Pestalozzi, and Massachusetts inquiry schools. Change anything before creating it.</p>
-            </div>
-            <div class="story-spark-grid">
-              <button type="button" class="story-spark" data-story-spark="waldkindergarten">
-                <em class="story-spark-tag">Swiss Waldkindergarten</em>
-                <strong>Forest nature explorer</strong>
-                <span>Mossy trails, tracks, and noticing nature up close</span>
-              </button>
-              <button type="button" class="story-spark" data-story-spark="pattern-detective">
-                <em class="story-spark-tag">MA Inquiry</em>
-                <strong>Pattern &amp; problem detective</strong>
-                <span>Clues, rhythms, and testing clever ideas</span>
-              </button>
-              <button type="button" class="story-spark" data-story-spark="pestalozzi-courage">
-                <em class="story-spark-tag">Head, Heart &amp; Hand</em>
-                <strong>Empathy &amp; quiet courage</strong>
-                <span>Noticing a shy friend and building something kind</span>
-              </button>
-              <button type="button" class="story-spark" data-story-spark="world-words">
-                <em class="story-spark-tag">Swiss Multilingual</em>
-                <strong>Gentle world words</strong>
-                <span>Friendly greetings across Alpine meadows</span>
-              </button>
-              <button type="button" class="story-spark" data-story-spark="moon">
-                <em class="story-spark-tag">Bedtime Calm</em>
-                <strong>Moonlight rescue</strong>
-                <span>A cozy animal adventure</span>
-              </button>
-              <button type="button" class="story-spark" data-story-spark="garden">
-                <em class="story-spark-tag">See–Think–Wonder</em>
-                <strong>Secret garden</strong>
-                <span>A gentle friendship tale</span>
-              </button>
-            </div>
-          </section>
           <div class="saved-preferences-panel" id="saved-preferences-panel" hidden>
             <div>
               <strong>Ready for another story?</strong>
@@ -203,10 +191,6 @@
 
           <div class="form-grid">
             <label>
-              <span>Child's nickname <small>Optional</small></span>
-              <input id="nickname" name="nickname" maxlength="32" autocomplete="off" placeholder="Milo">
-            </label>
-            <label>
               <span>Age range</span>
               <select id="age" name="age" required>
                 <option value="">Choose an age</option>
@@ -217,38 +201,16 @@
                 <option value="8-10">8–10 years</option>
               </select>
             </label>
-            <label class="wide">
-              <span>What are they into right now?</span>
-              <textarea id="interests" name="interests" required maxlength="240" rows="3" placeholder="Space, friendly robots, and collecting interesting rocks"></textarea>
-              <small class="field-hint">Describe ideas and traits instead of requesting branded characters.</small>
-            </label>
-            <div class="wide create-cast-picker" id="create-cast-picker">
-              <div class="create-cast-header">
-                <span>Your saved characters <small>Optional · keeps their look consistent</small></span>
-                <button type="button" class="text-button" id="open-characters-from-create">+ Build a character</button>
-              </div>
-              <div class="create-cast-chips" id="create-cast-chips" aria-label="Select saved characters for this story"></div>
-            </div>
-            <label class="wide">
-              <span>Who should join the adventure? <small>Optional</small></span>
-              <input id="characters" name="characters" maxlength="180" placeholder="A shy moon rabbit and a very confident snail">
-            </label>
             <label>
-              <span>A gentle lesson <small>Optional</small></span>
-              <input id="lesson" name="lesson" maxlength="180" placeholder="Trying again after a mistake">
+              <span>Child's nickname <small>Optional</small></span>
+              <input id="nickname" name="nickname" maxlength="32" autocomplete="off" placeholder="Milo">
             </label>
-            <label>
-              <span>Learning lens <small>Optional</small></span>
-              <select id="learning-focus" name="learning_focus">
-                <option value="whole-child" selected>Balanced — Head, Heart &amp; Hand</option>
-                <option value="nature-wonder">Nature &amp; Observation</option>
-                <option value="language-inquiry">Rich Language &amp; Wonder</option>
-                <option value="patterns-math">Patterns, Shapes &amp; Problem-Solving</option>
-                <option value="empathy-agency">Empathy &amp; Self-Reliance</option>
-                <option value="world-languages">Gentle World Words</option>
-              </select>
+            <label class="wide">
+              <span>One main idea or interest for tonight’s story</span>
+              <textarea id="interests" name="interests" required maxlength="240" rows="3" placeholder="A snowy ski run where they feel brave at the top, or scoring their first soccer goal"></textarea>
+              <small class="field-hint">Focus on one main topic or moment (plus a personality trait or detail if you like)—focused stories read much better than combining several unrelated topics. No branded characters.</small>
             </label>
-            <fieldset>
+            <fieldset class="wide">
               <legend>Mood</legend>
               <div class="chip-row">
                 <label class="choice-chip"><input type="radio" name="mood" value="gentle adventure" checked><span>Adventure</span></label>
@@ -266,6 +228,38 @@
               </div>
             </fieldset>
           </div>
+
+          <details class="create-disclosure create-more-options" id="create-more-options">
+            <summary>Customize more <span>Characters, gentle lesson &amp; learning focus</span></summary>
+            <div class="create-disclosure-body form-grid">
+              <div class="wide create-cast-picker" id="create-cast-picker">
+                <div class="create-cast-header">
+                  <span>Your saved characters <small>Optional · keeps their look consistent</small></span>
+                  <button type="button" class="text-button" id="open-characters-from-create">+ Build a character</button>
+                </div>
+                <div class="create-cast-chips" id="create-cast-chips" aria-label="Select saved characters for this story"></div>
+              </div>
+              <label class="wide">
+                <span>Who should join the adventure? <small>Optional</small></span>
+                <input id="characters" name="characters" maxlength="180" placeholder="A shy moon rabbit and a very confident snail">
+              </label>
+              <label>
+                <span>A gentle lesson <small>Optional</small></span>
+                <input id="lesson" name="lesson" maxlength="180" placeholder="Trying again after a mistake">
+              </label>
+              <label>
+                <span>Learning focus <small>Optional</small></span>
+                <select id="learning-focus" name="learning_focus">
+                  <option value="whole-child" selected>Balanced</option>
+                  <option value="nature-wonder">Nature &amp; Observation</option>
+                  <option value="language-inquiry">Rich Language &amp; Wonder</option>
+                  <option value="patterns-math">Patterns, Shapes &amp; Problem-Solving</option>
+                  <option value="empathy-agency">Empathy &amp; Self-Reliance</option>
+                  <option value="world-languages">Gentle World Words</option>
+                </select>
+              </label>
+            </div>
+          </details>
 
           <label class="consent-row">
             <input id="parent-confirm" type="checkbox" required>
@@ -360,8 +354,11 @@
                 <button type="button" class="text-button" data-story-feedback="negative">👎 Needs work</button>
               </div>
               <form class="story-feedback-note-form hidden" id="story-feedback-note-form">
-                <input id="story-feedback-note" type="text" maxlength="180" autocomplete="off" aria-label="Optional feedback note" placeholder="Optional: what delighted you or felt clunky? (No names or personal details)">
-                <button type="submit" class="secondary-button compact" id="story-feedback-note-submit">Send note</button>
+                <textarea id="story-feedback-note" rows="3" maxlength="500" autocomplete="off" aria-label="Optional feedback note" placeholder="Optional: what delighted you or felt clunky? Press Send note when finished. (No names or personal details)"></textarea>
+                <div class="story-feedback-note-footer">
+                  <small class="story-feedback-note-count" id="story-feedback-note-count">0 / 500</small>
+                  <button type="submit" class="secondary-button compact" id="story-feedback-note-submit">Send note</button>
+                </div>
               </form>
               <p class="status" id="story-feedback-status" role="status" aria-live="polite" tabindex="-1"></p>
             </section>
@@ -477,44 +474,6 @@
           </div>
         </aside>
       </div>
-
-      <!-- INTERNAL-CONCEPT-ART:START -->
-      <section class="watercolor-showcase" aria-labelledby="showcase-heading">
-        <div class="showcase-header">
-          <div>
-            <p class="eyebrow">Watercolor picture books · Concept preview</p>
-            <h2 id="showcase-heading">A peek at the watercolor storybook style we’re building.</h2>
-          </div>
-          <p class="showcase-lede">These six static AI-generated concept scenes of Pippa and Bramble show the calm, cold-press watercolor direction we tested internally. Audio narration is available when enabled; live per-story illustrations and printable books are in development.</p>
-        </div>
-        <div class="showcase-grid">
-          <figure class="spread-tile spread-wide">
-            <img src="/art/s3-sunlit-meadow.webp" alt="Pippa and Bramble running through a sunlit meadow chasing dandelion seeds" width="514" height="288" loading="lazy">
-            <figcaption><strong>Sunlit meadow · Concept scene</strong><span>Exploring a shared character sheet across sunlit outdoor action</span></figcaption>
-          </figure>
-          <figure class="spread-tile">
-            <img src="/art/s1-morning-kitchen.webp" alt="Pippa pouring milk into a breakfast bowl on a wooden stool while Bramble watches in a cozy morning kitchen" width="398" height="298" loading="lazy">
-            <figcaption><strong>Morning kitchen · Concept scene</strong><span>Quiet paper margins left open for read-aloud story text</span></figcaption>
-          </figure>
-          <figure class="spread-tile spread-wide">
-            <img src="/art/s2-rainy-forest.webp" alt="Pippa carrying a red paper boat across mossy stepping stones in a rainy forest stream with Bramble" width="514" height="288" loading="lazy">
-            <figcaption><strong>Rainy forest path · Concept scene</strong><span>Soft layered watercolor washes inspired by classic picture books</span></figcaption>
-          </figure>
-          <figure class="spread-tile">
-            <img src="/art/s4-treehouse.webp" alt="Back view of Pippa and Bramble looking up at a wooden treehouse in an oak tree" width="398" height="298" loading="lazy">
-            <figcaption><strong>The oak treehouse · Concept scene</strong><span>Testing rear-angle continuity for Pippa’s beanie, cardigan, and satchel</span></figcaption>
-          </figure>
-          <figure class="spread-tile spread-wide">
-            <img src="/art/s5-twilight-lantern.webp" alt="Pippa and Bramble floating in a wooden rowboat on a firefly pond at twilight holding a warm lantern" width="514" height="288" loading="lazy">
-            <figcaption><strong>Twilight lantern pond · Concept scene</strong><span>Warm twilight palette tested for future matte print proofing</span></figcaption>
-          </figure>
-          <figure class="spread-tile">
-            <img src="/art/s6-bedtime-story.webp" alt="Pippa reading a picture book in bed under a patchwork quilt while Bramble naps beside her" width="398" height="298" loading="lazy">
-            <figcaption><strong>Bedtime wind-down · Concept scene</strong><span>Designed to pair page-for-page with bedtime audio once launched</span></figcaption>
-          </figure>
-        </div>
-      </section>
-      <!-- INTERNAL-CONCEPT-ART:END -->
     </section>
 
     <section class="view page-section" data-view="learn" id="view-learn">
@@ -919,7 +878,9 @@
       <span class="footer-brand">Storybox Studio</span>
       <span>Original stories, made together.</span>
     </div>
-    <div>
+    <div class="footer-links">
+      <button type="button" class="footer-link-button" data-view-link="characters">Characters</button>
+      <button type="button" class="footer-link-button" data-view-link="safety">Parent safety</button>
       <a href="/privacy">Privacy</a>
       <a href="/terms">Terms</a>
     </div>

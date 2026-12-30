@@ -1,0 +1,56 @@
+{
+  "series_id": "pippa-and-bramble",
+  "series_title": "Pippa & Bramble",
+  "tagline": "Calm watercolor bedtime adventures by Storybox Studio",
+  "website_cta": "Create your own family bedtime movie at storyboxstudio.com",
+  "made_for_kids": true,
+  "target_minutes": 5.5,
+  "target_beats": 18,
+  "target_bridges": 0,
+  "visual_bible": "Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks.",
+  "voices": {
+    "narrator": {
+      "voice": "Charon",
+      "instructions": "Warm, refined British children's storyteller narrating a cozy 10-minute watercolor bedtime film. Speak unhurriedly with gentle wonder, soothing cadence, and warm expression."
+    },
+    "pippa": {
+      "voice": "Aoede",
+      "instructions": "Gentle, curious, warm young storyteller voice for a kind 6-year-old girl named Pippa. Soft, calm, joyful, never loud or shrill."
+    },
+    "friend": {
+      "voice": "Puck",
+      "instructions": "Friendly, warm, playful storybook character voice for kind woodland neighbors and gentle animal friends. Soft, cozy bedtime pacing."
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep01b-stepping-stone-pattern",
+      "episode_number": 1,
+      "title": "The Stepping Stone Pattern of Willow Creek",
+      "mood": "meadow",
+      "ending_mood": "lullaby",
+      "learn": {
+        "topic": "math",
+        "learningGoal": "Count one object at a time, predict the next item in a repeating pattern, and describe simple shapes.",
+        "parentGuide": {
+          "whyItMatters": "Touching or pointing to one object per number word helps children connect counting words with quantities. Noticing what repeats helps them make predictions.",
+          "talkAbout": ["How many stones can you see?", "What comes after the big stone?", "Which shape has three sides?"],
+          "tryTogether": "Set out two kinds of larger household objects and take turns continuing an alternating pattern."
+        },
+        "offlineCompanion": {
+          "title": "A Pattern Path at Home",
+          "activity": "Make a short tabletop path using alternating cups and wooden spoons. Point to each object as you count, then ask what comes next.",
+          "materials": ["Three cups", "Three wooden spoons"],
+          "prompts": ["Can you count each object once?", "What comes next in the path?"]
+        }
+      },
+      "premise": "At dusk, Pippa and Bramble follow Willow Creek with a mother duck and her ducklings. From the mossy bank they count dry stepping stones, predict alternating colors and sizes, and spot a round pebble and a triangle-shaped stone that mark a shallow, sheltered crossing. They watch the ducks paddle across to the lantern-lit bedtime meadow, then settle down listening to quiet ripples.",
+      "acts": [
+        "Count the Stones at Willow Bend",
+        "Follow the Alternating Pebbles",
+        "Find the Shapes by the Shallows",
+        "Goodnight in the Lantern Meadow"
+      ]
+    }
+  ]
+}
