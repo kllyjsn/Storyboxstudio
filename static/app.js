@@ -513,7 +513,13 @@ function getStoryMovieTargetMinutes(story) {
   return 5;
 }
 
-function getStoryMovieShots(_story, spreads) {
+function getStoryMovieShots(story, spreads) {
+  if (story?.movieApproved === true && Array.isArray(story.movieHeroShots)) {
+    const preserved = story.movieHeroShots.filter(
+      (idx) => Number.isInteger(idx) && idx >= 0 && idx < spreads.length
+    );
+    if (preserved.length) return preserved;
+  }
   return defaultMovieHeroShots(spreads);
 }
 
@@ -3465,7 +3471,7 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
   ) {
     setStatus(
       $("#movie-status"),
-      `You have ${state.moviePilot.remainingClips} free pilot clip${state.moviePilot.remainingClips === 1 ? "" : "s"} left. Uncheck ${toRun.length - state.moviePilot.remainingClips} scene${toRun.length - state.moviePilot.remainingClips === 1 ? "" : "s"} before animating.`
+      `This ${toRun.length}-chapter short film needs ${toRun.length} pilot clips, and you have ${state.moviePilot.remainingClips} free pilot clip${state.moviePilot.remainingClips === 1 ? "" : "s"} left.`
     );
     return;
   }
@@ -3535,7 +3541,7 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
       failed > 0
         ? lastErrorMessage && completed === 0
           ? lastErrorMessage
-          : `${completed} clip${completed === 1 ? "" : "s"} ready, ${failed} failed${lastErrorMessage ? ` (${lastErrorMessage})` : ""}. Edit notes if needed or use “Retry clip”.`
+          : `${completed} clip${completed === 1 ? "" : "s"} ready, ${failed} failed${lastErrorMessage ? ` (${lastErrorMessage})` : ""}. Tap “Animate remaining” above to retry.`
         : "Hero clips are ready! Preview your hybrid movie and approve it before adding it to My stories."
     );
     await renderMoviePilotStudio(state.currentStory);

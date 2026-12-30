@@ -4192,8 +4192,12 @@ test("unified Storybook card and calm Reader toolbar hide secondary clutter by d
   assert.match(html, /<details class="storybook-options-disclosure" id="storybook-options-disclosure">/);
   assert.doesNotMatch(html, /id="video-interest-box"/);
 
-  // Short film automatically selects every chapter with no manual scene checkboxes or length pills
+  // Short film automatically selects every chapter with no manual scene checkboxes or length pills,
+  // while preserving previously approved films' saved cuts and giving accurate retry/quota copy
   assert.doesNotMatch(html, /id="movie-shot-list"/);
   assert.doesNotMatch(html, /id="movie-length-controls"/);
-  assert.match(app, /function getStoryMovieShots\(_story, spreads\)\s*\{\s*return defaultMovieHeroShots\(spreads\);\s*\}/);
+  assert.match(app, /if \(story\?\.movieApproved === true && Array\.isArray\(story\.movieHeroShots\)\)/);
+  assert.match(app, /return defaultMovieHeroShots\(spreads\);/);
+  assert.doesNotMatch(app, /Uncheck \$\{/);
+  assert.doesNotMatch(app, /use “Retry clip”/);
 });
