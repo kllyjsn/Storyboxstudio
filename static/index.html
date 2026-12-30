@@ -34,6 +34,30 @@
       <button class="nav-link" data-view-link="learn">Learn</button>
       <button class="nav-link hidden" id="nav-factory-btn" data-view-link="factory">Studio</button>
     </nav>
+    <div class="notification-center" id="notification-center">
+      <button
+        type="button"
+        class="notification-button"
+        id="notification-button"
+        aria-label="Notifications"
+        aria-expanded="false"
+        aria-controls="notification-panel"
+      >
+        <span aria-hidden="true">○</span>
+        <span>Notifications</span>
+        <span class="notification-badge hidden" id="notification-badge">0</span>
+      </button>
+      <section class="notification-panel hidden" id="notification-panel" aria-label="Notifications">
+        <div class="notification-panel-header">
+          <div>
+            <strong>Notifications</strong>
+            <small>Movie progress and finished films</small>
+          </div>
+          <button type="button" class="text-button" id="close-notifications">Close</button>
+        </div>
+        <div class="notification-list" id="notification-list"></div>
+      </section>
+    </div>
     <div class="account-controls" id="account-controls" hidden>
       <a class="secondary-button compact button-link" id="sign-in-link" href="/auth/login">Parent sign in</a>
       <span class="account-name" id="account-name" hidden></span>
@@ -444,9 +468,23 @@
               <div class="movie-box-header">
                 <div>
                   <h3>Animated short film <span class="movie-badge" id="movie-pilot-badge">Invite-only pilot</span></h3>
-                  <p id="movie-pilot-lede">Automatically animates every chapter of your approved storybook with gentle camera motion and music.</p>
+                  <p id="movie-pilot-lede">Creates a real 1080p movie from every chapter of your approved storybook, with animated scenes, ambient sound, music, and narration when audio is ready.</p>
                 </div>
               </div>
+              <section class="movie-progress-card hidden" id="movie-progress-card" aria-live="polite">
+                <div class="movie-progress-heading">
+                  <span class="movie-progress-icon" aria-hidden="true"></span>
+                  <div>
+                    <strong id="movie-progress-title">Your movie is rendering</strong>
+                    <span id="movie-progress-detail">Preparing the first animated scene…</span>
+                  </div>
+                  <span class="movie-progress-percent" id="movie-progress-percent">0%</span>
+                </div>
+                <div class="movie-progress-track" role="progressbar" aria-label="Movie rendering progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+                  <span id="movie-progress-bar"></span>
+                </div>
+                <p>You can keep using Storybox. We’ll notify you when the movie is ready.</p>
+              </section>
               <div class="storybook-box-actions">
                 <a class="secondary-button button-link hidden" id="movie-signin-link" href="/auth/login">Sign in to check invite-only access</a>
                 <button type="button" class="secondary-button" id="create-movie-button" disabled>Create short film</button>
@@ -1005,6 +1043,17 @@
       <p class="status" id="pdf-ready-status" role="status" aria-live="polite"></p>
     </div>
   </div>
+
+  <aside class="movie-complete-toast hidden" id="movie-complete-toast" role="alertdialog" aria-live="polite" aria-labelledby="movie-complete-title" aria-describedby="movie-complete-detail">
+    <button type="button" class="movie-complete-close" id="movie-complete-close" aria-label="Dismiss movie notification">×</button>
+    <span class="movie-complete-kicker">Your movie is ready</span>
+    <strong id="movie-complete-title">The short film finished rendering.</strong>
+    <p id="movie-complete-detail">Watch the animated story, then approve it for My stories.</p>
+    <div class="movie-complete-actions">
+      <button type="button" class="primary-button compact" id="movie-complete-watch">Watch short film</button>
+      <button type="button" class="text-button" id="movie-complete-dismiss">Later</button>
+    </div>
+  </aside>
   <script src="/cinema-engine.js" defer></script>
   <script src="/book-reader.js" defer></script>
   <script src="/story-circle.js" defer></script>

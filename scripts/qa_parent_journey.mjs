@@ -497,6 +497,120 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
       `No horizontal overflow after story + feedback at ${viewport.width}px`,
       `overflow=${feedbackCheck.overflowAfter}px`
     );
+
+    const notificationCheck = await evalInPage(
+      cdp,
+      sessionId,
+      `(async () => {
+        const story = JSON.parse(localStorage.getItem("storybox-stories") || "[]")[0];
+        if (!story) return { ok: false, reason: "no story" };
+        upsertMovieNotification(story, { status: "processing", completed: 1, total: 2, unread: false });
+        updateMovieProgressCard(story, 1, 2);
+        const progressVisible = !document.querySelector("#movie-progress-card")?.classList.contains("hidden");
+        const progressTitle = document.querySelector("#movie-progress-title")?.textContent || "";
+
+        document.querySelector('[data-view-link="library"]')?.click();
+        await new Promise((r) => setTimeout(r, 80));
+        const onLibrary = document.querySelector('.view[data-view="library"]')?.classList.contains("active");
+
+        upsertMovieNotification(story, { status: "ready", completed: 2, total: 2, unread: true });
+        updateMovieProgressCard(story, 2, 2);
+        showMovieCompletionToast(story);
+
+        const badgeCount = document.querySelector("#notification-badge")?.textContent || "";
+        const toastVisible = !document.querySelector("#movie-complete-toast")?.classList.contains("hidden");
+        const toastTitle = document.querySelector("#movie-complete-title")?.textContent || "";
+
+        document.querySelector("#movie-complete-dismiss")?.click();
+        const toastHiddenAfterDismiss = document.querySelector("#movie-complete-toast")?.classList.contains("hidden");
+
+        document.querySelector("#notification-button")?.click();
+        const panelOpen = !document.querySelector("#notification-panel")?.classList.contains("hidden");
+        const itemCount = document.querySelectorAll("[data-movie-notification]").length;
+        const badgeHiddenAfterOpen = document.querySelector("#notification-badge")?.classList.contains("hidden");
+
+        document.querySelector("[data-movie-notification]")?.click();
+        await new Promise((r) => setTimeout(r, 80));
+        const returnedToCreate = document.querySelector('.view[data-view="create"]')?.classList.contains("active");
+
+        // Verify movie modal opens directly into video mode (not read-along) when movie clips exist
+        const videoBlob = await fetch("/art/storybox-preview-60s.mp4").then((r) => r.blob());
+        await saveLocalMovieClip(story.id, 0, videoBlob, { contentDigest: storyContentDigest(story) });
+        await openStorybookModal(story, 0, null, { preferMovie: true });
+        await new Promise((r) => setTimeout(r, 150));
+        const videoVisible = !document.querySelector("#storybook-video")?.classList.contains("hidden");
+        const videoLooping = Boolean(document.querySelector("#storybook-video")?.loop);
+        const captionVisibleWithoutAudio = !document.querySelector("#storybook-caption")?.classList.contains("hidden");
+        const movieModalStatus = document.querySelector("#storybook-status")?.textContent || "";
+        closeStorybookModal();
+
+        // Verify failure notification state + removal on delete
+        upsertMovieNotification(story, { status: "failed", completed: 1, total: 2, unread: true });
+        const failedLabel = document.querySelector("#notification-list")?.textContent || "";
+        removeMovieNotification(story.id);
+        const clearedAfterDelete = document.querySelectorAll("[data-movie-notification]").length === 0;
+        const notifAriaLabel = document.querySelector("#notification-button")?.getAttribute("aria-label") || "";
+        const overflowAfterNotif = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+
+        return {
+          ok: true,
+          progressVisible,
+          progressTitle,
+          onLibrary,
+          badgeCount,
+          toastVisible,
+          toastTitle,
+          toastHiddenAfterDismiss,
+          panelOpen,
+          itemCount,
+          badgeHiddenAfterOpen,
+          returnedToCreate,
+          videoVisible,
+          videoLooping,
+          captionVisibleWithoutAudio,
+          movieModalStatus,
+          failedLabel,
+          clearedAfterDelete,
+          notifAriaLabel,
+          overflowAfterNotif,
+        };
+      })()`
+    );
+    assertCheck(
+      notificationCheck.ok &&
+        notificationCheck.progressVisible &&
+        notificationCheck.progressTitle.includes("as a movie"),
+      "Movie progress card clearly shows movie generation",
+      notificationCheck.progressTitle || notificationCheck.reason
+    );
+    assertCheck(
+      notificationCheck.onLibrary &&
+        notificationCheck.toastVisible &&
+        notificationCheck.toastHiddenAfterDismiss &&
+        notificationCheck.badgeCount === "1",
+      "Completion overlay and unread badge appear while browsing another tab and dismiss cleanly",
+      `${notificationCheck.toastTitle} (badge=${notificationCheck.badgeCount})`
+    );
+    assertCheck(
+      notificationCheck.videoVisible &&
+        notificationCheck.videoLooping &&
+        notificationCheck.captionVisibleWithoutAudio &&
+        notificationCheck.movieModalStatus.includes("Animated short film mode"),
+      "Watch film opens directly into the looping motion-picture video player and keeps story text visible when unnarrated",
+      notificationCheck.movieModalStatus
+    );
+    assertCheck(
+      notificationCheck.panelOpen &&
+        notificationCheck.itemCount >= 1 &&
+        notificationCheck.badgeHiddenAfterOpen &&
+        notificationCheck.returnedToCreate &&
+        notificationCheck.failedLabel.includes("Needs attention") &&
+        notificationCheck.clearedAfterDelete &&
+        notificationCheck.notifAriaLabel.startsWith("Notifications") &&
+        notificationCheck.overflowAfterNotif <= 1,
+      `Notifications menu lists finished/failed films, clears on delete, keeps accessible label, and jumps back with zero overflow at ${viewport.width}px`,
+      `items=${notificationCheck.itemCount}, aria=${notificationCheck.notifAriaLabel}, overflow=${notificationCheck.overflowAfterNotif}px`
+    );
   } finally {
     await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
   }
