@@ -4739,34 +4739,42 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
     if (hasCurrentArt && story.illustrationsApproved !== true) {
       const missingBeforeApproval = blobs.filter((blob) => !blob).length;
       if (missingBeforeApproval > 0) {
-        if (statusEl) {
-          setStatus(
-            statusEl,
-            "Finish and approve every watercolor illustration on the device where it was painted before printing."
-          );
+        if (
+          !window.confirm(
+            `Only ${spreads.length - missingBeforeApproval} of ${spreads.length} watercolor illustrations are finished on this device. Export a text-only PDF for now?`
+          )
+        ) {
+          if (statusEl) {
+            setStatus(
+              statusEl,
+              "PDF export paused. Finish and approve every watercolor illustration before printing."
+            );
+          }
+          return;
         }
-        return;
-      }
-      if (
-        !window.confirm(
-          "Your watercolor illustrations are painted but not approved yet. Approve the artwork now so all illustrations are included in your PDF?"
-        )
-      ) {
-        if (statusEl) {
-          setStatus(
-            statusEl,
-            "PDF export paused. Review and approve the watercolor artwork above, then tap Print / Save PDF."
-          );
+      } else {
+        if (
+          !window.confirm(
+            "Your watercolor illustrations are painted but not approved yet. Approve the artwork now so all illustrations are included in your PDF?"
+          )
+        ) {
+          if (statusEl) {
+            setStatus(
+              statusEl,
+              "PDF export paused. Review and approve the watercolor artwork above, then tap Print / Save PDF."
+            );
+          }
+          return;
         }
-        return;
+        story = saveStory({ ...story, illustrationsApproved: true });
+        if (state.currentStory?.id === story.id) {
+          state.currentStory = story;
+          await renderPreviewIllustrations(story);
+        }
+        renderLibrary();
+        trackPilotEvent("storybook_illustrated");
+        includeArt = true;
       }
-      story = saveStory({ ...story, illustrationsApproved: true });
-      if (state.currentStory?.id === story.id) {
-        state.currentStory = story;
-        await renderPreviewIllustrations(story);
-      }
-      trackPilotEvent("storybook_illustrated");
-      includeArt = true;
     }
     let missingArtCount = 0;
     const dataUrls = await Promise.all(
