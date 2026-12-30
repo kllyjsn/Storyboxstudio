@@ -4772,6 +4772,9 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
           await renderPreviewIllustrations(story);
         }
         renderLibrary();
+        if (buttonEl && !buttonEl.isConnected) {
+          buttonEl = $$("[data-print-book]").find((btn) => btn.dataset.printBook === story.id) || buttonEl;
+        }
         trackPilotEvent("storybook_illustrated");
         includeArt = true;
       }
