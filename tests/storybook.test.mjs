@@ -1847,7 +1847,7 @@ test("My Stories renders playful visual covers with approved artwork and a title
   assert.match(app, /A Storybox story/);
   assert.match(app, /const coverTone = getLibraryCoverTone\(story\)/);
   assert.match(app, /hash = \(hash \* 31 \+ character\.codePointAt\(0\)\) >>> 0/);
-  assert.match(app, /story\.illustrationsApproved !== true/);
+  assert.match(app, /story\.hasIllustrations !== true/);
   assert.match(app, /getLocalIllustration\(story\.id, 0, layout\)/);
   assert.match(app, /await artwork\.decode\(\)/);
   assert.match(app, /Artwork couldn’t be opened/);
@@ -4095,8 +4095,8 @@ test("Alexis feedback fixes: focused single-concept prompt, authentic 6-7 early 
   assert.match(chapterPrompt67, /authentic early chapter-book level/);
 
   assert.match(app, /const hasCurrentArt = story\.hasIllustrations === true;/);
-  assert.match(app, /let includeArt = story\.illustrationsApproved === true && hasCurrentArt;/);
-  assert.match(app, /if \(hasCurrentArt && story\.illustrationsApproved !== true\)/);
+  assert.match(app, /let includeArt = hasCurrentArt;/);
+  assert.doesNotMatch(app, /Approve the artwork now so all illustrations are included/);
   assert.match(app, /if \(state\.illustratingStory\?\.id === story\.id\)/);
 });
 
@@ -4191,4 +4191,15 @@ test("unified Storybook card and calm Reader toolbar hide secondary clutter by d
   // Reader modal keeps primary controls clean and tucks secondary toggles into Options
   assert.match(html, /<details class="storybook-options-disclosure" id="storybook-options-disclosure">/);
   assert.doesNotMatch(html, /id="video-interest-box"/);
+
+  // Short film automatically selects every chapter with no manual scene checkboxes or length pills,
+  // while preserving previously approved films' saved cuts and giving accurate retry/quota copy;
+  // artwork is ready immediately after painting with no separate Approve artwork step
+  assert.doesNotMatch(html, /id="approve-illustrations-button"/);
+  assert.doesNotMatch(html, /id="movie-shot-list"/);
+  assert.doesNotMatch(html, /id="movie-length-controls"/);
+  assert.match(app, /if \(\(story\?\.movieApproved === true \|\| story\?\.hasMovie === true\) && Array\.isArray\(story\.movieHeroShots\)\)/);
+  assert.match(app, /return defaultMovieHeroShots\(spreads\);/);
+  assert.doesNotMatch(app, /Uncheck \$\{/);
+  assert.doesNotMatch(app, /use “Retry clip”/);
 });
