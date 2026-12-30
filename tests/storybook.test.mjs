@@ -4177,3 +4177,18 @@ test("simplified parent navigation and calm Create form hide prototype clutter",
   assert.match(html, /<details class="create-disclosure" id="create-ideas-disclosure">/);
   assert.match(html, /<details class="create-disclosure create-more-options" id="create-more-options">/);
 });
+
+test("unified Storybook card and calm Reader toolbar hide secondary clutter by default", () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+
+  assert.match(html, /<section class="unified-storybook-card" id="unified-storybook-card"/);
+  assert.match(html, /<details class="create-disclosure family-voice-disclosure" id="family-voice-disclosure">/);
+  assert.match(html, /<div class="movie-box hidden" id="movie-pilot-box">/);
+  assert.doesNotMatch(html, /Mischief 2 scene-to-scene animated bridges/);
+  assert.match(app, /const hasMovieAccess = Boolean\(\s*pilot\?\.invited \|\| pilot\?\.unlimited/);
+
+  // Reader modal keeps primary controls clean and tucks secondary toggles into Options
+  assert.match(html, /<details class="storybook-options-disclosure" id="storybook-options-disclosure">/);
+  assert.doesNotMatch(html, /id="video-interest-box"/);
+});

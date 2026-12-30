@@ -384,7 +384,7 @@ function writePendingMovieJob(storyId, spreadIndex, entry) {
   try {
     const jobs = readPendingMovieJobs();
     const key = `${storyId}:${spreadIndex}`;
-    if (entry) jobs[key] = entry;
+    if (entry) jobs[key] = { ...entry, accountOwner: entry.accountOwner ?? (state.cloudOwner || "") };
     else delete jobs[key];
     localStorage.setItem(PENDING_MOVIE_JOBS_KEY, JSON.stringify(jobs));
   } catch {}
@@ -1613,6 +1613,23 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const downloadBtn = $("#download-movie-button");
   const shareBtn = $("#share-movie-button");
   const pilot = state.moviePilot;
+  const storyDigest = story?.id ? storyContentDigest(story) : "";
+  const hasPendingMovieJob = Boolean(
+    story?.id &&
+      Object.values(readPendingMovieJobs()).some(
+        (item) =>
+          item?.storyId === story.id &&
+          item?.contentDigest === storyDigest &&
+          (!state.account || !item?.accountOwner || item.accountOwner === state.cloudOwner) &&
+          typeof item?.jobToken === "string" &&
+          Date.now() - Number(item.savedAt || 0) < 30 * 60 * 1000
+      )
+  );
+  const hasMovieAccess = Boolean(
+    pilot?.invited || pilot?.unlimited || story?.hasMovie || story?.movieApproved || hasPendingMovieJob
+  );
+  box.classList.toggle("hidden", !hasMovieAccess);
+  if (!hasMovieAccess) return;
   const busy = state.creatingMovieStory?.id === story?.id;
 
   badge.classList.remove("unlimited");
@@ -2065,6 +2082,8 @@ function renderFamilyVoicePanel(story = state.currentStory) {
   if (idleEl) idleEl.classList.toggle("hidden", isLive || hasDraft || Boolean(savedRecord));
 
   if (isLive) {
+    const familyDisclosure = $("#family-voice-disclosure");
+    if (familyDisclosure && !familyDisclosure.open) familyDisclosure.open = true;
     if (liveStateEl) {
       liveStateEl.textContent =
         recState.status === "requesting"
@@ -3505,6 +3524,7 @@ async function resumePendingMovieJobs(story) {
     (item) =>
       item?.storyId === story.id &&
       item?.contentDigest === digest &&
+      (!item?.accountOwner || item.accountOwner === state.cloudOwner) &&
       typeof item?.jobToken === "string" &&
       Date.now() - Number(item.savedAt || 0) < 30 * 60 * 1000
   );
@@ -5456,13 +5476,17 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
   const showModalMovieExport = Boolean(modalState.preferMovie && story.movieApproved === true);
   $("#storybook-download-movie")?.classList.toggle("hidden", !showModalMovieExport);
   $("#storybook-share-movie")?.classList.toggle("hidden", !showModalMovieExport);
+  const optionsDisclosure = $("#storybook-options-disclosure");
+  if (optionsDisclosure) optionsDisclosure.open = false;
   const alreadyVoted = localStorage.getItem("storybox-video-vote") === "1";
-  $("#video-interest-yes").disabled = alreadyVoted;
-  $("#video-interest-no").disabled = alreadyVoted;
-  setStatus(
-    $("#video-interest-status"),
-    alreadyVoted ? "Thanks — your free pilot vote has already been counted on this browser." : ""
-  );
+  if ($("#video-interest-yes")) $("#video-interest-yes").disabled = alreadyVoted;
+  if ($("#video-interest-no")) $("#video-interest-no").disabled = alreadyVoted;
+  if ($("#video-interest-status")) {
+    setStatus(
+      $("#video-interest-status"),
+      alreadyVoted ? "Thanks — your free pilot vote has already been counted on this browser." : ""
+    );
+  }
   setStatus(
     $("#storybook-status"),
     modalState.hasAudio
@@ -5789,27 +5813,37 @@ $("#storybook-audio").addEventListener("ended", () => {
 });
 
 async function submitVideoInterest(interested) {
-  $("#video-interest-yes").disabled = true;
-  $("#video-interest-no").disabled = true;
-  setStatus($("#video-interest-status"), "Counting your free pilot vote…", true);
+  if ($("#video-interest-yes")) $("#video-interest-yes").disabled = true;
+  if ($("#video-interest-no")) $("#video-interest-no").disabled = true;
+  if ($("#video-interest-status")) setStatus($("#video-interest-status"), "Counting your free pilot vote…", true);
   const response = await trackPilotEvent(interested ? "video_interest_yes" : "video_interest_no");
   if (!response?.ok) {
-    $("#video-interest-yes").disabled = false;
-    $("#video-interest-no").disabled = false;
-    setStatus($("#video-interest-status"), "Your vote was not counted. Please try again.");
+    if ($("#video-interest-yes")) $("#video-interest-yes").disabled = false;
+    if ($("#video-interest-no")) $("#video-interest-no").disabled = false;
+    if ($("#video-interest-status")) setStatus($("#video-interest-status"), "Your vote was not counted. Please try again.");
     return;
   }
   localStorage.setItem("storybox-video-vote", "1");
-  setStatus(
-    $("#video-interest-status"),
-    interested
-      ? "Thanks — we counted your vote for full motion-picture stories in the free pilot."
-      : "Thanks — we counted your vote that the animated storybook is enough."
-  );
+  if ($("#video-interest-status")) {
+    setStatus(
+      $("#video-interest-status"),
+      interested
+        ? "Thanks — we counted your vote for full motion-picture stories in the free pilot."
+        : "Thanks — we counted your vote that the animated storybook is enough."
+    );
+  }
 }
 
-$("#video-interest-yes").addEventListener("click", () => submitVideoInterest(true));
-$("#video-interest-no").addEventListener("click", () => submitVideoInterest(false));
+$("#video-interest-yes")?.addEventListener("click", () => submitVideoInterest(true));
+$("#video-interest-no")?.addEventListener("click", () => submitVideoInterest(false));
+$("#family-voice-disclosure")?.addEventListener("toggle", (event) => {
+  const disclosure = event.currentTarget;
+  const status = familyRecorderUi.controller?.getState?.().status || "idle";
+  const isLive = status === "requesting" || status === "recording" || status === "paused";
+  if (isLive && !disclosure.open) {
+    disclosure.open = true;
+  }
+});
 
 function clearLibraryAudioUrls() {
   libraryAudioUrls.forEach((url) => URL.revokeObjectURL(url));
