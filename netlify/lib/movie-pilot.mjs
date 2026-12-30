@@ -4,11 +4,17 @@ import { buildStorySpreads, cleanText, getOpenRouterKey, jsonResponse } from "./
 
 export const MOVIE_MODEL = process.env.MOVIE_MODEL || "google/veo-3.1-fast";
 export const MOVIE_RESOLUTION = process.env.MOVIE_RESOLUTION || "1080p";
-const ALLOWED_CLIP_DURATIONS = new Set([4, 5, 6, 8, 10]);
-const RAW_CLIP_DURATION = Number.parseInt(process.env.MOVIE_CLIP_DURATION_SECONDS || "8", 10);
+const ALLOWED_CLIP_DURATIONS = /^google\/veo/i.test(MOVIE_MODEL)
+  ? new Set([4, 6, 8])
+  : new Set([4, 5, 6, 8, 10]);
+const DEFAULT_CLIP_DURATION = /^tbc\/mischief/i.test(MOVIE_MODEL) ? 5 : 8;
+const RAW_CLIP_DURATION = Number.parseInt(
+  process.env.MOVIE_CLIP_DURATION_SECONDS || String(DEFAULT_CLIP_DURATION),
+  10
+);
 export const MOVIE_CLIP_DURATION_SECONDS = ALLOWED_CLIP_DURATIONS.has(RAW_CLIP_DURATION)
   ? RAW_CLIP_DURATION
-  : 8;
+  : DEFAULT_CLIP_DURATION;
 export const MOVIE_GENERATE_AUDIO = process.env.MOVIE_GENERATE_AUDIO !== "false";
 export const UNLIMITED_MOVIE_LENGTHS = [3, 5, 8, 10];
 export const MOVIE_PILOT_MAX_CLIPS_PER_USER =
@@ -398,7 +404,7 @@ export function buildMovieClipPrompt({
   const notes = sanitizeDirectorNotes(directorNotes);
   const direction = buildSceneDirection(spread, spreadIndex, spreads.length);
   const fidelityRules =
-    "Preserve authentic hand-painted cold-press watercolor paper grain, rich storybook lighting, and rock-solid character faces, hands, clothing, and proportions. Theatrical Studio-Ghibli-inspired calm, low-stimulation pacing for young children: natural secondary motion with zero morphing, flickering, warping, rubbery limbs, or sudden cuts. Strictly wholesome and child-safe. No text, letters, captions, logos, watermarks, or scary imagery.";
+    "Preserve authentic hand-painted cold-press watercolor paper grain, rich storybook lighting, and rock-solid character faces, hands, clothing, and proportions. Theatrical hand-painted picture-book cinema with calm, low-stimulation pacing for young children: natural secondary motion with zero morphing, flickering, warping, rubbery limbs, or sudden cuts. Strictly wholesome and child-safe. No text, letters, captions, logos, watermarks, or scary imagery.";
   if (nextSpread) {
     return [
       "Theatrical 2D hand-painted cold-press watercolor animated short-film scene transition.",

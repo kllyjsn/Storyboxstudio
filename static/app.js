@@ -3293,9 +3293,9 @@ async function pollMovieJobToCompletion(story, spreadIndex, jobToken, directorNo
         const clipBlob = await pollRes.blob();
         await saveLocalMovieClip(story.id, spreadIndex, clipBlob, {
           contentDigest: storyContentDigest(story),
-          model: pollRes.headers.get("X-Storybox-Movie-Model") || "tbc/mischief-2",
-          resolution: "768p",
-          durationSeconds: state.moviePilot?.clipDurationSeconds || 5,
+          model: pollRes.headers.get("X-Storybox-Movie-Model") || state.moviePilot?.model || "google/veo-3.1-fast",
+          resolution: state.moviePilot?.resolution || "1080p",
+          durationSeconds: state.moviePilot?.clipDurationSeconds || 8,
           bridged: Boolean(bridged),
           directorNotes: directorNotes || null,
           costUsd: pollRes.headers.get("X-Storybox-Movie-Cost-Usd") || null,
@@ -3344,7 +3344,7 @@ async function resumePendingMovieJobs(story) {
   for (const entry of entries) {
     const key = `${story.id}:${entry.spreadIndex}`;
     if (activeMoviePolls.has(key)) continue;
-    setStatus($("#movie-status"), "Resuming an in-progress Mischief 2 clip from before reload…", true);
+    setStatus($("#movie-status"), "Resuming an in-progress short-film clip from before reload…", true);
     pollMovieJobToCompletion(story, entry.spreadIndex, entry.jobToken, entry.directorNotes || "", Boolean(entry.bridged))
       .then(() => {
         if (state.currentStory?.id === story.id) {
@@ -3465,8 +3465,8 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
   setStatus(
     $("#movie-status"),
     trimmedNotes
-      ? `Re-animating ${toRun.length} hero scene${toRun.length === 1 ? "" : "s"} with your notes…`
-      : `Animating ${toRun.length} Sakuga hero scene${toRun.length === 1 ? "" : "s"} with Mischief 2…`,
+      ? `Re-animating ${toRun.length} chapter${toRun.length === 1 ? "" : "s"} with your notes…`
+      : `Animating ${toRun.length} chapter${toRun.length === 1 ? "" : "s"} in 1080p…`,
     true
   );
   await renderMoviePilotStudio(story);
@@ -4008,7 +4008,12 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
             const fitRate = sceneLen < clipDur ? Math.min(1.6, clipDur / Math.max(1, sceneLen)) : 1;
             activeVid.playbackRate = Number.isFinite(fitRate) && fitRate > 1 ? fitRate : 1;
             activeVid.currentTime = 0;
-            activeVid.play().catch(() => {});
+            activeVid.play().catch(() => {
+              if (!activeVid.muted) {
+                activeVid.muted = true;
+                activeVid.play().catch(() => {});
+              }
+            });
           }
         }
 
@@ -4947,7 +4952,12 @@ function scheduleNoAudioBridge() {
   if (!modalState.movieUrls?.[idx]) return;
   if (modalState.bridgeStartedForIndex === idx) return;
   const stepMs = Number(modalState.autoAdvanceStepMs) || 10000;
-  const bridgeMs = (state.moviePilot?.clipDurationSeconds || 8) * 1000;
+  const video = $("#storybook-video");
+  const clipSec =
+    video && Number.isFinite(video.duration) && video.duration > 0.5
+      ? video.duration
+      : state.moviePilot?.clipDurationSeconds || 8;
+  const bridgeMs = clipSec * 1000;
   const delayMs = Math.max(0, stepMs - bridgeMs);
   modalBridgeTimer = window.setTimeout(() => {
     if (modalState && modalState.playing && modalState.index === idx && modalState.bridgeStartedForIndex !== idx) {
