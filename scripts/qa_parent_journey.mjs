@@ -539,7 +539,8 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
         await openStorybookModal(story, 0, null, { preferMovie: true });
         await new Promise((r) => setTimeout(r, 150));
         const videoVisible = !document.querySelector("#storybook-video")?.classList.contains("hidden");
-        const captionHiddenInMovie = document.querySelector("#storybook-caption")?.classList.contains("hidden");
+        const videoLooping = Boolean(document.querySelector("#storybook-video")?.loop);
+        const captionVisibleWithoutAudio = !document.querySelector("#storybook-caption")?.classList.contains("hidden");
         const movieModalStatus = document.querySelector("#storybook-status")?.textContent || "";
         closeStorybookModal();
 
@@ -565,7 +566,8 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
           badgeHiddenAfterOpen,
           returnedToCreate,
           videoVisible,
-          captionHiddenInMovie,
+          videoLooping,
+          captionVisibleWithoutAudio,
           movieModalStatus,
           failedLabel,
           clearedAfterDelete,
@@ -591,9 +593,10 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
     );
     assertCheck(
       notificationCheck.videoVisible &&
-        notificationCheck.captionHiddenInMovie &&
+        notificationCheck.videoLooping &&
+        notificationCheck.captionVisibleWithoutAudio &&
         notificationCheck.movieModalStatus.includes("Animated short film mode"),
-      "Watch film opens directly into the motion-picture video player with read-along text hidden",
+      "Watch film opens directly into the looping motion-picture video player and keeps story text visible when unnarrated",
       notificationCheck.movieModalStatus
     );
     assertCheck(

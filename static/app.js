@@ -1716,7 +1716,9 @@ async function renderPreviewIllustrations(story) {
     const tile = document.createElement("button");
     tile.type = "button";
     tile.setAttribute("aria-label", `Open book from scene ${index + 1}`);
-    tile.addEventListener("click", () => openStorybookModal(state.currentStory || story, index, tile));
+    tile.addEventListener("click", () =>
+      openStorybookModal(state.currentStory || story, index, tile, { preferMovie: false })
+    );
     tile.className = "illustration-thumb";
     const img = document.createElement("img");
     img.src = url;
@@ -5364,7 +5366,7 @@ function activateModalBridgeVideo(clamped) {
   const fallback = $("#storybook-fallback");
   if (!movieUrl || !video) return;
   modalState.bridgeStartedForIndex = clamped;
-  video.loop = false;
+  video.loop = Boolean(modalState.preferMovie);
   if (cinemaScorePreferred) {
     video.muted = false;
     video.volume = modalState.hasAudio ? 0.16 : 0.36;
@@ -5693,8 +5695,9 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
     });
   });
 
-  $("#storybook-caption").classList.toggle("hidden", Boolean(modalState.preferMovie));
-  $("#toggle-captions").textContent = modalState.preferMovie ? "Show text" : "Hide text";
+  const hideCaptionInMovie = Boolean(modalState.preferMovie && modalState.hasAudio);
+  $("#storybook-caption").classList.toggle("hidden", hideCaptionInMovie);
+  $("#toggle-captions").textContent = hideCaptionInMovie ? "Show text" : "Hide text";
   setStorybookWonderOpen(false);
   const readAlongBtn = $("#storybook-toggle-read-along");
   if (readAlongBtn) {
