@@ -532,6 +532,13 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
         document.querySelector("[data-movie-notification]")?.click();
         await new Promise((r) => setTimeout(r, 80));
         const returnedToCreate = document.querySelector('.view[data-view="create"]')?.classList.contains("active");
+
+        // Verify failure notification state + removal on delete
+        upsertMovieNotification(story, { status: "failed", completed: 1, total: 2, unread: true });
+        const failedLabel = document.querySelector("#notification-list")?.textContent || "";
+        removeMovieNotification(story.id);
+        const clearedAfterDelete = document.querySelectorAll("[data-movie-notification]").length === 0;
+        const notifAriaLabel = document.querySelector("#notification-button")?.getAttribute("aria-label") || "";
         const overflowAfterNotif = document.documentElement.scrollWidth - document.documentElement.clientWidth;
 
         return {
@@ -547,6 +554,9 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
           itemCount,
           badgeHiddenAfterOpen,
           returnedToCreate,
+          failedLabel,
+          clearedAfterDelete,
+          notifAriaLabel,
           overflowAfterNotif,
         };
       })()`
@@ -571,9 +581,12 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
         notificationCheck.itemCount >= 1 &&
         notificationCheck.badgeHiddenAfterOpen &&
         notificationCheck.returnedToCreate &&
+        notificationCheck.failedLabel.includes("Needs attention") &&
+        notificationCheck.clearedAfterDelete &&
+        notificationCheck.notifAriaLabel.startsWith("Notifications") &&
         notificationCheck.overflowAfterNotif <= 1,
-      `Notifications menu lists finished film, clears badge, jumps back to story with zero overflow at ${viewport.width}px`,
-      `items=${notificationCheck.itemCount}, overflow=${notificationCheck.overflowAfterNotif}px`
+      `Notifications menu lists finished/failed films, clears on delete, keeps accessible label, and jumps back with zero overflow at ${viewport.width}px`,
+      `items=${notificationCheck.itemCount}, aria=${notificationCheck.notifAriaLabel}, overflow=${notificationCheck.overflowAfterNotif}px`
     );
   } finally {
     await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
