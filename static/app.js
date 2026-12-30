@@ -498,19 +498,9 @@ function defaultMovieHeroShots(spreads) {
       bestByChapter.set(ch, { index, score });
     }
   });
-  const chosen = [...bestByChapter.values()]
+  return [...bestByChapter.values()]
     .map((item) => item.index)
     .sort((a, b) => a - b);
-  const maxDefault = state.moviePilot?.unlimited
-    ? spreads.length
-    : Math.max(
-        1,
-        typeof state.moviePilot?.remainingClips === "number" && state.moviePilot.remainingClips > 0
-          ? state.moviePilot.remainingClips
-          : state.moviePilot?.maxClips || 4
-      );
-  const targetCount = Math.max(1, Math.min(spreads.length, maxDefault, Math.round(spreads.length * 0.4)));
-  return chosen.slice(0, targetCount);
 }
 
 const SUPPORTED_MOVIE_LENGTHS = [3, 5, 8, 10];
@@ -523,35 +513,7 @@ function getStoryMovieTargetMinutes(story) {
   return 5;
 }
 
-function heroShotsForMovieLength(spreads, minutes) {
-  if (!Array.isArray(spreads) || !spreads.length) return [];
-  const targets = { 3: 3, 5: 4, 8: 6, 10: 8 };
-  const desired = Math.max(1, Math.min(spreads.length, targets[minutes] || 4));
-  if (desired >= spreads.length) return spreads.map((_, index) => index);
-  const picked = [];
-  const used = new Set();
-  const seenChapters = new Set();
-  spreads.forEach((spread, index) => {
-    const ch = typeof spread?.chapterIndex === "number" ? spread.chapterIndex : index;
-    if (!seenChapters.has(ch) && picked.length < desired) {
-      seenChapters.add(ch);
-      picked.push(index);
-      used.add(index);
-    }
-  });
-  for (let idx = 0; idx < spreads.length && picked.length < desired; idx += 1) {
-    if (!used.has(idx)) {
-      picked.push(idx);
-      used.add(idx);
-    }
-  }
-  return picked.sort((a, b) => a - b);
-}
-
-function getStoryMovieShots(story, spreads) {
-  if (Array.isArray(story?.movieHeroShots)) {
-    return story.movieHeroShots.filter((idx) => Number.isInteger(idx) && idx >= 0 && idx < spreads.length);
-  }
+function getStoryMovieShots(_story, spreads) {
   return defaultMovieHeroShots(spreads);
 }
 
@@ -1603,9 +1565,6 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const box = $("#movie-pilot-box");
   if (!box) return;
   const badge = $("#movie-pilot-badge");
-  const lengthControls = $("#movie-length-controls");
-  const lengthPills = $("#movie-length-pills");
-  const shotList = $("#movie-shot-list");
   const signinLink = $("#movie-signin-link");
   const createBtn = $("#create-movie-button");
   const approveBtn = $("#approve-movie-button");
@@ -1650,12 +1609,8 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   signinLink.classList.toggle("hidden", !needsSignIn);
 
   if (!story || !story.approved || story.illustrationsApproved !== true) {
-    if (lengthControls) lengthControls.classList.add("hidden");
-    if (lengthPills) lengthPills.innerHTML = "";
-    shotList.classList.add("hidden");
-    shotList.innerHTML = "";
     createBtn.disabled = true;
-    createBtn.textContent = "Create pilot movie";
+    createBtn.textContent = "Create short film";
     approveBtn.classList.add("hidden");
     watchBtn.classList.add("hidden");
     if (downloadBtn) downloadBtn.classList.add("hidden");
@@ -1663,7 +1618,7 @@ async function renderMoviePilotStudio(story = state.currentStory) {
     if (story?.approved && !story.illustrationsApproved) {
       setStatus(
         $("#movie-status"),
-        "Approve the watercolor storybook artwork above first to review your movie shot list."
+        "Approve the storybook artwork above first to create your short film."
       );
     } else {
       setStatus($("#movie-status"), "");
@@ -1673,140 +1628,10 @@ async function renderMoviePilotStudio(story = state.currentStory) {
 
   const { spreads } = getStoryDisplaySpreads(story);
   const heroShots = getStoryMovieShots(story, spreads);
-  const heroSet = new Set(heroShots);
   const savedClipRecords = await getStoryMovieClipRecords(story.id, spreads.length, storyContentDigest(story));
   const savedClips = savedClipRecords.map((rec) => rec?.blob || null);
   if (state.currentStory?.id !== story.id) return;
   resumePendingMovieJobs(story).catch(() => {});
-
-  const allowedLengths =
-    pilot?.unlimited && Array.isArray(pilot.allowedMovieLengths) && pilot.allowedMovieLengths.length
-      ? pilot.allowedMovieLengths
-      : [];
-  const activeMinutes = getStoryMovieTargetMinutes(story);
-  if (lengthControls && lengthPills) {
-    lengthControls.classList.toggle("hidden", allowedLengths.length === 0);
-    lengthPills.innerHTML = "";
-    if (allowedLengths.length > 0) {
-      allowedLengths.forEach((minutes) => {
-        const pillBtn = document.createElement("button");
-        pillBtn.type = "button";
-        pillBtn.className = `movie-length-pill${activeMinutes === minutes ? " active" : ""}`;
-        pillBtn.textContent = `${minutes} min`;
-        pillBtn.disabled = busy;
-        pillBtn.setAttribute("aria-pressed", String(activeMinutes === minutes));
-        pillBtn.addEventListener("click", () => {
-          const nextShots = heroShotsForMovieLength(spreads, minutes);
-          const updated = saveStory({
-            ...state.currentStory,
-            movieTargetMinutes: minutes,
-            movieHeroShots: nextShots,
-            movieApproved: false,
-          });
-          state.currentStory = updated;
-          renderMoviePilotStudio(updated).catch(() => {});
-        });
-        lengthPills.append(pillBtn);
-      });
-      const allBtn = document.createElement("button");
-      allBtn.type = "button";
-      allBtn.className = `movie-length-pill${heroShots.length === spreads.length ? " active" : ""}`;
-      allBtn.textContent = `All ${spreads.length} scenes`;
-      allBtn.disabled = busy;
-      allBtn.setAttribute("aria-pressed", String(heroShots.length === spreads.length));
-      allBtn.addEventListener("click", () => {
-        const allShots = spreads.map((_, idx) => idx);
-        const updated = saveStory({
-          ...state.currentStory,
-          movieHeroShots: allShots,
-          movieApproved: false,
-        });
-        state.currentStory = updated;
-        renderMoviePilotStudio(updated).catch(() => {});
-      });
-      lengthPills.append(allBtn);
-    }
-  }
-
-  shotList.innerHTML = "";
-  spreads.forEach((spread, index) => {
-    const isHero = heroSet.has(index);
-    const hasClip = Boolean(savedClips[index]);
-    const liveState = state.movieShotStates.get(`${story.id}:${index}`);
-    const row = document.createElement("div");
-    row.className = "movie-shot-item";
-
-    const label = document.createElement("label");
-    label.className = "movie-shot-toggle";
-    const checkbox = document.createElement("input");
-    checkbox.type = "checkbox";
-    checkbox.checked = isHero;
-    checkbox.disabled = busy;
-    checkbox.addEventListener("change", () => {
-      const next = new Set(getStoryMovieShots(state.currentStory, spreads));
-      if (checkbox.checked) next.add(index);
-      else next.delete(index);
-      const updated = [...next].sort((a, b) => a - b);
-      state.currentStory = saveStory({
-        ...state.currentStory,
-        movieHeroShots: updated,
-        movieApproved: false,
-      });
-      renderMoviePilotStudio(state.currentStory).catch(() => {});
-    });
-    const text = document.createElement("span");
-    text.textContent = `${index + 1}. Ch. ${spread.chapterIndex + 1} · ${spread.chapterTitle}`;
-    label.append(checkbox, text);
-
-    const meta = document.createElement("div");
-    meta.className = "movie-shot-meta";
-    const pill = document.createElement("span");
-    if (liveState?.status === "pending") {
-      pill.className = "movie-shot-pill";
-      pill.textContent = "Animating with Mischief 2…";
-    } else if (liveState?.status === "failed") {
-      pill.className = "movie-shot-pill error";
-      pill.textContent = "Clip failed";
-    } else if (hasClip) {
-      pill.className = "movie-shot-pill ready";
-      pill.textContent =
-        savedClipRecords[index]?.bridged === true
-          ? "Scene bridge ready"
-          : index < spreads.length - 1
-            ? "Animated clip ready"
-            : "Closing clip ready";
-    } else if (isHero) {
-      pill.className = "movie-shot-pill";
-      pill.textContent =
-        index < spreads.length - 1
-          ? `Scene bridge · ${pilot?.clipDurationSeconds || 5}s`
-          : `Closing clip · ${pilot?.clipDurationSeconds || 5}s`;
-    } else {
-      pill.className = "movie-shot-pill pan";
-      pill.textContent = "Watercolor pan";
-    }
-    meta.append(pill);
-
-    if (liveState?.status === "failed" && !busy && state.account && pilot?.eligible) {
-      const retryBtn = document.createElement("button");
-      retryBtn.type = "button";
-      retryBtn.className = "text-button";
-      retryBtn.textContent = "Retry clip";
-      retryBtn.addEventListener("click", () => {
-        const selectedTarget = $("#movie-revision-target")?.value || "all";
-        const targetMatchesScene = selectedTarget === "all" || Number(selectedTarget) === index;
-        const editedNotes = targetMatchesScene ? ($("#movie-revision-notes")?.value || "").trim() : "";
-        runMovieClipBatch(state.currentStory, [index], {
-          directorNotes: editedNotes || liveState?.directorNotes || "",
-        }).catch(() => {});
-      });
-      meta.append(retryBtn);
-    }
-
-    row.append(label, meta);
-    shotList.append(row);
-  });
-  shotList.classList.remove("hidden");
 
   const readyHeroCount = heroShots.filter((idx) => Boolean(savedClips[idx])).length;
   const allHeroReady = heroShots.length > 0 && readyHeroCount === heroShots.length;
@@ -1821,12 +1646,12 @@ async function renderMoviePilotStudio(story = state.currentStory) {
 
   createBtn.disabled = !canGenerate;
   createBtn.textContent = busy
-    ? "Animating hero scenes…"
+    ? "Animating chapters…"
     : readyHeroCount > 0 && !allHeroReady
-      ? `Animate remaining ${heroShots.length - readyHeroCount} clip${heroShots.length - readyHeroCount === 1 ? "" : "s"}`
+      ? `Animate remaining ${heroShots.length - readyHeroCount} chapter${heroShots.length - readyHeroCount === 1 ? "" : "s"}`
       : allHeroReady
-        ? "Re-animate selected clips"
-        : `Create pilot movie (${heroShots.length} clip${heroShots.length === 1 ? "" : "s"})`;
+        ? "Re-animate short film"
+        : `Create short film (${heroShots.length} chapter${heroShots.length === 1 ? "" : "s"})`;
 
   approveBtn.classList.toggle("hidden", !allHeroReady || story.movieApproved === true || busy);
   watchBtn.classList.toggle("hidden", !allHeroReady || busy);
@@ -1835,17 +1660,16 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   if (downloadBtn) {
     downloadBtn.classList.toggle("hidden", !allHeroReady || story.movieApproved !== true || busy);
     downloadBtn.disabled = !canExport || (activeMovieExport && activeMovieExportButton !== downloadBtn);
-    if (!activeMovieExport) downloadBtn.textContent = "Download movie";
+    if (!activeMovieExport) downloadBtn.textContent = "Download film";
   }
   if (shareBtn) {
     shareBtn.classList.toggle("hidden", !allHeroReady || story.movieApproved !== true || busy);
     shareBtn.disabled = !canExport || (activeMovieExport && activeMovieExportButton !== shareBtn);
     if (!activeMovieExport) {
-      shareBtn.textContent = cachedMovieReady ? "Tap to share movie" : "Share movie";
+      shareBtn.textContent = cachedMovieReady ? "Tap to share film" : "Share film";
     }
   }
-  const lengthLabel = allowedLengths.length > 0 || story.movieTargetMinutes ? `${activeMinutes}-min ` : "";
-  watchBtn.textContent = story.movieApproved === true ? `Watch ${lengthLabel}movie` : `Preview ${lengthLabel}movie`;
+  watchBtn.textContent = story.movieApproved === true ? "Watch film" : "Preview film";
 
   const revisionBox = $("#movie-revision-box");
   const revisionNotes = $("#movie-revision-notes");
