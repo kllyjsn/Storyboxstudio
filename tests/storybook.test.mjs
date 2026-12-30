@@ -4147,3 +4147,33 @@ test("Story Quality Eval rubric catches multi-hobby mashups and preschool tone i
   const focusedEval = evaluateStoryQuality(focusedStory, fixture67);
   assert.equal(focusedEval.pass, true);
 });
+
+test("simplified parent navigation and calm Create form hide prototype clutter", () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const navMatch = html.match(/<nav aria-label="Main navigation">([\s\S]*?)<\/nav>/);
+  assert.ok(navMatch, "Main navigation should exist");
+  const navHtml = navMatch[1];
+
+  // 3 visible parent tabs (Create, My stories, Learn) + hidden admin Studio
+  assert.match(navHtml, /data-view-link="create"/);
+  assert.match(navHtml, /data-view-link="library"/);
+  assert.match(navHtml, /data-view-link="learn"/);
+  assert.doesNotMatch(navHtml, /data-view-link="shop"/);
+  assert.doesNotMatch(navHtml, /data-view-link="safety"/);
+  assert.doesNotMatch(navHtml, /data-view-link="characters"/);
+
+  // Secondary destinations live in footer
+  const footerMatch = html.match(/<footer>([\s\S]*?)<\/footer>/);
+  assert.ok(footerMatch, "Footer should exist");
+  assert.match(footerMatch[1], /data-view-link="safety"/);
+  assert.match(footerMatch[1], /data-view-link="characters"/);
+
+  // Outdated "in development" showcase and academic Create labels are removed
+  assert.doesNotMatch(html, /class="watercolor-showcase"/);
+  assert.doesNotMatch(html, /live per-story illustrations and printable books are in development/i);
+  assert.doesNotMatch(html, /Swiss Waldkindergarten/);
+
+  // Optional Create helpers live in calm disclosures
+  assert.match(html, /<details class="create-disclosure" id="create-ideas-disclosure">/);
+  assert.match(html, /<details class="create-disclosure create-more-options" id="create-more-options">/);
+});

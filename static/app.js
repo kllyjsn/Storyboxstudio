@@ -848,9 +848,13 @@ function applyFirstStorySpark(sparkName) {
   $$("[data-story-spark]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.storySpark === sparkName));
   });
+  const ideasDisclosure = $("#create-ideas-disclosure");
+  if (ideasDisclosure) ideasDisclosure.open = false;
+  const moreOptions = $("#create-more-options");
+  if (moreOptions && (spark.characters || spark.lesson)) moreOptions.open = true;
   setStatus(
     $("#form-status"),
-    `${spark.label || "Starting point"} spark ready. Add a nickname if you want, review the details, then confirm you are the parent or guardian.`
+    `${spark.label || "Starting point"} idea ready. Add a nickname if you want, review the details, then confirm you are the parent or guardian.`
   );
   trackPilotEvent("onboarding_recipe_used");
   $("#nickname").focus();
@@ -1092,6 +1096,17 @@ function preferencePayload(form = new FormData($("#story-form"))) {
   };
 }
 
+function syncCreateMoreOptionsDisclosure() {
+  const moreOptions = $("#create-more-options");
+  if (!moreOptions) return;
+  const hasOptionalValues = Boolean(
+    state.selectedCharacterIds.size > 0 ||
+    String($("#characters")?.value || "").trim() ||
+    String($("#lesson")?.value || "").trim()
+  );
+  if (hasOptionalValues) moreOptions.open = true;
+}
+
 function applyPreferences(preferences) {
   if (!preferences) return;
   $("#nickname").value = preferences.nickname || "";
@@ -1104,6 +1119,7 @@ function applyPreferences(preferences) {
   if (mood) mood.checked = true;
   if (minutes) minutes.checked = true;
   state.preferences = preferences;
+  syncCreateMoreOptionsDisclosure();
   $("#saved-preferences-panel").hidden = false;
 }
 
@@ -8262,6 +8278,7 @@ function renderCharacterStage() {
       state.selectedCharacterIds.add(character.id);
       renderCharacterStage();
       await renderCreateCastPicker();
+      syncCreateMoreOptionsDisclosure();
       showView("create");
       setStatus(
         $("#form-status"),
@@ -8424,6 +8441,7 @@ async function renderCharactersGallery() {
       }
       state.selectedCharacterIds.add(character.id);
       await renderCreateCastPicker();
+      syncCreateMoreOptionsDisclosure();
       showView("create");
       setStatus(
         $("#form-status"),
@@ -8753,7 +8771,14 @@ function closeStoryCircle({ restoreFocus = true } = {}) {
   $("#story-form")?.classList.remove("story-circle-active");
   $("#story-circle-panel")?.classList.add("hidden");
   $("#story-circle-launcher")?.classList.remove("hidden");
-  if (restoreFocus) $("#open-story-circle-btn")?.focus();
+  if (restoreFocus) {
+    const ideasDisclosure = $("#create-ideas-disclosure");
+    if (ideasDisclosure && !ideasDisclosure.open) {
+      ideasDisclosure.querySelector("summary")?.focus();
+    } else {
+      $("#open-story-circle-btn")?.focus();
+    }
+  }
 }
 
 function openStoryCircle() {
@@ -8772,6 +8797,8 @@ function openStoryCircle() {
   $(".workspace")?.classList.add("story-circle-active");
   $("#story-form")?.classList.add("story-circle-active");
   $("#story-circle-launcher")?.classList.add("hidden");
+  const ideasDisclosure = $("#create-ideas-disclosure");
+  if (ideasDisclosure) ideasDisclosure.open = false;
   $("#story-circle-panel")?.classList.remove("hidden");
   const speakBtn = $("#story-circle-speak-btn");
   if (speakBtn) {
@@ -9094,6 +9121,8 @@ async function applyStoryCircleToForm() {
 
   await renderCreateCastPicker();
   renderCharacterStage();
+  const moreOptions = $("#create-more-options");
+  if (moreOptions) moreOptions.open = true;
   trackPilotEvent("story_circle_completed");
   closeStoryCircle({ restoreFocus: false });
   setStatus(
