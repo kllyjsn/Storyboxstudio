@@ -352,90 +352,100 @@
               </form>
               <p class="status" id="story-feedback-status" role="status" aria-live="polite" tabindex="-1"></p>
             </section>
-            <div class="narration-box">
-              <div>
-                <h3>Choose a narrator</h3>
-                <p>After approval, listen right here or download the WAV for offline listening.</p>
-              </div>
-              <select id="voice-select" aria-label="Narrator voice"></select>
-              <button type="button" class="secondary-button" id="narrate-button" disabled>Create audio</button>
-              <div class="voice-toggle hidden" id="preview-voice-toggle" role="group" aria-label="Choose story voice">
-                <button type="button" class="voice-toggle-btn" id="preview-voice-ai" data-preview-voice="ai" aria-pressed="true">AI narrator</button>
-                <button type="button" class="voice-toggle-btn" id="preview-voice-family" data-preview-voice="family" aria-pressed="false">Family voice</button>
-              </div>
-              <div class="status" id="audio-status" role="status" aria-live="polite"></div>
-              <div class="audio-result hidden" id="audio-result">
-                <audio id="audio-player" controls aria-label="Story narration"></audio>
-                <a id="download-audio-button" class="secondary-button button-link" download>Download WAV</a>
-              </div>
-              <section class="family-voice-box" id="family-voice-box" aria-labelledby="family-voice-heading">
-                <div class="family-voice-header">
-                  <div>
-                    <h4 id="family-voice-heading">Read aloud in your own voice</h4>
-                    <p>Record a parent or grandparent reading this approved story. Saved privately on this device—never uploaded or shared.</p>
-                  </div>
-                  <span class="family-voice-pill">Private · On-device</span>
+            <section class="unified-storybook-card" id="unified-storybook-card" aria-labelledby="unified-storybook-heading">
+              <div class="unified-storybook-section storybook-box">
+                <div>
+                  <h3 id="unified-storybook-heading">Your storybook</h3>
+                  <p>Illustrate the chapters, open the interactive book, or export a printable PDF.</p>
                 </div>
-                <p class="family-voice-unsupported hidden" id="family-voice-unsupported" role="status">Voice recording isn’t supported in this browser. You can still use AI narration or open Storybox in Chrome, Safari, or Edge.</p>
-                <div class="family-voice-controls" id="family-voice-controls">
-                  <label class="family-voice-label-field" for="family-voice-reader">
-                    <span>Who’s reading? <small>Optional</small></span>
-                    <input id="family-voice-reader" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Mom, Dad, Grandma">
-                  </label>
-                  <div class="family-voice-idle-actions" id="family-voice-idle-actions">
-                    <button type="button" class="secondary-button compact" id="family-voice-record-btn" disabled>Record family voice</button>
-                  </div>
-                  <div class="family-voice-live hidden" id="family-voice-live">
-                    <div class="family-voice-live-meter">
-                      <span class="family-voice-dot" id="family-voice-dot" aria-hidden="true"></span>
-                      <span class="family-voice-live-state" id="family-voice-live-state">Recording</span>
-                      <span class="family-voice-timer" id="family-voice-timer" aria-live="off">0:00</span>
-                    </div>
-                    <div class="family-voice-live-actions">
-                      <button type="button" class="secondary-button compact" id="family-voice-pause-btn">Pause</button>
-                      <button type="button" class="primary-button compact" id="family-voice-stop-btn">Stop &amp; preview</button>
-                      <button type="button" class="text-button" id="family-voice-cancel-btn">Cancel</button>
-                    </div>
-                  </div>
-                  <div class="family-voice-draft hidden" id="family-voice-draft">
-                    <p class="family-voice-draft-note" id="family-voice-draft-note">Listen back before saving this private recording on your device.</p>
-                    <audio id="family-voice-draft-player" controls aria-label="Preview recorded family voice"></audio>
-                    <div class="family-voice-draft-actions">
-                      <button type="button" class="primary-button compact" id="family-voice-save-btn">Save family voice</button>
-                      <button type="button" class="secondary-button compact" id="family-voice-rerecord-btn">Re-record</button>
-                      <button type="button" class="text-button" id="family-voice-discard-btn">Discard take</button>
-                    </div>
-                  </div>
-                  <div class="family-voice-saved hidden" id="family-voice-saved">
-                    <span class="family-voice-saved-meta" id="family-voice-saved-meta">Family voice saved on this device</span>
-                    <div class="family-voice-saved-actions">
-                      <button type="button" class="secondary-button compact" id="family-voice-replace-btn">Re-record</button>
-                      <button type="button" class="text-button danger" id="family-voice-delete-btn">Delete recording</button>
-                    </div>
-                  </div>
+                <div class="storybook-box-actions">
+                  <button type="button" class="secondary-button" id="illustrate-button" disabled>Illustrate storybook</button>
+                  <button type="button" class="secondary-button hidden" id="approve-illustrations-button">Approve artwork</button>
+                  <button type="button" class="primary-button compact hidden" id="watch-storybook-button">Open book</button>
+                  <button type="button" class="secondary-button compact hidden" id="print-book-button">Print / PDF</button>
                 </div>
-                <div class="status" id="family-voice-status" role="status" aria-live="polite"></div>
-              </section>
-            </div>
-            <div class="storybook-box">
-              <div>
-                <h3>Animated storybook</h3>
-                <p>Paint 2–3 watercolor scenes per chapter (up to 12 spreads) with consistent characters and gentle motion synced to narration.</p>
+                <div class="status" id="illustration-status" role="status" aria-live="polite"></div>
+                <div class="illustration-strip hidden" id="illustration-strip" aria-label="Chapter illustrations"></div>
               </div>
-              <div class="storybook-box-actions">
-                <button type="button" class="secondary-button" id="illustrate-button" disabled>Illustrate storybook</button>
-                <button type="button" class="secondary-button hidden" id="approve-illustrations-button">Approve storybook artwork</button>
-                <button type="button" class="primary-button compact hidden" id="watch-storybook-button">Watch storybook</button>
-                <button type="button" class="secondary-button compact hidden" id="print-book-button">Print / PDF book</button>
+
+              <div class="unified-storybook-section narration-box">
+                <div>
+                  <h3>Listen</h3>
+                  <p>Choose a narrator to listen here or save the audio file.</p>
+                </div>
+                <div class="narration-inline-controls">
+                  <select id="voice-select" aria-label="Narrator voice"></select>
+                  <button type="button" class="secondary-button compact" id="narrate-button" disabled>Create audio</button>
+                </div>
+                <div class="voice-toggle hidden" id="preview-voice-toggle" role="group" aria-label="Choose story voice">
+                  <button type="button" class="voice-toggle-btn" id="preview-voice-ai" data-preview-voice="ai" aria-pressed="true">AI narrator</button>
+                  <button type="button" class="voice-toggle-btn" id="preview-voice-family" data-preview-voice="family" aria-pressed="false">Family voice</button>
+                </div>
+                <div class="status" id="audio-status" role="status" aria-live="polite"></div>
+                <div class="audio-result hidden" id="audio-result">
+                  <audio id="audio-player" controls aria-label="Story narration"></audio>
+                  <a id="download-audio-button" class="secondary-button button-link" download>Download WAV</a>
+                </div>
+                <details class="create-disclosure family-voice-disclosure" id="family-voice-disclosure">
+                  <summary>Record in your own voice <span>Private on this device</span></summary>
+                  <div class="create-disclosure-body">
+                    <section class="family-voice-box" id="family-voice-box" aria-labelledby="family-voice-heading">
+                      <div class="family-voice-header">
+                        <div>
+                          <h4 id="family-voice-heading">Read aloud in your own voice</h4>
+                          <p>Record a parent or grandparent reading this approved story. Saved privately on this device—never uploaded or shared.</p>
+                        </div>
+                        <span class="family-voice-pill">Private · On-device</span>
+                      </div>
+                      <p class="family-voice-unsupported hidden" id="family-voice-unsupported" role="status">Voice recording isn’t supported in this browser. You can still use AI narration or open Storybox in Chrome, Safari, or Edge.</p>
+                      <div class="family-voice-controls" id="family-voice-controls">
+                        <label class="family-voice-label-field" for="family-voice-reader">
+                          <span>Who’s reading? <small>Optional</small></span>
+                          <input id="family-voice-reader" type="text" maxlength="40" autocomplete="off" placeholder="e.g. Mom, Dad, Grandma">
+                        </label>
+                        <div class="family-voice-idle-actions" id="family-voice-idle-actions">
+                          <button type="button" class="secondary-button compact" id="family-voice-record-btn" disabled>Record family voice</button>
+                        </div>
+                        <div class="family-voice-live hidden" id="family-voice-live">
+                          <div class="family-voice-live-meter">
+                            <span class="family-voice-dot" id="family-voice-dot" aria-hidden="true"></span>
+                            <span class="family-voice-live-state" id="family-voice-live-state">Recording</span>
+                            <span class="family-voice-timer" id="family-voice-timer" aria-live="off">0:00</span>
+                          </div>
+                          <div class="family-voice-live-actions">
+                            <button type="button" class="secondary-button compact" id="family-voice-pause-btn">Pause</button>
+                            <button type="button" class="primary-button compact" id="family-voice-stop-btn">Stop &amp; preview</button>
+                            <button type="button" class="text-button" id="family-voice-cancel-btn">Cancel</button>
+                          </div>
+                        </div>
+                        <div class="family-voice-draft hidden" id="family-voice-draft">
+                          <p class="family-voice-draft-note" id="family-voice-draft-note">Listen back before saving this private recording on your device.</p>
+                          <audio id="family-voice-draft-player" controls aria-label="Preview recorded family voice"></audio>
+                          <div class="family-voice-draft-actions">
+                            <button type="button" class="primary-button compact" id="family-voice-save-btn">Save family voice</button>
+                            <button type="button" class="secondary-button compact" id="family-voice-rerecord-btn">Re-record</button>
+                            <button type="button" class="text-button" id="family-voice-discard-btn">Discard take</button>
+                          </div>
+                        </div>
+                        <div class="family-voice-saved hidden" id="family-voice-saved">
+                          <span class="family-voice-saved-meta" id="family-voice-saved-meta">Family voice saved on this device</span>
+                          <div class="family-voice-saved-actions">
+                            <button type="button" class="secondary-button compact" id="family-voice-replace-btn">Re-record</button>
+                            <button type="button" class="text-button danger" id="family-voice-delete-btn">Delete recording</button>
+                          </div>
+                        </div>
+                      </div>
+                      <div class="status" id="family-voice-status" role="status" aria-live="polite"></div>
+                    </section>
+                  </div>
+                </details>
               </div>
-              <div class="status" id="illustration-status" role="status" aria-live="polite"></div>
-              <div class="illustration-strip hidden" id="illustration-strip" aria-label="Chapter illustrations"></div>
-            </div>
-            <div class="movie-box" id="movie-pilot-box">
+            </section>
+            <div class="movie-box hidden" id="movie-pilot-box">
               <div class="movie-box-header">
                 <div>
-                  <h3>Hybrid watercolor movie <span class="movie-badge" id="movie-pilot-badge">Free invite-only pilot</span></h3>
-                  <p id="movie-pilot-lede">Turn your story into a non-looping watercolor film: multi-shot camera coverage per scene, 5-second Mischief 2 scene-to-scene animated bridges, watercolor-wash transitions, atmospheric particles, title &amp; end credits, and a gentle Cinema Audio score under narration.</p>
+                  <h3>Animated short film <span class="movie-badge" id="movie-pilot-badge">Invite-only pilot</span></h3>
+                  <p id="movie-pilot-lede">Turn your approved watercolor storybook into an animated short film with gentle camera motion and music.</p>
                 </div>
               </div>
               <div class="movie-length-controls hidden" id="movie-length-controls" role="group" aria-label="Unlimited movie length options">
@@ -898,17 +908,22 @@
           <button type="button" class="secondary-button compact" id="storybook-prev">Previous</button>
           <button type="button" class="primary-button compact" id="storybook-play">Play</button>
           <button type="button" class="secondary-button compact" id="storybook-next">Next</button>
-          <button type="button" class="text-button" id="toggle-captions">Hide text</button>
-          <button type="button" class="text-button" id="storybook-toggle-read-along" aria-pressed="true">Read-Along: On</button>
-          <button type="button" class="text-button wonder-toggle-btn" id="storybook-toggle-wonder" aria-expanded="false" aria-controls="storybook-wonder-drawer">Pause &amp; Wonder</button>
-          <button type="button" class="text-button" id="storybook-print-book">Print / PDF</button>
-          <button type="button" class="text-button hidden" id="storybook-toggle-score">Music: On</button>
-          <button type="button" class="text-button hidden" id="storybook-download-movie">Download</button>
-          <button type="button" class="text-button hidden" id="storybook-share-movie">Share</button>
-          <div class="voice-toggle voice-toggle-compact hidden" id="storybook-voice-toggle" role="group" aria-label="Choose storybook voice">
-            <button type="button" class="voice-toggle-btn" id="storybook-voice-ai" data-storybook-voice="ai" aria-pressed="true">AI narrator</button>
-            <button type="button" class="voice-toggle-btn" id="storybook-voice-family" data-storybook-voice="family" aria-pressed="false">Family voice</button>
-          </div>
+          <button type="button" class="secondary-button compact" id="storybook-print-book">Print / PDF</button>
+          <details class="storybook-options-disclosure" id="storybook-options-disclosure">
+            <summary class="text-button">Options</summary>
+            <div class="storybook-options-menu">
+              <button type="button" class="text-button" id="toggle-captions">Hide text</button>
+              <button type="button" class="text-button" id="storybook-toggle-read-along" aria-pressed="true">Read-Along: On</button>
+              <button type="button" class="text-button wonder-toggle-btn" id="storybook-toggle-wonder" aria-expanded="false" aria-controls="storybook-wonder-drawer">Pause &amp; Wonder</button>
+              <button type="button" class="text-button hidden" id="storybook-toggle-score">Music: On</button>
+              <button type="button" class="text-button hidden" id="storybook-download-movie">Download</button>
+              <button type="button" class="text-button hidden" id="storybook-share-movie">Share</button>
+              <div class="voice-toggle voice-toggle-compact hidden" id="storybook-voice-toggle" role="group" aria-label="Choose storybook voice">
+                <button type="button" class="voice-toggle-btn" id="storybook-voice-ai" data-storybook-voice="ai" aria-pressed="true">AI narrator</button>
+                <button type="button" class="voice-toggle-btn" id="storybook-voice-family" data-storybook-voice="family" aria-pressed="false">Family voice</button>
+              </div>
+            </div>
+          </details>
         </div>
         <div class="storybook-dots" id="storybook-dots" role="tablist" aria-label="Storybook scenes"></div>
         <p class="status" id="storybook-status" role="status" aria-live="polite"></p>
@@ -941,17 +956,6 @@
         </div>
         <div class="wonder-card wonder-activity-card" id="storybook-wonder-activity"></div>
       </section>
-      <div class="video-interest-box" id="video-interest-box">
-        <div>
-          <strong>Free pilot question</strong>
-          <p>Would you want a full motion-picture version of stories like this?</p>
-        </div>
-        <div class="video-interest-actions">
-          <button type="button" class="secondary-button compact" id="video-interest-yes">Yes, I’d watch story movies</button>
-          <button type="button" class="text-button" id="video-interest-no">Storybook is enough</button>
-        </div>
-        <p class="status" id="video-interest-status" role="status" aria-live="polite"></p>
-      </div>
       <audio id="storybook-audio" class="hidden"></audio>
     </div>
   </div>
