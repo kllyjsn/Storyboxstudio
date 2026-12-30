@@ -530,6 +530,7 @@ export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords, pr
     `Chapter beat: ${chapter.beat}`,
     priorChapterText ? `Previous chapter ending for continuity: ${priorChapterText}` : "",
     `Target length: approximately ${targetWords} words.`,
+    "Stay strictly within the outline's ONE chosen setting and adventure. If the family interests list includes other unrelated topics that the outline did not pick, do not reintroduce them.",
     "Use age-appropriate, warm language and natural narration. Keep conflict mild and weave curiosity organically without lecturing.",
     ...ageRules,
     "Do not add markdown, stage directions, lists, franchises, celebrities, living-author imitation, personal details, dangerous behavior, or secrets from trusted adults.",

@@ -4068,6 +4068,32 @@ test("Alexis feedback fixes: focused single-concept prompt, authentic 6-7 early 
   assert.match(prompt67, /authentic early chapter-book level/);
   assert.match(prompt67, /Explicitly avoid preschool or toddler tone/);
 
+  const chapterPrompt67 = buildStoryChapterPrompt({
+    outline: {
+      title: "The Snowy Ridge Run",
+      summary: "Leo tackles the blue trail at Pinecrest Mountain.",
+      visual_bible: "Crisp pine trees, bright red ski jacket, sunlit snow.",
+      chapters: [
+        { title: "At the Chairlift", beat: "Leo checks his bindings and spots the tricky turn." },
+        { title: "The Turn", beat: "He tests a wide snowplow and carves cleanly around the pines." },
+      ],
+    },
+    chapterIndex: 0,
+    targetWords: 350,
+    profile: {
+      nickname: "Leo",
+      age: "6-7",
+      interests: "soccer, skiing, jiujitsu",
+      characters: "",
+      lesson: "perseverance",
+      mood: "adventurous",
+      learningFocus: "whole-child",
+    },
+  });
+  assert.match(chapterPrompt67, /Stay strictly within the outline's ONE chosen setting and adventure/);
+  assert.match(chapterPrompt67, /do not reintroduce them/);
+  assert.match(chapterPrompt67, /authentic early chapter-book level/);
+
   assert.match(app, /const hasCurrentArt = story\.hasIllustrations === true;/);
   assert.match(app, /let includeArt = story\.illustrationsApproved === true && hasCurrentArt;/);
   assert.match(app, /if \(hasCurrentArt && story\.illustrationsApproved !== true\)/);
