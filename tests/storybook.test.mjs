@@ -1921,11 +1921,19 @@ test("StoryboxBookReader splits read-along sentences cleanly, computes timings, 
   const longChapter = Array.from({ length: 24 }, (_, i) => `Pippa walked further down the sunlit creek path past willow tree number ${i + 1}.`).join(" ");
   const longHtml = reader.buildPrintableBookHtml(
     { title: "Long Creek", estimated_minutes: 8 },
-    [{ chapterIndex: 0, chapterTitle: "The Long Walk", text: longChapter }],
-    ["/art/characters/pippa.webp"]
+    [
+      { chapterIndex: 0, chapterTitle: "The Long Walk", text: longChapter },
+      { chapterIndex: 0, chapterTitle: "The Long Walk", text: "She reached the wooden footbridge as the fireflies began to glow." },
+      { chapterIndex: 1, chapterTitle: "The Lantern Bridge", text: "Across the bridge waited a warm cedar bench." },
+    ],
+    ["/art/characters/pippa.webp", "/art/characters/pippa.webp", "/art/characters/pippa.webp"]
   );
-  assert.ok(longHtml.includes("(continued)"));
-  assert.ok(longHtml.includes("Page 3 of 4"));
+  assert.ok(!longHtml.includes("(continued)"));
+  assert.equal((longHtml.match(/<h2>The Long Walk<\/h2>/g) || []).length, 1);
+  assert.equal((longHtml.match(/<h2>The Lantern Bridge<\/h2>/g) || []).length, 1);
+  assert.equal((longHtml.match(/Chapter 1<\/span>/g) || []).length, 1);
+  assert.equal((longHtml.match(/Chapter 2<\/span>/g) || []).length, 1);
+  assert.ok(longHtml.includes("Page 3 of 6"));
 });
 
 test("StoryboxStoryCircle defines 4 spoken-friendly steps, builds bounded parent-review drafts, and enforces parent consent gate", async () => {
@@ -2904,19 +2912,20 @@ test("pilot-metrics validates bounded anonymous feedback notes and surfaces them
   const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
 
   assert.ok(ALLOWED_PILOT_EVENTS.has("story_feedback_note"));
-  assert.equal(MAX_FEEDBACK_NOTE_LENGTH, 180);
-  assert.match(html, /id="story-feedback-note"[^>]*maxlength="180"/);
+  assert.equal(MAX_FEEDBACK_NOTE_LENGTH, 500);
+  assert.match(html, /<textarea[^>]*id="story-feedback-note"[^>]*maxlength="500"/);
+  assert.match(html, /id="story-feedback-note-count"/);
   assert.match(html, /id="story-feedback-note-submit"/);
   assert.match(html, /id="admin-feedback-notes"/);
   assert.match(app, /event:\s*"story_feedback_note"/);
 
-  // Sanitization strips control chars, collapses whitespace, and caps at 180 chars
+  // Sanitization strips control chars, collapses whitespace, and caps at 500 chars
   assert.equal(sanitizeFeedbackNote("  Loved\u0000 the\r\nwatercolor\tfox!\u007F  "), "Loved the watercolor fox!");
   assert.equal(sanitizeFeedbackNote("\u0000\u0007   \n\t"), "");
   assert.equal(sanitizeFeedbackNote(null), "");
-  const longInput = `  ${"a".repeat(240)}  `;
+  const longInput = `  ${"a".repeat(620)}  `;
   const cleanedLong = sanitizeFeedbackNote(longInput);
-  assert.equal(cleanedLong.length, 180);
+  assert.equal(cleanedLong.length, 500);
 
   assert.equal(normalizeFeedbackSentiment("positive"), "positive");
   assert.equal(normalizeFeedbackSentiment("negative"), "negative");
@@ -4035,4 +4044,58 @@ test("editorial hosted video supports bounded ranges and hosted captions stay in
   await store.set(`media/${id}/captions.srt`, Uint8Array.of(88), { metadata: { sha256: digest(Uint8Array.of(88)) } });
   const mismatched = (await (await request("status=inbox")).json()).items[0];
   assert.equal(mismatched.captionsUrl, captionsUrl);
+});
+
+test("Alexis feedback fixes: focused single-concept prompt, authentic 6-7 early chapter-book tone, multiline feedback, and PDF artwork inclusion", () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+
+  assert.match(html, /One main idea or interest for tonight’s story/);
+  assert.match(html, /<textarea id="story-feedback-note"[^>]*maxlength="500"/);
+
+  const prompt67 = buildStoryPrompt({
+    nickname: "Leo",
+    age: "6-7",
+    interests: "soccer, skiing, jiujitsu",
+    characters: "",
+    lesson: "perseverance",
+    mood: "adventurous",
+    minutes: 6,
+    targetWords: 800,
+  });
+  assert.match(prompt67, /ONE cohesive setting and adventure/);
+  assert.match(prompt67, /never cram unrelated activities into one chaotic plot/);
+  assert.match(prompt67, /authentic early chapter-book level/);
+  assert.match(prompt67, /Explicitly avoid preschool or toddler tone/);
+
+  const chapterPrompt67 = buildStoryChapterPrompt({
+    outline: {
+      title: "The Snowy Ridge Run",
+      summary: "Leo tackles the blue trail at Pinecrest Mountain.",
+      visual_bible: "Crisp pine trees, bright red ski jacket, sunlit snow.",
+      chapters: [
+        { title: "At the Chairlift", beat: "Leo checks his bindings and spots the tricky turn." },
+        { title: "The Turn", beat: "He tests a wide snowplow and carves cleanly around the pines." },
+      ],
+    },
+    chapterIndex: 0,
+    targetWords: 350,
+    profile: {
+      nickname: "Leo",
+      age: "6-7",
+      interests: "soccer, skiing, jiujitsu",
+      characters: "",
+      lesson: "perseverance",
+      mood: "adventurous",
+      learningFocus: "whole-child",
+    },
+  });
+  assert.match(chapterPrompt67, /Stay strictly within the outline's ONE chosen setting and adventure/);
+  assert.match(chapterPrompt67, /do not reintroduce them/);
+  assert.match(chapterPrompt67, /authentic early chapter-book level/);
+
+  assert.match(app, /const hasCurrentArt = story\.hasIllustrations === true;/);
+  assert.match(app, /let includeArt = story\.illustrationsApproved === true && hasCurrentArt;/);
+  assert.match(app, /if \(hasCurrentArt && story\.illustrationsApproved !== true\)/);
+  assert.match(app, /if \(state\.illustratingStory\?\.id === story\.id\)/);
 });
