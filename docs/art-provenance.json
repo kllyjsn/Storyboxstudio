@@ -2,7 +2,7 @@
   "schema_version": 1,
   "status": "internal_concept_preview_only",
   "public_launch_cleared": false,
-  "trust_hold_note": "Sprint 1 G3 Trust review held live Google/Vertex image generation pending counsel review of Google Cloud Service Specific Terms §20(d) and OpenRouter ZDR safety_retention.",
+  "trust_hold_note": "Sprint 1 G3 Trust review held live Google/Vertex image generation pending counsel review of Google Cloud Service Specific Terms \u00a720(d) and OpenRouter ZDR safety_retention.",
   "source_smoke_test": {
     "sprint": "Sprint 1 (G3)",
     "model": "google/gemini-nano-banana-3",
@@ -73,7 +73,7 @@
       "poster": "static/art/storybox-preview-poster.jpg",
       "captions": "static/art/storybox-preview-60s.vtt",
       "scene_id": "TRAILER-60S",
-      "label": "The Song of Pebble Cove Lighthouse — 1080p watercolor short film preview",
+      "label": "The Song of Pebble Cove Lighthouse \u2014 1080p watercolor short film preview",
       "duration_sec": 80,
       "resolution": "1920x1080 (Veo 3.1 1080p 8s clips)",
       "keyframe_model": "google/gemini-nano-banana-3",
@@ -81,7 +81,118 @@
       "narration_model": "google/gemini-3.8-flash-lite-tts",
       "narration_voice": "Charon + Puck",
       "provider_route": "OpenRouter",
-      "video_cost_usd": 4.0
+      "video_cost_usd": 4.0,
+      "video_sha256": "ec7ced43b73e7f596e9663306528565934e7f702e11c26e2070428214d7a3dc7",
+      "poster_sha256": "a9c3d06d9f8090ba3dec0f3aa96576413113b205c327ef285ff350d417750d2f",
+      "captions_sha256": "1ca0695d2716730dce51936f44d59dfc82d713bbaf15df4eb0577af9919a26a5",
+      "license": "original-storybox",
+      "rights_record": "100% original Storybox Studio series IP (Pippa & Bramble S01E05)",
+      "safety_attestations": {
+        "no_child_photo": true,
+        "no_living_artist_imitation": true,
+        "no_third_party_franchise": true,
+        "child_safe_wholesome_prompt_gate": true
+      },
+      "scenes": [
+        {
+          "scene_index": 1,
+          "source_beat": 1,
+          "keyframe_model": "google/gemini-nano-banana-3",
+          "keyframe_sha256": "dd3d4cca90059d54b84e0d65f5e6ca3b46c1ecb224cf9ec46edee3fa2be6bcf9",
+          "video_model": "google/veo-3.1-fast",
+          "video_settings": {
+            "resolution": "1080p",
+            "duration_sec": 8.0,
+            "aspect_ratio": "16:9"
+          },
+          "video_content_hash": "3c5efa17ae7f4d0c",
+          "prompt": "Theatrical 2D hand-painted cold-press watercolor picture-book cinema. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle coastal twilight light, calm cozy palette of honey gold, sea-glass teal, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Use the first frame as the exact opening composition. Animate one natural, continuous forward motion over 8 seconds: Pippa gently smooths out the corner of the woven woolen blanket with both hands as Bramble wags his scruffy tail slowly against the grey pebbles. Preserve authentic cold-press watercolor paper grain, rich storybook lighting, and rock-solid character faces, hands, clothing, objects, colors, and counts. Calm, low-stimulation pacing for young children with zero morphing, flickering, warping, sudden cuts, or backwards movement. Strictly wholesome and child-safe. No text, letters, captions, logos, or watermarks."
+        },
+        {
+          "scene_index": 2,
+          "source_beat": 4,
+          "keyframe_model": "google/gemini-nano-banana-3",
+          "keyframe_sha256": "53db2933293a195f0d8a33f7002723987b7d088bf985864b0deb7c7bdcbb3ccc",
+          "video_model": "google/veo-3.1-fast",
+          "video_settings": {
+            "resolution": "1080p",
+            "duration_sec": 8.0,
+            "aspect_ratio": "16:9"
+          },
+          "video_content_hash": "93f8858eb0daba39",
+          "prompt": "Theatrical 2D hand-painted cold-press watercolor picture-book cinema. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle coastal twilight light, calm cozy palette of honey gold, sea-glass teal, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Use the first frame as the exact opening composition. Animate one natural, continuous forward motion over 8 seconds: A shallow, clear sheet of ocean water gently recedes across the damp sand, causing the tiny sea-glass shells to wobble softly in place. Preserve authentic cold-press watercolor paper grain, rich storybook lighting, and rock-solid character faces, hands, clothing, objects, colors, and counts. Calm, low-stimulation pacing for young children with zero morphing, flickering, warping, sudden cuts, or backwards movement. Strictly wholesome and child-safe. No text, letters, captions, logos, or watermarks."
+        },
+        {
+          "scene_index": 3,
+          "source_beat": 6,
+          "keyframe_model": "google/gemini-nano-banana-3",
+          "keyframe_sha256": "351166240dfb5a4ddb236e71c07c471e014d5f7722c5cb006c7464ad796cf3eb",
+          "video_model": "google/veo-3.1-fast",
+          "video_settings": {
+            "resolution": "1080p",
+            "duration_sec": 8.0,
+            "aspect_ratio": "16:9"
+          },
+          "video_content_hash": "092d138ec7ed039b",
+          "prompt": "Theatrical 2D hand-painted cold-press watercolor picture-book cinema. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle coastal twilight light, calm cozy palette of honey gold, sea-glass teal, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Use the first frame as the exact opening composition. Animate one natural, continuous forward motion over 8 seconds: Captain Barnacle gently pats his plump belly with both front flippers while floating peacefully in the calm harbor water. Preserve authentic cold-press watercolor paper grain, rich storybook lighting, and rock-solid character faces, hands, clothing, objects, colors, and counts. Calm, low-stimulation pacing for young children with zero morphing, flickering, warping, sudden cuts, or backwards movement. Strictly wholesome and child-safe. No text, letters, captions, logos, or watermarks."
+        },
+        {
+          "scene_index": 4,
+          "source_beat": 8,
+          "keyframe_model": "google/gemini-nano-banana-3",
+          "keyframe_sha256": "6e1d59c6077c96fca0fac4166dd601a27bf01bf40cb1ca037736a851d6ac1602",
+          "video_model": "google/veo-3.1-lite",
+          "video_settings": {
+            "resolution": "1080p",
+            "duration_sec": 8.0,
+            "aspect_ratio": "16:9"
+          },
+          "video_content_hash": "def89fb424bbbdd3",
+          "prompt": "Theatrical 2D hand-painted cold-press watercolor picture-book cinema. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle coastal twilight light, calm cozy palette of honey gold, sea-glass teal, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Use the first frame as the exact opening composition. Animate one natural, continuous forward motion over 8 seconds: Pippa reaches forward to push open the arched oak lighthouse door, which swings inward smoothly with a steady, quiet motion. Preserve authentic cold-press watercolor paper grain, rich storybook lighting, and rock-solid character faces, hands, clothing, objects, colors, and counts. Calm, low-stimulation pacing for young children with zero morphing, flickering, warping, sudden cuts, or backwards movement. Strictly wholesome and child-safe. No text, letters, captions, logos, or watermarks."
+        },
+        {
+          "scene_index": 5,
+          "source_beat": 11,
+          "keyframe_model": "google/gemini-nano-banana-3",
+          "keyframe_sha256": "d5dde77d32f8a0f9e3a5b0a6eb1a1059c51517f3342420fba0cf7784c856ed4c",
+          "video_model": "google/veo-3.1-lite",
+          "video_settings": {
+            "resolution": "1080p",
+            "duration_sec": 8.0,
+            "aspect_ratio": "16:9"
+          },
+          "video_content_hash": "687fa8b7f68ad4e5",
+          "prompt": "Theatrical 2D hand-painted cold-press watercolor picture-book cinema. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle coastal twilight light, calm cozy palette of honey gold, sea-glass teal, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Use the first frame as the exact opening composition. Animate one natural, continuous forward motion over 8 seconds: Pippa slowly turns the polished brass wheel with both hands, causing the faceted glass lantern gears to rotate smoothly. Preserve authentic cold-press watercolor paper grain, rich storybook lighting, and rock-solid character faces, hands, clothing, objects, colors, and counts. Calm, low-stimulation pacing for young children with zero morphing, flickering, warping, sudden cuts, or backwards movement. Strictly wholesome and child-safe. No text, letters, captions, logos, or watermarks."
+        },
+        {
+          "scene_index": 6,
+          "source_beat": 13,
+          "keyframe_model": "google/gemini-nano-banana-3",
+          "keyframe_sha256": "6be1daeff9b1974a109fc8a5dedfb19905e173b2d3f8c199c26d45a421af611b",
+          "video_model": "google/veo-3.1-lite",
+          "video_settings": {
+            "resolution": "1080p",
+            "duration_sec": 8.0,
+            "aspect_ratio": "16:9"
+          },
+          "video_content_hash": "4eb46b5b76ef4048",
+          "prompt": "Theatrical 2D hand-painted cold-press watercolor picture-book cinema. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle coastal twilight light, calm cozy palette of honey gold, sea-glass teal, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Use the first frame as the exact opening composition. Animate one natural, continuous forward motion over 8 seconds: The tiny wooden boat rocks once very gently against the dock fender as calm, lazy ripples lap against the pier stones. Preserve authentic cold-press watercolor paper grain, rich storybook lighting, and rock-solid character faces, hands, clothing, objects, colors, and counts. Calm, low-stimulation pacing for young children with zero morphing, flickering, warping, sudden cuts, or backwards movement. Strictly wholesome and child-safe. No text, letters, captions, logos, or watermarks."
+        },
+        {
+          "scene_index": 7,
+          "source_beat": 14,
+          "keyframe_model": "google/gemini-nano-banana-3",
+          "keyframe_sha256": "6d753d3aeca506c52fb93884724f09b07964a043c6f9c0ace40dc95df962cfa9",
+          "video_model": "google/veo-3.1-lite",
+          "video_settings": {
+            "resolution": "1080p",
+            "duration_sec": 8.0,
+            "aspect_ratio": "16:9"
+          },
+          "video_content_hash": "6dc0c625ed5eda80",
+          "prompt": "Theatrical 2D hand-painted cold-press watercolor picture-book cinema. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle coastal twilight light, calm cozy palette of honey gold, sea-glass teal, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Use the first frame as the exact opening composition. Animate one natural, continuous forward motion over 8 seconds: Bramble curls his nose closer into his paws, letting out one tiny, peaceful puppy breath as his eyes gently close. Preserve authentic cold-press watercolor paper grain, rich storybook lighting, and rock-solid character faces, hands, clothing, objects, colors, and counts. Calm, low-stimulation pacing for young children with zero morphing, flickering, warping, sudden cuts, or backwards movement. Strictly wholesome and child-safe. No text, letters, captions, logos, or watermarks."
+        }
+      ]
     },
     {
       "file": "static/art/characters/pippa.webp",
