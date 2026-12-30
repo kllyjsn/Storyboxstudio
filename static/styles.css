@@ -1023,9 +1023,65 @@ footer {
   color: #c7cfdb;
   font-size: 12px;
 }
-footer > div { display: flex; flex-wrap: wrap; gap: 18px; }
-footer a { color: #fff; text-decoration: none; }
+footer > div { display: flex; flex-wrap: wrap; align-items: center; gap: 18px; }
+footer a,
+.footer-link-button { color: #fff; text-decoration: none; border: 0; padding: 0; background: transparent; font: inherit; cursor: pointer; }
+.footer-link-button:hover,
+footer a:hover { text-decoration: underline; }
 .footer-brand { color: #fff; font-weight: 800; }
+
+.create-disclosure {
+  margin: 0 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface-soft, #fbf9f4);
+}
+.create-disclosure.create-more-options {
+  margin: 18px 0 16px;
+}
+.create-disclosure > summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 13px 16px;
+  cursor: pointer;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--ink);
+  list-style: none;
+}
+.create-disclosure > summary::-webkit-details-marker { display: none; }
+.create-disclosure > summary::after {
+  content: "+";
+  margin-left: auto;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink-soft);
+}
+.create-disclosure[open] > summary::after { content: "−"; }
+.create-disclosure > summary > span {
+  font-weight: 400;
+  font-size: 12px;
+  color: var(--ink-soft);
+}
+.create-disclosure-body {
+  padding: 0 16px 16px;
+  border-top: 1px solid var(--line);
+}
+.create-disclosure-body .first-story-guide {
+  margin: 14px 0 14px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+.create-disclosure-body .story-circle-launcher {
+  margin: 0;
+}
+.create-disclosure.create-more-options .create-disclosure-body {
+  padding-top: 16px;
+}
 
 .legal-page { max-width: 760px; min-height: calc(100vh - 172px); margin: 0 auto; padding: 70px 24px; }
 .legal-page h1 { margin-bottom: 12px; font-family: Georgia, serif; font-size: clamp(40px, 7vw, 64px); font-weight: 500; }

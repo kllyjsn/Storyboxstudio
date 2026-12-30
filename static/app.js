@@ -848,9 +848,13 @@ function applyFirstStorySpark(sparkName) {
   $$("[data-story-spark]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.storySpark === sparkName));
   });
+  const ideasDisclosure = $("#create-ideas-disclosure");
+  if (ideasDisclosure) ideasDisclosure.open = false;
+  const moreOptions = $("#create-more-options");
+  if (moreOptions && (spark.characters || spark.lesson)) moreOptions.open = true;
   setStatus(
     $("#form-status"),
-    `${spark.label || "Starting point"} spark ready. Add a nickname if you want, review the details, then confirm you are the parent or guardian.`
+    `${spark.label || "Starting point"} idea ready. Add a nickname if you want, review the details, then confirm you are the parent or guardian.`
   );
   trackPilotEvent("onboarding_recipe_used");
   $("#nickname").focus();
@@ -8772,6 +8776,8 @@ function openStoryCircle() {
   $(".workspace")?.classList.add("story-circle-active");
   $("#story-form")?.classList.add("story-circle-active");
   $("#story-circle-launcher")?.classList.add("hidden");
+  const ideasDisclosure = $("#create-ideas-disclosure");
+  if (ideasDisclosure) ideasDisclosure.open = false;
   $("#story-circle-panel")?.classList.remove("hidden");
   const speakBtn = $("#story-circle-speak-btn");
   if (speakBtn) {
@@ -9094,6 +9100,8 @@ async function applyStoryCircleToForm() {
 
   await renderCreateCastPicker();
   renderCharacterStage();
+  const moreOptions = $("#create-more-options");
+  if (moreOptions) moreOptions.open = true;
   trackPilotEvent("story_circle_completed");
   closeStoryCircle({ restoreFocus: false });
   setStatus(
