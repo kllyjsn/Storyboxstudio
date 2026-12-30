@@ -1488,7 +1488,6 @@ function clearPreviewIllustrations() {
   const strip = $("#illustration-strip");
   strip.innerHTML = "";
   strip.classList.add("hidden");
-  $("#approve-illustrations-button").classList.add("hidden");
   $("#watch-storybook-button").classList.add("hidden");
   setStatus($("#illustration-status"), "");
 }
@@ -1505,7 +1504,6 @@ async function renderPreviewIllustrations(story) {
     : getStoryDisplaySpreads(story);
   if (!story || !spreads.length) {
     strip.classList.add("hidden");
-    $("#approve-illustrations-button").classList.add("hidden");
     $("#watch-storybook-button").classList.add("hidden");
     return 0;
   }
@@ -1514,7 +1512,6 @@ async function renderPreviewIllustrations(story) {
   const paintedCount = blobs.filter(Boolean).length;
   if (!paintedCount && !painting) {
     strip.classList.add("hidden");
-    $("#approve-illustrations-button").classList.add("hidden");
     $("#watch-storybook-button").classList.add("hidden");
     return 0;
   }
@@ -1534,13 +1531,10 @@ async function renderPreviewIllustrations(story) {
     }
     const url = URL.createObjectURL(blob);
     previewIllustrationUrls.add(url);
-    const artworkApproved = story.illustrationsApproved === true;
-    const tile = document.createElement(artworkApproved ? "button" : "figure");
-    if (artworkApproved) {
-      tile.type = "button";
-      tile.setAttribute("aria-label", `Watch from scene ${index + 1}`);
-      tile.addEventListener("click", () => openStorybookModal(state.currentStory || story, index, tile));
-    }
+    const tile = document.createElement("button");
+    tile.type = "button";
+    tile.setAttribute("aria-label", `Open book from scene ${index + 1}`);
+    tile.addEventListener("click", () => openStorybookModal(state.currentStory || story, index, tile));
     tile.className = "illustration-thumb";
     const img = document.createElement("img");
     img.src = url;
@@ -1555,14 +1549,7 @@ async function renderPreviewIllustrations(story) {
   });
   strip.classList.remove("hidden");
   const complete = paintedCount === spreads.length;
-  $("#approve-illustrations-button").classList.toggle(
-    "hidden",
-    !complete || story.illustrationsApproved === true
-  );
-  $("#watch-storybook-button").classList.toggle(
-    "hidden",
-    !complete || story.illustrationsApproved !== true
-  );
+  $("#watch-storybook-button").classList.toggle("hidden", !complete);
   renderMoviePilotStudio(story).catch(() => {});
   return paintedCount;
 }
@@ -1614,17 +1601,26 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const needsSignIn = !state.account && state.config.accountEnabled;
   signinLink.classList.toggle("hidden", !needsSignIn);
 
-  if (!story || !story.approved || story.illustrationsApproved !== true) {
+  const { layout, spreads } = story ? getStoryDisplaySpreads(story) : { layout: "spreads", spreads: [] };
+  const artBlobs =
+    story?.approved && story?.hasIllustrations === true && state.illustratingStory?.id !== story.id && spreads.length
+      ? await getStoryIllustrations(story.id, spreads.length, layout)
+      : [];
+  if (story && state.currentStory?.id !== story.id) return;
+  const artworkReady = artBlobs.length === spreads.length && artBlobs.length > 0 && artBlobs.every(Boolean);
+  if (!story || !story.approved || !artworkReady) {
     createBtn.disabled = true;
     createBtn.textContent = "Create short film";
     approveBtn.classList.add("hidden");
     watchBtn.classList.add("hidden");
     if (downloadBtn) downloadBtn.classList.add("hidden");
     if (shareBtn) shareBtn.classList.add("hidden");
-    if (story?.approved && !story.illustrationsApproved) {
+    if (story?.approved && !artworkReady) {
       setStatus(
         $("#movie-status"),
-        "Approve the storybook artwork above first to create your short film."
+        state.illustratingStory?.id === story.id
+          ? "Finishing storybook illustrations above before creating your short film…"
+          : "Illustrate the storybook above first to create your short film."
       );
     } else {
       setStatus($("#movie-status"), "");
@@ -1632,7 +1628,6 @@ async function renderMoviePilotStudio(story = state.currentStory) {
     return;
   }
 
-  const { spreads } = getStoryDisplaySpreads(story);
   const heroShots = getStoryMovieShots(story, spreads);
   const savedClipRecords = await getStoryMovieClipRecords(story.id, spreads.length, storyContentDigest(story));
   const savedClips = savedClipRecords.map((rec) => rec?.blob || null);
@@ -1683,7 +1678,7 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const reviseBtn = $("#revise-movie-button");
   const canRevise = Boolean(
     story.approved === true &&
-      story.illustrationsApproved === true &&
+      story.hasIllustrations === true &&
       allHeroReady &&
       state.account &&
       pilot?.eligible &&
@@ -3228,7 +3223,15 @@ $("#illustrate-button").addEventListener("click", async () => {
       await Promise.all(Array.from({ length: brushCount }, () => paintNext()));
     }
     if (!isSameApprovedStory(state.currentStory, story)) return;
+    state.currentStory = saveStory({
+      ...state.currentStory,
+      hasIllustrations: true,
+      illustrationLayout: "spreads",
+      illustrationsApproved: true,
+    });
+    trackPilotEvent("storybook_illustrated");
     await renderPreviewIllustrations(state.currentStory);
+    renderLibrary();
     const downgradeNotes = [];
     if (lockDowngradedCount > 0) {
       downgradeNotes.push(
@@ -3243,7 +3246,7 @@ $("#illustrate-button").addEventListener("click", async () => {
     const downgradeNote = downgradeNotes.length ? ` Note: ${downgradeNotes.join(" ")}` : "";
     setStatus(
       status,
-      `All ${painted} watercolor scenes are ready. Review each scene, then approve the artwork.${downgradeNote}`
+      `All ${painted} watercolor scenes are ready. Open the book, print a PDF, or create a short film.${downgradeNote}`
     );
   } catch (error) {
     controller.abort();
@@ -3257,27 +3260,6 @@ $("#illustrate-button").addEventListener("click", async () => {
     }
     renderApproval();
   }
-});
-
-$("#approve-illustrations-button").addEventListener("click", async () => {
-  const story = state.currentStory;
-  if (!story?.approved || !story.hasIllustrations) return;
-  const { layout, spreads } = getStoryDisplaySpreads(story);
-  const illustrations = await getStoryIllustrations(story.id, spreads.length, layout);
-  if (illustrations.some((blob) => !blob)) {
-    setStatus(
-      $("#illustration-status"),
-      "Finish every watercolor scene before approving the artwork."
-    );
-    return;
-  }
-  state.currentStory = saveStory({ ...story, illustrationsApproved: true });
-  trackPilotEvent("storybook_illustrated");
-  await renderPreviewIllustrations(state.currentStory);
-  setStatus(
-    $("#illustration-status"),
-    "Chapter artwork approved. Watch the animated storybook when you’re ready."
-  );
 });
 
 $("#print-book-button")?.addEventListener("click", (event) => {
@@ -3453,7 +3435,7 @@ async function animateSingleMovieClip(story, spreadIndex, layout, directorNotes 
 }
 
 async function runMovieClipBatch(story, targetIndices = null, { directorNotes = "" } = {}) {
-  if (!story?.approved || story.illustrationsApproved !== true) return;
+  if (!story?.approved || story.hasIllustrations !== true || state.illustratingStory?.id === story.id) return;
   if (!state.account || !state.moviePilot?.eligible) return;
   const trimmedNotes = String(directorNotes || "").trim().slice(0, 280);
   const { layout, spreads } = getStoryDisplaySpreads(story);
@@ -3570,7 +3552,7 @@ $("#revise-movie-button")?.addEventListener("click", () => {
 
 $("#approve-movie-button").addEventListener("click", async () => {
   const story = state.currentStory;
-  if (!story?.approved || story.illustrationsApproved !== true) return;
+  if (!story?.approved || story.hasIllustrations !== true) return;
   const { spreads } = getStoryDisplaySpreads(story);
   const heroShots = getStoryMovieShots(story, spreads);
   const clips = await getStoryMovieClips(story.id, spreads.length, storyContentDigest(story));
@@ -4605,48 +4587,24 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
     const { layout, spreads } = getStoryDisplaySpreads(story);
     const hasCurrentArt = story.hasIllustrations === true;
     const blobs = hasCurrentArt ? await getStoryIllustrations(story.id, spreads.length, layout) : [];
-    let includeArt = story.illustrationsApproved === true && hasCurrentArt;
-    if (hasCurrentArt && story.illustrationsApproved !== true) {
-      const missingBeforeApproval = blobs.filter((blob) => !blob).length;
-      if (missingBeforeApproval > 0) {
+    let includeArt = hasCurrentArt;
+    if (hasCurrentArt) {
+      const missingBeforePrint = blobs.filter((blob) => !blob).length;
+      if (missingBeforePrint > 0) {
         if (
           !window.confirm(
-            `Only ${spreads.length - missingBeforeApproval} of ${spreads.length} watercolor illustrations are finished on this device. Export a text-only PDF for now?`
+            `Only ${spreads.length - missingBeforePrint} of ${spreads.length} watercolor illustrations are finished on this device. Export a text-only PDF for now?`
           )
         ) {
           if (statusEl) {
             setStatus(
               statusEl,
-              "PDF export paused. Finish and approve every watercolor illustration before printing."
+              "PDF export paused. Finish painting every watercolor illustration before printing."
             );
           }
           return;
         }
-      } else {
-        if (
-          !window.confirm(
-            "Your watercolor illustrations are painted but not approved yet. Approve the artwork now so all illustrations are included in your PDF?"
-          )
-        ) {
-          if (statusEl) {
-            setStatus(
-              statusEl,
-              "PDF export paused. Review and approve the watercolor artwork above, then tap Print / Save PDF."
-            );
-          }
-          return;
-        }
-        story = saveStory({ ...story, illustrationsApproved: true });
-        if (state.currentStory?.id === story.id) {
-          state.currentStory = story;
-          await renderPreviewIllustrations(story);
-        }
-        await renderLibrary();
-        if (buttonEl && !buttonEl.isConnected) {
-          buttonEl = $$("[data-print-book]").find((btn) => btn.dataset.printBook === story.id) || buttonEl;
-        }
-        trackPilotEvent("storybook_illustrated");
-        includeArt = true;
+        includeArt = false;
       }
     }
     let missingArtCount = 0;
@@ -5728,7 +5686,7 @@ async function renderLibrary() {
           ${story.movieApproved === true ? `<button class="primary-button compact" data-watch-movie="${story.id}">Watch ${story.movieTargetMinutes ? `${story.movieTargetMinutes}-min ` : ""}movie</button>` : ""}
           ${story.movieApproved === true ? `<button class="secondary-button compact" data-download-movie="${story.id}">Download</button>` : ""}
           ${story.movieApproved === true ? `<button class="secondary-button compact" data-share-movie="${story.id}">Share</button>` : ""}
-          ${story.illustrationsApproved === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Watch storybook</button>` : ""}
+          ${story.hasIllustrations === true ? `<button class="secondary-button compact" data-watch-story="${story.id}">Open book</button>` : ""}
           ${story.approved === true ? `<button class="secondary-button compact" data-write-sequel="${story.id}">Write Part ${nextPart}</button>` : ""}
           ${story.approved === true ? `<button class="secondary-button compact" data-print-book="${story.id}">Print / PDF</button>` : ""}
           ${hasPlayableAudio ? `<button class="text-button" data-toggle-playlist="${story.id}">${inPlaylist ? "In playlist" : "+ Bedtime playlist"}</button>` : ""}
@@ -5841,7 +5799,7 @@ async function renderLibrary() {
   }));
 
   const coverLoads = Promise.all(stories.map(async (story, index) => {
-    if (story.illustrationsApproved !== true) return;
+    if (story.hasIllustrations !== true) return;
     const cover = $(`#library-cover-${index}`);
     try {
       const { layout } = getStoryDisplaySpreads(story);
