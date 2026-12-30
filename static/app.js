@@ -370,6 +370,154 @@ async function useMovieStore(mode, operation) {
 }
 
 const PENDING_MOVIE_JOBS_KEY = "storybox-pending-movie-jobs";
+const MOVIE_NOTIFICATIONS_KEY = "storybox-movie-notifications-v1";
+const activeMovieProgress = new Map();
+let movieCompletionStoryId = "";
+
+function movieNotificationsStorageKey() {
+  return `${MOVIE_NOTIFICATIONS_KEY}:${state.cloudOwner || "device"}`;
+}
+
+function readMovieNotifications() {
+  try {
+    const items = JSON.parse(localStorage.getItem(movieNotificationsStorageKey()) || "[]");
+    return Array.isArray(items) ? items.slice(0, 20) : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeMovieNotifications(items) {
+  try {
+    localStorage.setItem(movieNotificationsStorageKey(), JSON.stringify(items.slice(0, 20)));
+  } catch {}
+}
+
+function upsertMovieNotification(story, patch) {
+  if (!story?.id) return;
+  const items = readMovieNotifications();
+  const existing = items.find((item) => item.storyId === story.id);
+  const next = {
+    storyId: story.id,
+    title: story.title || "Your short film",
+    status: "processing",
+    completed: 0,
+    total: 0,
+    unread: false,
+    updatedAt: Date.now(),
+    ...(existing || {}),
+    ...patch,
+    updatedAt: Date.now(),
+  };
+  writeMovieNotifications([next, ...items.filter((item) => item.storyId !== story.id)]);
+  renderMovieNotifications();
+}
+
+function formatMovieNotificationTime(timestamp) {
+  const elapsed = Math.max(0, Date.now() - Number(timestamp || 0));
+  if (elapsed < 60_000) return "Just now";
+  if (elapsed < 60 * 60_000) return `${Math.floor(elapsed / 60_000)}m ago`;
+  if (elapsed < 24 * 60 * 60_000) return `${Math.floor(elapsed / (60 * 60_000))}h ago`;
+  return `${Math.floor(elapsed / (24 * 60 * 60_000))}d ago`;
+}
+
+function openMovieNotification(storyId) {
+  const items = readMovieNotifications().map((item) =>
+    item.storyId === storyId ? { ...item, unread: false } : item
+  );
+  writeMovieNotifications(items);
+  renderMovieNotifications();
+  $("#notification-panel")?.classList.add("hidden");
+  $("#notification-button")?.setAttribute("aria-expanded", "false");
+  const story = getStories().find((item) => item.id === storyId);
+  if (!story) return;
+  renderStory(story);
+  showView("create");
+  window.setTimeout(() => {
+    $("#movie-pilot-box")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, 50);
+}
+
+function renderMovieNotifications() {
+  const list = $("#notification-list");
+  const badge = $("#notification-badge");
+  if (!list || !badge) return;
+  const items = readMovieNotifications();
+  const unreadCount = items.filter((item) => item.unread).length;
+  badge.textContent = String(unreadCount);
+  badge.classList.toggle("hidden", unreadCount === 0);
+  if (!items.length) {
+    list.innerHTML = '<p class="notification-empty">Movie progress and finished films will appear here.</p>';
+    return;
+  }
+  list.innerHTML = items.map((item) => {
+    const processing = item.status === "processing";
+    const failed = item.status === "failed";
+    const stateLabel = processing
+      ? `${Number(item.completed || 0)}/${Number(item.total || 0)} scenes`
+      : failed
+        ? "Needs attention"
+        : "Ready";
+    const detail = processing
+      ? "Creating your 1080p animated movie"
+      : failed
+        ? "A scene could not finish rendering"
+        : "Your animated short film is ready to watch";
+    return `
+      <button type="button" class="notification-item${item.unread ? " unread" : ""}" data-movie-notification="${escapeHtml(item.storyId)}">
+        <span class="notification-item-copy">
+          <strong>${escapeHtml(item.title)}</strong>
+          <span>${detail}</span>
+          <span class="notification-item-time">${formatMovieNotificationTime(item.updatedAt)}</span>
+        </span>
+        <span class="notification-item-state">${stateLabel}</span>
+      </button>
+    `;
+  }).join("");
+  $$("[data-movie-notification]").forEach((button) =>
+    button.addEventListener("click", () => openMovieNotification(button.dataset.movieNotification))
+  );
+}
+
+function updateMovieProgressCard(story, completed, total, failed = 0) {
+  if (story?.id) {
+    if (total > 0 && completed + failed < total) {
+      activeMovieProgress.set(story.id, { title: story.title || "your story", completed, total, failed });
+    } else {
+      activeMovieProgress.delete(story.id);
+    }
+  }
+  const card = $("#movie-progress-card");
+  if (!card) return;
+  const currentId = state.currentStory?.id || "";
+  const entry = currentId ? activeMovieProgress.get(currentId) : null;
+  const active = Boolean(entry && entry.total > 0 && entry.completed + entry.failed < entry.total);
+  card.classList.toggle("hidden", !active);
+  if (!active) return;
+  const finished = Math.min(entry.total, entry.completed + entry.failed);
+  const percent = Math.max(4, Math.round((finished / entry.total) * 100));
+  $("#movie-progress-title").textContent = `Creating “${entry.title}” as a movie`;
+  $("#movie-progress-detail").textContent =
+    finished === 0
+      ? `Preparing ${entry.total} animated scene${entry.total === 1 ? "" : "s"} in 1080p…`
+      : `Scene ${finished} of ${entry.total} finished${entry.failed ? ` · ${entry.failed} needs retry` : ""}`;
+  $("#movie-progress-percent").textContent = `${percent}%`;
+  $("#movie-progress-bar").style.width = `${percent}%`;
+  const track = card.querySelector('[role="progressbar"]');
+  track?.setAttribute("aria-valuenow", String(percent));
+}
+
+function showMovieCompletionToast(story) {
+  if (!story?.id) return;
+  movieCompletionStoryId = story.id;
+  $("#movie-complete-title").textContent = `“${story.title || "Your short film"}” is ready.`;
+  $("#movie-complete-toast").classList.remove("hidden");
+}
+
+function dismissMovieCompletionToast() {
+  movieCompletionStoryId = "";
+  $("#movie-complete-toast")?.classList.add("hidden");
+}
 
 function readPendingMovieJobs() {
   try {
@@ -1583,6 +1731,7 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   box.classList.toggle("hidden", !hasMovieAccess);
   if (!hasMovieAccess) return;
   const busy = state.creatingMovieStory?.id === story?.id;
+  updateMovieProgressCard();
 
   badge.classList.remove("unlimited");
   if (pilot?.unlimited) {
@@ -1647,12 +1796,12 @@ async function renderMoviePilotStudio(story = state.currentStory) {
 
   createBtn.disabled = !canGenerate;
   createBtn.textContent = busy
-    ? "Animating chapters…"
+    ? "Generating movie…"
     : readyHeroCount > 0 && !allHeroReady
-      ? `Animate remaining ${heroShots.length - readyHeroCount} chapter${heroShots.length - readyHeroCount === 1 ? "" : "s"}`
+      ? `Generate remaining ${heroShots.length - readyHeroCount} scene${heroShots.length - readyHeroCount === 1 ? "" : "s"}`
       : allHeroReady
-        ? "Re-animate short film"
-        : `Create short film (${heroShots.length} chapter${heroShots.length === 1 ? "" : "s"})`;
+        ? "Regenerate short film"
+        : `Generate short film (${heroShots.length} chapter${heroShots.length === 1 ? "" : "s"})`;
 
   approveBtn.classList.toggle("hidden", !allHeroReady || story.movieApproved === true || busy);
   watchBtn.classList.toggle("hidden", !allHeroReady || busy);
@@ -2333,6 +2482,7 @@ async function loadAccount() {
   }
   state.accountLoaded = true;
   renderAccount();
+  renderMovieNotifications();
   updateYouTubeFactoryNav();
   if (accountError) {
     $("#library-description").textContent =
@@ -3341,12 +3491,29 @@ async function resumePendingMovieJobs(story) {
       Date.now() - Number(item.savedAt || 0) < 30 * 60 * 1000
   );
   if (!entries.length) return;
+  upsertMovieNotification(story, {
+    status: "processing",
+    completed: 0,
+    total: entries.length,
+    unread: false,
+  });
+  updateMovieProgressCard(story, 0, entries.length);
   for (const entry of entries) {
     const key = `${story.id}:${entry.spreadIndex}`;
     if (activeMoviePolls.has(key)) continue;
-    setStatus($("#movie-status"), "Resuming an in-progress short-film clip from before reload…", true);
+    setStatus($("#movie-status"), "Resuming your in-progress movie clip from before reload…", true);
     pollMovieJobToCompletion(story, entry.spreadIndex, entry.jobToken, entry.directorNotes || "", Boolean(entry.bridged))
       .then(() => {
+        const remaining = Object.values(readPendingMovieJobs()).filter((item) => item?.storyId === story.id);
+        const finished = Math.max(0, entries.length - remaining.length);
+        updateMovieProgressCard(story, finished, entries.length);
+        upsertMovieNotification(story, {
+          status: remaining.length ? "processing" : "ready",
+          completed: finished,
+          total: entries.length,
+          unread: remaining.length === 0,
+        });
+        if (remaining.length === 0) showMovieCompletionToast(story);
         if (state.currentStory?.id === story.id) {
           state.currentStory = saveStory({ ...state.currentStory, hasMovie: true, movieApproved: false });
           setStatus($("#movie-status"), "Resumed clip finished! Review and approve your movie when ready.");
@@ -3359,6 +3526,13 @@ async function resumePendingMovieJobs(story) {
           error: err?.message || "Clip failed.",
           directorNotes: entry.directorNotes || "",
         });
+        upsertMovieNotification(story, {
+          status: "failed",
+          completed: 0,
+          total: entries.length,
+          unread: true,
+        });
+        updateMovieProgressCard(story, entries.length, entries.length);
         if (state.currentStory?.id === story.id) {
           setStatus($("#movie-status"), err?.message || "Could not resume movie clip.");
           renderMoviePilotStudio(state.currentStory).catch(() => {});
@@ -3462,11 +3636,18 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
   if (state.currentStory?.id === story.id) state.currentStory = startedStory;
   invalidateExportedMovieCache(story.id);
   state.creatingMovieStory = startedStory;
+  upsertMovieNotification(startedStory, {
+    status: "processing",
+    completed: 0,
+    total: toRun.length,
+    unread: false,
+  });
+  updateMovieProgressCard(startedStory, 0, toRun.length);
   setStatus(
     $("#movie-status"),
     trimmedNotes
-      ? `Re-animating ${toRun.length} chapter${toRun.length === 1 ? "" : "s"} with your notes…`
-      : `Animating ${toRun.length} chapter${toRun.length === 1 ? "" : "s"} in 1080p…`,
+      ? `Generating your movie again with your notes across ${toRun.length} chapter${toRun.length === 1 ? "" : "s"}…`
+      : `Generating your 1080p movie from ${toRun.length} chapter${toRun.length === 1 ? "" : "s"}…`,
     true
   );
   await renderMoviePilotStudio(story);
@@ -3491,10 +3672,17 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
           directorNotes: trimmedNotes,
         });
       }
+      upsertMovieNotification(startedStory, {
+        status: "processing",
+        completed,
+        total: toRun.length,
+        unread: false,
+      });
+      updateMovieProgressCard(startedStory, completed, toRun.length, failed);
       if (state.currentStory?.id === story.id) {
         setStatus(
           $("#movie-status"),
-          `Animated ${completed} of ${toRun.length} hero scenes${failed ? ` (${failed} failed)` : ""}…`,
+          `Generated ${completed} of ${toRun.length} movie scenes${failed ? ` (${failed} needs retry)` : ""}…`,
           completed + failed < toRun.length
         );
         await renderMoviePilotStudio(state.currentStory);
@@ -3506,16 +3694,35 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
 
   const refreshedClips = await getStoryMovieClips(story.id, spreads.length, storyContentDigest(story));
   const anyReady = heroShots.some((idx) => Boolean(refreshedClips[idx]));
-  if (anyReady && state.currentStory?.id === story.id) {
-    state.currentStory = saveStory({
-      ...state.currentStory,
+  if (anyReady) {
+    const latestStoredStory = getStories().find((item) => item.id === story.id) || startedStory;
+    const completedStory = saveStory({
+      ...latestStoredStory,
       hasMovie: true,
       movieHeroShots: heroShots,
       movieApproved: false,
     });
+    if (state.currentStory?.id === story.id) state.currentStory = completedStory;
     if (failed === 0) {
       trackPilotEvent("movie_created");
     }
+  }
+  updateMovieProgressCard(startedStory, toRun.length, toRun.length);
+  if (failed === 0) {
+    upsertMovieNotification(startedStory, {
+      status: "ready",
+      completed: toRun.length,
+      total: toRun.length,
+      unread: true,
+    });
+    showMovieCompletionToast(startedStory);
+  } else {
+    upsertMovieNotification(startedStory, {
+      status: "failed",
+      completed,
+      total: toRun.length,
+      unread: true,
+    });
   }
   if (state.currentStory?.id === story.id) {
     setStatus(
@@ -3524,7 +3731,7 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
         ? lastErrorMessage && completed === 0
           ? lastErrorMessage
           : `${completed} clip${completed === 1 ? "" : "s"} ready, ${failed} failed${lastErrorMessage ? ` (${lastErrorMessage})` : ""}. Tap “Animate remaining” above to retry.`
-        : "Hero clips are ready! Preview your hybrid movie and approve it before adding it to My stories."
+        : "Your movie is ready! Watch the animated short film, then approve it for My stories."
     );
     await renderMoviePilotStudio(state.currentStory);
   }
@@ -3549,6 +3756,58 @@ $("#revise-movie-button")?.addEventListener("click", () => {
   const targets = targetVal === "all" ? heroShots : [Number(targetVal)].filter((n) => Number.isInteger(n));
   runMovieClipBatch(story, targets, { directorNotes: notes }).catch(() => {});
 });
+
+$("#notification-button")?.addEventListener("click", () => {
+  const panel = $("#notification-panel");
+  const willOpen = panel?.classList.contains("hidden");
+  panel?.classList.toggle("hidden", !willOpen);
+  $("#notification-button")?.setAttribute("aria-expanded", String(Boolean(willOpen)));
+  if (willOpen) {
+    const items = readMovieNotifications().map((item) => ({ ...item, unread: false }));
+    writeMovieNotifications(items);
+    renderMovieNotifications();
+  }
+});
+
+$("#close-notifications")?.addEventListener("click", () => {
+  $("#notification-panel")?.classList.add("hidden");
+  $("#notification-button")?.setAttribute("aria-expanded", "false");
+});
+
+$("#movie-complete-close")?.addEventListener("click", dismissMovieCompletionToast);
+$("#movie-complete-dismiss")?.addEventListener("click", dismissMovieCompletionToast);
+$("#movie-complete-watch")?.addEventListener("click", () => {
+  const story = getStories().find((item) => item.id === movieCompletionStoryId);
+  dismissMovieCompletionToast();
+  if (!story) return;
+  renderStory(story);
+  showView("create");
+  openStorybookModal(story, 0, $("#movie-complete-watch"), { preferMovie: true });
+});
+
+document.addEventListener("click", (event) => {
+  const center = $("#notification-center");
+  const panel = $("#notification-panel");
+  if (!center || !panel || panel.classList.contains("hidden")) return;
+  if (!center.contains(event.target)) {
+    panel.classList.add("hidden");
+    $("#notification-button")?.setAttribute("aria-expanded", "false");
+  }
+});
+
+document.addEventListener("keydown", (event) => {
+  if (event.key !== "Escape") return;
+  const panel = $("#notification-panel");
+  if (panel && !panel.classList.contains("hidden")) {
+    panel.classList.add("hidden");
+    $("#notification-button")?.setAttribute("aria-expanded", "false");
+    $("#notification-button")?.focus();
+    return;
+  }
+  if (movieCompletionStoryId) dismissMovieCompletionToast();
+});
+
+renderMovieNotifications();
 
 $("#approve-movie-button").addEventListener("click", async () => {
   const story = state.currentStory;
