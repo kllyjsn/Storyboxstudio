@@ -228,22 +228,35 @@ export function evaluateStoryQuality(story, fixture) {
   };
 }
 
-export function formatEvalMarkdown(results, { mode = "live", staged = false } = {}) {
+export function resolveEvalPipeline(fixture, { mode = "live", staged = false, oneShot = false } = {}) {
+  if (mode === "dry-run") return "dry-run";
+  const useStaged = staged || (!oneShot && fixture.profile.minutes >= 5);
+  return useStaged ? "staged" : "one-shot";
+}
+
+export function formatEvalMarkdown(results, { mode = "live", staged = false, oneShot = false } = {}) {
   const passedAll = results.filter((r) => r.pass).length;
+  const pipelines = [...new Set(results.map((r) => r.pipeline).filter(Boolean))];
+  const modeLabel =
+    mode === "dry-run"
+      ? "dry-run"
+      : pipelines.length
+        ? `${mode}: ${pipelines.join(" + ")}`
+        : `${mode}${staged ? ": staged" : oneShot ? ": one-shot" : ""}`;
   const lines = [
-    `# Storybox Story Quality Eval (${mode}${staged ? ", staged outline+chapters" : ""})`,
+    `# Storybox Story Quality Eval (${modeLabel})`,
     "",
     `Overall: **${passedAll} / ${results.length} age bands passed all rubric checks.**`,
     "",
-    "| Age | Case | Title | Words | Avg words/sent | Score | Key checks |",
-    "|---|---|---|---:|---:|---|---|",
+    "| Age | Pipeline | Case | Title | Words | Avg words/sent | Score | Key checks |",
+    "|---|---|---|---|---:|---:|---|---|",
   ];
   for (const r of results) {
     const summary = r.checks
       .map((c) => `${c.pass ? "PASS" : "FAIL"} ${c.name} (${c.detail})`)
       .join("; ");
     lines.push(
-      `| ${r.age} | ${r.label} | ${r.title} | ${r.totalWords} | ${r.avgSentenceWords} | ${r.passedCount}/${r.totalChecks} | ${summary} |`
+      `| ${r.age} | ${r.pipeline || mode} | ${r.label} | ${r.title} | ${r.totalWords} | ${r.avgSentenceWords} | ${r.passedCount}/${r.totalChecks} | ${summary} |`
     );
   }
   lines.push("");
@@ -259,11 +272,11 @@ export function formatEvalMarkdown(results, { mode = "live", staged = false } = 
 async function generateFixtureStory(fixture, { mode, staged, oneShot = false }) {
   const p = fixture.profile;
   const targetWords = ALLOWED_LENGTHS[p.minutes] || 500;
-  if (mode === "dry-run") {
+  const pipeline = resolveEvalPipeline(fixture, { mode, staged, oneShot });
+  if (pipeline === "dry-run") {
     return demoStory(p.nickname, p.interests, p.lesson, p.minutes, p.learningFocus);
   }
-  const useStaged = staged || (!oneShot && p.minutes >= 5);
-  if (useStaged) {
+  if (pipeline === "staged") {
     const outline = await openrouterStoryOutline(
       buildStoryOutlinePrompt({ ...p, targetWords })
     );
@@ -309,16 +322,17 @@ async function main() {
 
   const results = [];
   for (const fixture of selected) {
-    process.stderr.write(`Evaluating ${fixture.id} (${mode}${staged ? ", staged" : ""})...\n`);
+    const pipeline = resolveEvalPipeline(fixture, { mode, staged, oneShot });
+    process.stderr.write(`Evaluating ${fixture.id} (${mode}, ${pipeline})...\n`);
     const story = await generateFixtureStory(fixture, { mode, staged, oneShot });
-    const evalResult = evaluateStoryQuality(story, fixture);
+    const evalResult = { ...evaluateStoryQuality(story, fixture), pipeline };
     results.push(evalResult);
     process.stderr.write(
-      `  -> ${evalResult.pass ? "PASS" : "FAIL"} (${evalResult.passedCount}/${evalResult.totalChecks}) "${evalResult.title}" [${evalResult.totalWords} words, ${evalResult.avgSentenceWords} w/s]\n`
+      `  -> ${evalResult.pass ? "PASS" : "FAIL"} (${evalResult.passedCount}/${evalResult.totalChecks}) "${evalResult.title}" [${evalResult.totalWords} words, ${evalResult.avgSentenceWords} w/s, ${pipeline}]\n`
     );
   }
 
-  const markdown = formatEvalMarkdown(results, { mode, staged });
+  const markdown = formatEvalMarkdown(results, { mode, staged, oneShot });
   if (outPath) {
     fs.mkdirSync(path.dirname(path.resolve(outPath)), { recursive: true });
     fs.writeFileSync(outPath, markdown, "utf8");
