@@ -284,6 +284,64 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
       `overflow=${formCheck.overflow}px`
     );
 
+    // 1b. Hero short film preview plays cleanly at 1080p with synchronized English captions
+    const heroVideoCheck = await evalInPage(
+      cdp,
+      sessionId,
+      `(async () => {
+        const video = document.querySelector(".hero-preview-video");
+        if (!video) return { found: false };
+        const trackEl = video.querySelector('track[kind="captions"]');
+        const trackSrc = trackEl?.getAttribute("src") || "";
+        const vttText = trackSrc ? await fetch(trackSrc).then((r) => (r.ok ? r.text() : "")) : "";
+        const cueCount = (vttText.match(/\\d{2}:\\d{2}\\.\\d{3}\\s+-->\\s+\\d{2}:\\d{2}\\.\\d{3}/g) || []).length;
+        if (video.readyState < 1) {
+          await new Promise((resolve) => {
+            const done = () => resolve(true);
+            video.addEventListener("loadedmetadata", done, { once: true });
+            video.addEventListener("error", done, { once: true });
+            setTimeout(done, 5000);
+            video.load();
+          });
+        }
+        video.muted = true;
+        let played = false;
+        try {
+          await video.play();
+          await new Promise((r) => setTimeout(r, 250));
+          played = !video.paused && video.currentTime > 0;
+        } catch {
+          played = false;
+        } finally {
+          video.pause();
+          video.currentTime = 0;
+        }
+        return {
+          found: true,
+          width: video.videoWidth,
+          height: video.videoHeight,
+          duration: Number(video.duration || 0),
+          played,
+          vttHeader: vttText.startsWith("WEBVTT"),
+          cueCount,
+        };
+      })()`
+    );
+    assertCheck(
+      heroVideoCheck.found &&
+        heroVideoCheck.width === 1920 &&
+        heroVideoCheck.height === 1080 &&
+        heroVideoCheck.duration >= 60 &&
+        heroVideoCheck.played,
+      `Hero preview film plays at 1080p at ${viewport.width}px`,
+      `${heroVideoCheck.width}x${heroVideoCheck.height}, ${heroVideoCheck.duration.toFixed(1)}s, played=${heroVideoCheck.played}`
+    );
+    assertCheck(
+      heroVideoCheck.vttHeader && heroVideoCheck.cueCount >= 5,
+      `Hero preview English WebVTT captions load cleanly at ${viewport.width}px`,
+      `WEBVTT=${heroVideoCheck.vttHeader}, cues=${heroVideoCheck.cueCount}`
+    );
+
     // 2. Render both Letter and 8x8 Square PDFs with local artwork + multi-spread chapter 1 + chapter 2
     const pdfCheck = await evalInPage(
       cdp,
