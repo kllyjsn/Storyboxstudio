@@ -4068,7 +4068,8 @@ test("Alexis feedback fixes: focused single-concept prompt, authentic 6-7 early 
   assert.match(prompt67, /authentic early chapter-book level/);
   assert.match(prompt67, /Explicitly avoid preschool or toddler tone/);
 
-  assert.match(app, /const hasAnyLocalArt = blobs\.some\(Boolean\);/);
-  assert.match(app, /const includeArt = story\.illustrationsApproved === true \|\| hasAnyLocalArt;/);
+  assert.match(app, /const hasCurrentArt = story\.hasIllustrations === true;/);
+  assert.match(app, /let includeArt = story\.illustrationsApproved === true && hasCurrentArt;/);
+  assert.match(app, /if \(hasCurrentArt && story\.illustrationsApproved !== true\)/);
   assert.match(app, /if \(state\.illustratingStory\?\.id === story\.id\)/);
 });

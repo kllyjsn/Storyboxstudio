@@ -4733,13 +4733,45 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
   if (statusEl) setStatus(statusEl, "Formatting your printable watercolor picture book…", true);
   try {
     const { layout, spreads } = getStoryDisplaySpreads(story);
-    const blobs = await getStoryIllustrations(story.id, spreads.length, layout);
-    const hasAnyLocalArt = blobs.some(Boolean);
-    const includeArt = story.illustrationsApproved === true || hasAnyLocalArt;
+    const hasCurrentArt = story.hasIllustrations === true;
+    const blobs = hasCurrentArt ? await getStoryIllustrations(story.id, spreads.length, layout) : [];
+    let includeArt = story.illustrationsApproved === true && hasCurrentArt;
+    if (hasCurrentArt && story.illustrationsApproved !== true) {
+      const missingBeforeApproval = blobs.filter((blob) => !blob).length;
+      if (missingBeforeApproval > 0) {
+        if (statusEl) {
+          setStatus(
+            statusEl,
+            "Finish and approve every watercolor illustration on the device where it was painted before printing."
+          );
+        }
+        return;
+      }
+      if (
+        !window.confirm(
+          "Your watercolor illustrations are painted but not approved yet. Approve the artwork now so all illustrations are included in your PDF?"
+        )
+      ) {
+        if (statusEl) {
+          setStatus(
+            statusEl,
+            "PDF export paused. Review and approve the watercolor artwork above, then tap Print / Save PDF."
+          );
+        }
+        return;
+      }
+      story = saveStory({ ...story, illustrationsApproved: true });
+      if (state.currentStory?.id === story.id) {
+        state.currentStory = story;
+        await renderPreviewIllustrations(story);
+      }
+      trackPilotEvent("storybook_illustrated");
+      includeArt = true;
+    }
     let missingArtCount = 0;
     const dataUrls = await Promise.all(
       spreads.map(async (_, idx) => {
-        const blob = blobs[idx];
+        const blob = includeArt ? blobs[idx] : null;
         if (!blob) {
           if (includeArt) missingArtCount += 1;
           return "";
@@ -4754,15 +4786,15 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
     );
     const missingArtNote =
       includeArt && missingArtCount > 0
-        ? ` Note: ${missingArtCount} of ${spreads.length} watercolor illustrations are not yet saved on this device and were omitted.`
+        ? ` Note: ${missingArtCount} of ${spreads.length} approved watercolor illustrations are saved on another device and were omitted.`
         : !includeArt
-          ? " Text-only edition (paint illustrations on this device to include watercolor artwork in the PDF)."
+          ? " Text-only edition (paint and approve artwork on this device to include watercolor illustrations in the PDF)."
           : "";
     if (
       includeArt &&
       missingArtCount > 0 &&
       !window.confirm(
-        `${missingArtCount} of ${spreads.length} watercolor illustrations are not on this device yet. Continue with an incomplete picture book?`
+        `${missingArtCount} of ${spreads.length} approved watercolor illustrations are not on this device. Continue with an incomplete picture book?`
       )
     ) {
       if (statusEl) setStatus(statusEl, "Printing canceled. Open this story on the device where its artwork was created.");
