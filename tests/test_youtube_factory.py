@@ -16,6 +16,32 @@ MATH_EPISODE = "ep01b-stepping-stone-pattern"
 
 
 class TestYouTubeEpisodeFactory(unittest.TestCase):
+    def test_long_animation_plays_forward_then_settles_on_final_frame(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            source = Path(tmpdir) / "source.mp4"
+            output = Path(tmpdir) / "output.mp4"
+            subprocess.run(
+                ["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "nullsrc=s=160x90:r=10:d=5",
+                 "-vf", "geq=lum='30+3*N':cb=128:cr=128", "-c:v", "libx264", str(source)],
+                check=True,
+            )
+            factory.normalize_beat_animation_segment(source, output, 10.0)
+            self.assertAlmostEqual(factory.probe_duration(output), 10.0, delta=1 / 30)
+            decoded = subprocess.run(
+                ["ffmpeg", "-v", "error", "-i", str(output), "-vf", "scale=2:2",
+                 "-pix_fmt", "gray", "-f", "rawvideo", "pipe:1"],
+                capture_output=True, check=True,
+            )
+            values = decoded.stdout[::4]
+            self.assertEqual(len(values), 300)
+            self.assertGreater(values[210] - values[0], 100)
+            self.assertTrue(all(b >= a - 2 for a, b in zip(values, values[1:])))
+            self.assertLessEqual(max(values[220:]) - min(values[220:]), 2)
+            self.assertEqual(sorted(p.name for p in Path(tmpdir).iterdir()), ["output.mp4", "source.mp4"])
+
     def test_interactive_screenplay_retries_with_word_shortfall(self):
         sys.path.insert(0, str(REPO_ROOT / "scripts"))
         import build_youtube_episode as factory

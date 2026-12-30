@@ -205,15 +205,20 @@
       : `<link rel="stylesheet" href="${safeCssHref}">`;
 
     const interiorPages = [];
+    const seenHtmlChapters = new Set();
     list.forEach((spread, idx) => {
       const imgSrc = safeImages[idx] || "";
       const chapterNum = Number.isInteger(spread.chapterIndex) ? spread.chapterIndex + 1 : idx + 1;
+      const isChapterStart = !seenHtmlChapters.has(chapterNum);
+      seenHtmlChapters.add(chapterNum);
       const heading = spread.chapterTitle || `Chapter ${chapterNum}`;
       const chunks = paginateTextForPrint(spread.text || "", imgSrc ? 620 : 1250, 1250);
       chunks.forEach((chunk, chunkIdx) => {
+        const showChapterHeading = isChapterStart && chunkIdx === 0;
         interiorPages.push({
           chapterNum,
-          heading: chunkIdx === 0 ? heading : `${heading} (continued)`,
+          heading: showChapterHeading ? heading : "",
+          showChapterHeading,
           imgSrc: chunkIdx === 0 ? imgSrc : "",
           text: chunk,
         });
@@ -224,6 +229,7 @@
     const spreadPages = interiorPages
       .map((page, idx) => {
         const heading = escapeHtml(page.heading);
+        const artAlt = heading || `Chapter ${page.chapterNum}`;
         const paragraphs = String(page.text || "")
           .split(/\n+/)
           .map((p) => p.trim())
@@ -232,13 +238,17 @@
           .join("");
         return `
         <section class="book-page spread-page">
-          <div class="page-top">
+          ${
+            page.showChapterHeading
+              ? `<div class="page-top">
             <span class="chapter-eyebrow">Chapter ${page.chapterNum}</span>
             <h2>${heading}</h2>
-          </div>
+          </div>`
+              : ""
+          }
           ${
             page.imgSrc
-              ? `<figure class="spread-art"><img src="${page.imgSrc}" alt="${heading} watercolor illustration"></figure>`
+              ? `<figure class="spread-art"><img src="${page.imgSrc}" alt="${artAlt} watercolor illustration"></figure>`
               : ""
           }
           <div class="spread-text${page.imgSrc ? "" : " text-only"}">${paragraphs}</div>
@@ -545,15 +555,20 @@
     const coverImageSrc = safeImages.find(Boolean) || "";
 
     const interiorPages = [];
+    const seenPdfChapters = new Set();
     list.forEach((spread, idx) => {
       const imgSrc = safeImages[idx] || "";
       const chapterNum = Number.isInteger(spread.chapterIndex) ? spread.chapterIndex + 1 : idx + 1;
+      const isChapterStart = !seenPdfChapters.has(chapterNum);
+      seenPdfChapters.add(chapterNum);
       const heading = spread.chapterTitle || `Chapter ${chapterNum}`;
       const chunks = paginateTextForPrint(spread.text || "", imgSrc ? 520 : 1050, 1050);
       chunks.forEach((chunk, chunkIdx) => {
+        const showChapterHeading = isChapterStart && chunkIdx === 0;
         interiorPages.push({
           chapterNum,
-          heading: chunkIdx === 0 ? heading : `${heading} (continued)`,
+          heading: showChapterHeading ? heading : "",
+          showChapterHeading,
           imgSrc: chunkIdx === 0 ? imgSrc : "",
           text: chunk,
         });
@@ -760,8 +775,8 @@
     for (const page of interiorPages) {
       const hasImg = Boolean(page.imgSrc);
       ctx.font = L.headingFont;
-      const headingLines = wrapCanvasText(ctx, page.heading, contentW);
-      const headingHeight = headingLines.length * L.headingLineH;
+      const headingLines = page.showChapterHeading ? wrapCanvasText(ctx, page.heading, contentW) : [];
+      const headingHeight = page.showChapterHeading ? headingLines.length * L.headingLineH : 0;
       const artHeight = hasImg
         ? Math.round(contentW * L.spreadArtRatio) + L.spreadArtTopPad + L.spreadArtBottomPad
         : L.spreadNoArtPad;
@@ -769,18 +784,21 @@
       const lineHeight = hasImg ? L.bodyImgLineH : L.bodyTextLineH;
       ctx.font = `400 ${fontSize}px Georgia, serif`;
       const allLines = wrapCanvasText(ctx, page.text, contentW);
-      const firstStartY = L.headingY + headingHeight + artHeight;
+      const firstStartY =
+        (page.showChapterHeading ? L.headingY + headingHeight : L.chapterEyebrowY) + artHeight;
       const firstCapacity = Math.max(2, Math.floor((L.maxTextY - firstStartY) / lineHeight));
-      const contStartY = L.headingY + L.headingLineH + L.spreadNoArtPad;
+      const contStartY = L.chapterEyebrowY + L.spreadNoArtPad;
       const contCapacity = Math.max(4, Math.floor((L.maxTextY - contStartY) / L.bodyTextLineH));
       let offset = 0;
       let part = 0;
       while (offset < allLines.length || part === 0) {
         const cap = part === 0 ? firstCapacity : contCapacity;
         const slice = allLines.slice(offset, offset + cap);
+        const showChapterHeading = part === 0 && page.showChapterHeading;
         finalInteriorPages.push({
           chapterNum: page.chapterNum,
-          heading: part === 0 ? page.heading : `${page.heading.replace(/ \(continued\)$/, "")} (continued)`,
+          heading: showChapterHeading ? page.heading : "",
+          showChapterHeading,
           imgSrc: part === 0 ? page.imgSrc : "",
           lines: slice,
         });
@@ -1062,24 +1080,27 @@
       paintPageBase();
       const pageTextRuns = [];
       ctx.textAlign = "left";
-      ctx.fillStyle = "#a85a3b";
-      ctx.font = L.chapterEyebrowFont;
-      ctx.fillText(`CHAPTER ${page.chapterNum}`, margin, L.chapterEyebrowY);
-      pageTextRuns.push({
-        text: `CHAPTER ${page.chapterNum}`,
-        x: margin,
-        y: L.chapterEyebrowY,
-        fontSize: L.chapterEyebrowSize,
-      });
+      let cursorY = L.chapterEyebrowY;
+      if (page.showChapterHeading) {
+        ctx.fillStyle = "#a85a3b";
+        ctx.font = L.chapterEyebrowFont;
+        ctx.fillText(`CHAPTER ${page.chapterNum}`, margin, L.chapterEyebrowY);
+        pageTextRuns.push({
+          text: `CHAPTER ${page.chapterNum}`,
+          x: margin,
+          y: L.chapterEyebrowY,
+          fontSize: L.chapterEyebrowSize,
+        });
 
-      ctx.fillStyle = "#2d251e";
-      ctx.font = L.headingFont;
-      const headingLines = wrapCanvasText(ctx, page.heading, contentW);
-      let cursorY = L.headingY;
-      for (const line of headingLines) {
-        ctx.fillText(line, margin, cursorY);
-        pageTextRuns.push({ text: line, x: margin, y: cursorY, fontSize: L.headingSize });
-        cursorY += L.headingLineH;
+        ctx.fillStyle = "#2d251e";
+        ctx.font = L.headingFont;
+        const headingLines = wrapCanvasText(ctx, page.heading, contentW);
+        cursorY = L.headingY;
+        for (const line of headingLines) {
+          ctx.fillText(line, margin, cursorY);
+          pageTextRuns.push({ text: line, x: margin, y: cursorY, fontSize: L.headingSize });
+          cursorY += L.headingLineH;
+        }
       }
 
       const spreadImg = page.imgSrc ? await loadImageForCanvas(page.imgSrc) : null;

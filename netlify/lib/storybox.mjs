@@ -421,8 +421,10 @@ const AGE_PEDAGOGY_RULES = {
     "- Introduce 2-3 vivid, expressive words naturally in context so a child understands them from the scene without lecturing.",
   ],
   "6-7": [
-    "- For ages 6-7: encourage visible thinking (See-Think-Wonder), testing a gentle hypothesis when solving a problem, spotting patterns or cause-and-effect, and showing perseverance after a small setback.",
-    "- Use rich tier-2 vocabulary in natural dialogue and narration while keeping the story warm and unhurried.",
+    "- For ages 6-7: write at an authentic early chapter-book level (think Magic Tree House, Mercy Watson, or Zoey and Sassafras) with real plot momentum, genuine small stakes, cleverness, humor, and natural dialogue between characters.",
+    "- Explicitly avoid preschool or toddler tone: no babyish sing-song refrains, no talking-down narration, and no patronizing morals. Respect the reader's growing independence and curiosity.",
+    "- Encourage visible thinking (See-Think-Wonder), testing a hypothesis when solving a real challenge, spotting patterns or cause-and-effect, and showing grit and perseverance after a setback.",
+    "- Use rich tier-2 vocabulary woven naturally into action and dialogue.",
   ],
   "8-10": [
     "- For ages 8-10: include layered perspective-taking, real-world curiosity (nature, craft, patterns, or community), rich literary vocabulary in context, and independent problem-solving paired with wise collaboration.",
@@ -490,6 +492,7 @@ export function buildStoryPrompt({
     "- Create original characters and settings. Do not imitate franchises, celebrities, living authors, or recognizable copyrighted characters, even if the request hints at one.",
     "- Use the nickname only. Invent no surname, school, address, contact detail, or other identifying fact.",
     "- Write for listening: natural sentences, light dialogue, no stage directions, and no lists.",
+    "- Focus the entire story on ONE cohesive setting and adventure. If the parent lists several unrelated interests (for example, multiple sports or hobbies), choose the strongest ONE as the main plot and setting, and weave at most one other detail lightly as a character trait or brief mention—never cram unrelated activities into one chaotic plot.",
     "- Embed learning organically through story wonder and character curiosity—never lecture, quiz, or sound like a worksheet.",
     ...ageRules,
     "- Split the story into 3 to 5 useful audio chapters. Do not use markdown.",
@@ -530,6 +533,7 @@ export function buildStoryChapterPrompt({ outline, chapterIndex, targetWords, pr
     `Chapter beat: ${chapter.beat}`,
     priorChapterText ? `Previous chapter ending for continuity: ${priorChapterText}` : "",
     `Target length: approximately ${targetWords} words.`,
+    "Stay strictly within the outline's ONE chosen setting and adventure. If the family interests list includes other unrelated topics that the outline did not pick, do not reintroduce them.",
     "Use age-appropriate, warm language and natural narration. Keep conflict mild and weave curiosity organically without lecturing.",
     ...ageRules,
     "Do not add markdown, stage directions, lists, franchises, celebrities, living-author imitation, personal details, dangerous behavior, or secrets from trusted adults.",

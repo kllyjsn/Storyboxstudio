@@ -12,7 +12,7 @@ import { isYouTubeFactoryAdmin } from "../lib/youtube-factory.mjs";
 
 const METRICS_STORE = "storybox-pilot-metrics";
 const FEEDBACK_NOTES_KEY = "feedback/notes";
-export const MAX_FEEDBACK_NOTE_LENGTH = 180;
+export const MAX_FEEDBACK_NOTE_LENGTH = 500;
 const VIDEO_VOTE_COOKIE = "storybox-video-vote";
 const VIDEO_INTEREST_EVENTS = new Set(["video_interest_yes", "video_interest_no"]);
 const FEEDBACK_EVENTS = new Set([

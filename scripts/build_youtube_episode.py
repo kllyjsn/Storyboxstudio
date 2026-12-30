@@ -1085,33 +1085,35 @@ def normalize_beat_animation_segment(anim_mp4: Path, out_mp4: Path, target_durat
         f"crop={VIDEO_WIDTH}:{VIDEO_HEIGHT},setsar=1"
     )
     cmd = ["ffmpeg", "-y", "-loglevel", "error", "-filter_threads", "2", "-filter_complex_threads", "2"]
+    target_frames = max(1, round(target_duration_sec * VIDEO_FPS))
     target_args = [
-        "-t", f"{target_duration_sec:.3f}", "-an", "-c:v", "libx264",
+        "-frames:v", str(target_frames), "-an", "-c:v", "libx264",
         "-preset", "fast", "-pix_fmt", "yuv420p", "-crf", "19", str(out_mp4),
     ]
-    if target_duration_sec <= actual * 1.5:
-        slow = f"setpts={max(1, target_duration_sec / actual):.9f}*(PTS-STARTPTS),fps={VIDEO_FPS}"
-        subprocess.run(cmd + ["-i", str(anim_mp4), "-vf", f"{slow},{size_filter}"] + target_args, check=True)
+    stretch = min(target_duration_sec, actual * 1.45) if target_duration_sec > actual * 1.5 else target_duration_sec
+    forward_frames = min(target_frames, max(1, round(stretch * VIDEO_FPS)))
+    forward = (
+        f"setpts={max(1, stretch / actual):.9f}*(PTS-STARTPTS),fps={VIDEO_FPS},{size_filter},format=yuv420p,"
+        f"tpad=stop_mode=clone:stop={forward_frames},trim=end_frame={forward_frames}"
+    )
+    settle_frames = target_frames - forward_frames
+    if not settle_frames:
+        subprocess.run(cmd + ["-i", str(anim_mp4), "-vf", forward] + target_args, check=True)
         return
 
-    loop_path = out_mp4.with_suffix(".cycle.mp4")
-    try:
-        subprocess.run(
-            cmd + [
-                "-i", str(anim_mp4),
-                "-filter_complex",
-                f"[0:v]setpts=(PTS-STARTPTS)/0.75,fps={VIDEO_FPS},format=yuv420p,split[fwd][back];"
-                "[back]reverse[r];[fwd][r]concat=n=2:v=1:a=0[cycle]",
-                "-map", "[cycle]", "-c:v", "libx264", "-preset", "fast", "-crf", "16", str(loop_path),
-            ],
-            check=True,
-        )
-        subprocess.run(
-            cmd + ["-stream_loop", "-1", "-i", str(loop_path), "-vf", f"{size_filter},fps={VIDEO_FPS}"] + target_args,
-            check=True,
-        )
-    finally:
-        loop_path.unlink(missing_ok=True)
+    zoom = f"1+0.025*(1-cos(PI*on/{max(1, settle_frames - 1)}))"
+    graph = (
+        f"[0:v]{forward},split[motion][tail];"
+        f"[tail]trim=start_frame={forward_frames - 1},setpts=PTS-STARTPTS,"
+        f"zoompan=z='{zoom}':x='iw/2-iw/(2*zoom)':y='ih/2-ih/(2*zoom)'"
+        f":d={settle_frames}:s={VIDEO_WIDTH}x{VIDEO_HEIGHT}:fps={VIDEO_FPS}[settle];"
+        f"[motion][settle]concat=n=2:v=1:a=0,settb=1/{VIDEO_FPS},setpts=N,"
+        f"tpad=stop_mode=clone:stop=1,fps={VIDEO_FPS}[out]"
+    )
+    subprocess.run(
+        cmd + ["-i", str(anim_mp4), "-filter_complex", graph, "-map", "[out]"] + target_args,
+        check=True,
+    )
 
 
 def render_contact_sheet(plates: list[Path], out_png: Path) -> None:
