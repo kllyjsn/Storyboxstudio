@@ -1613,7 +1613,18 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const downloadBtn = $("#download-movie-button");
   const shareBtn = $("#share-movie-button");
   const pilot = state.moviePilot;
-  const hasMovieAccess = Boolean(pilot?.invited || pilot?.unlimited || story?.hasMovie || story?.movieApproved);
+  const hasPendingMovieJob = Boolean(
+    story?.id &&
+      Object.values(readPendingMovieJobs()).some(
+        (item) =>
+          item?.storyId === story.id &&
+          typeof item?.jobToken === "string" &&
+          Date.now() - Number(item.savedAt || 0) < 30 * 60 * 1000
+      )
+  );
+  const hasMovieAccess = Boolean(
+    pilot?.invited || pilot?.unlimited || story?.hasMovie || story?.movieApproved || hasPendingMovieJob
+  );
   box.classList.toggle("hidden", !hasMovieAccess);
   if (!hasMovieAccess) return;
   const busy = state.creatingMovieStory?.id === story?.id;
@@ -2068,6 +2079,8 @@ function renderFamilyVoicePanel(story = state.currentStory) {
   if (idleEl) idleEl.classList.toggle("hidden", isLive || hasDraft || Boolean(savedRecord));
 
   if (isLive) {
+    const familyDisclosure = $("#family-voice-disclosure");
+    if (familyDisclosure && !familyDisclosure.open) familyDisclosure.open = true;
     if (liveStateEl) {
       liveStateEl.textContent =
         recState.status === "requesting"
@@ -5819,6 +5832,14 @@ async function submitVideoInterest(interested) {
 
 $("#video-interest-yes")?.addEventListener("click", () => submitVideoInterest(true));
 $("#video-interest-no")?.addEventListener("click", () => submitVideoInterest(false));
+$("#family-voice-disclosure")?.addEventListener("toggle", (event) => {
+  const disclosure = event.currentTarget;
+  const status = familyRecorderUi.controller?.getState?.().status || "idle";
+  const isLive = status === "requesting" || status === "recording" || status === "paused";
+  if (isLive && !disclosure.open) {
+    disclosure.open = true;
+  }
+});
 
 function clearLibraryAudioUrls() {
   libraryAudioUrls.forEach((url) => URL.revokeObjectURL(url));
