@@ -3196,6 +3196,13 @@ $$("[data-story-feedback]").forEach((button) => {
   });
 });
 
+$("#story-feedback-note")?.addEventListener("keydown", (event) => {
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+    event.preventDefault();
+    $("#story-feedback-note-form")?.requestSubmit();
+  }
+});
+
 $("#story-feedback-note-form")?.addEventListener("submit", async (event) => {
   event.preventDefault();
   const story = state.currentStory;
@@ -4736,9 +4743,13 @@ function closePdfReadyModal() {
   if (pdfReadyState?.url) {
     URL.revokeObjectURL(pdfReadyState.url);
   }
-  const trigger = pdfReadyState?.trigger || null;
+  const storyId = pdfReadyState?.story?.id || "";
+  let trigger = pdfReadyState?.trigger || null;
   pdfReadyState = null;
   setPdfReadyActionsBusy(false);
+  if (trigger && !trigger.isConnected && storyId) {
+    trigger = $$("[data-print-book]").find((btn) => btn.dataset.printBook === storyId) || null;
+  }
   trigger?.focus?.();
 }
 
@@ -4853,6 +4864,15 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
     if (statusEl) setStatus(statusEl, "Approve this story before printing a keepsake picture book.");
     return;
   }
+  if (state.illustratingStory?.id === story.id) {
+    if (statusEl) {
+      setStatus(
+        statusEl,
+        "Watercolor illustrations are still painting — wait a moment for them to finish so all artwork appears in your PDF."
+      );
+    }
+    return;
+  }
   const originalLabel = buttonEl?.textContent || "";
   if (buttonEl) {
     buttonEl.disabled = true;
@@ -4861,12 +4881,56 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
   if (statusEl) setStatus(statusEl, "Formatting your printable watercolor picture book…", true);
   try {
     const { layout, spreads } = getStoryDisplaySpreads(story);
-    const includeArt = story.illustrationsApproved === true;
-    const blobs = includeArt ? await getStoryIllustrations(story.id, spreads.length, layout) : [];
+    const hasCurrentArt = story.hasIllustrations === true;
+    const blobs = hasCurrentArt ? await getStoryIllustrations(story.id, spreads.length, layout) : [];
+    let includeArt = story.illustrationsApproved === true && hasCurrentArt;
+    if (hasCurrentArt && story.illustrationsApproved !== true) {
+      const missingBeforeApproval = blobs.filter((blob) => !blob).length;
+      if (missingBeforeApproval > 0) {
+        if (
+          !window.confirm(
+            `Only ${spreads.length - missingBeforeApproval} of ${spreads.length} watercolor illustrations are finished on this device. Export a text-only PDF for now?`
+          )
+        ) {
+          if (statusEl) {
+            setStatus(
+              statusEl,
+              "PDF export paused. Finish and approve every watercolor illustration before printing."
+            );
+          }
+          return;
+        }
+      } else {
+        if (
+          !window.confirm(
+            "Your watercolor illustrations are painted but not approved yet. Approve the artwork now so all illustrations are included in your PDF?"
+          )
+        ) {
+          if (statusEl) {
+            setStatus(
+              statusEl,
+              "PDF export paused. Review and approve the watercolor artwork above, then tap Print / Save PDF."
+            );
+          }
+          return;
+        }
+        story = saveStory({ ...story, illustrationsApproved: true });
+        if (state.currentStory?.id === story.id) {
+          state.currentStory = story;
+          await renderPreviewIllustrations(story);
+        }
+        await renderLibrary();
+        if (buttonEl && !buttonEl.isConnected) {
+          buttonEl = $$("[data-print-book]").find((btn) => btn.dataset.printBook === story.id) || buttonEl;
+        }
+        trackPilotEvent("storybook_illustrated");
+        includeArt = true;
+      }
+    }
     let missingArtCount = 0;
     const dataUrls = await Promise.all(
       spreads.map(async (_, idx) => {
-        const blob = blobs[idx];
+        const blob = includeArt ? blobs[idx] : null;
         if (!blob) {
           if (includeArt) missingArtCount += 1;
           return "";
@@ -4883,7 +4947,7 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
       includeArt && missingArtCount > 0
         ? ` Note: ${missingArtCount} of ${spreads.length} approved watercolor illustrations are saved on another device and were omitted.`
         : !includeArt
-          ? " Text-only edition (approve artwork on this device to include watercolor illustrations in the PDF)."
+          ? " Text-only edition (paint and approve artwork on this device to include watercolor illustrations in the PDF)."
           : "";
     if (
       includeArt &&
@@ -6394,12 +6458,15 @@ function renderEditorialInbox(data) {
       const videoHash = item.mediaIntegrity?.videoSha256 || "";
       const captionsHash = item.mediaIntegrity?.captionsSha256 || "";
       const deliverableHash = item.mediaIntegrity?.deliverableSha256 || "";
+      const mediaId = encodeURIComponent(item.id);
       const videoBound =
         Boolean(item.videoUrl && videoHash) &&
-        item.videoUrl.toLowerCase().includes(videoHash.slice(0, 16));
+        (item.videoUrl === `/api/editorial-inbox?video=${mediaId}` ||
+          item.videoUrl.toLowerCase().includes(videoHash.slice(0, 16)));
       const captionsBound =
         Boolean(item.captionsUrl && captionsHash) &&
-        item.captionsUrl.toLowerCase().includes(captionsHash.slice(0, 16));
+        (item.captionsUrl === `/api/editorial-inbox?captions=${mediaId}` ||
+          item.captionsUrl.toLowerCase().includes(captionsHash.slice(0, 16)));
       const deliverableBound =
         Boolean(item.deliverableUrl && deliverableHash) &&
         item.deliverableUrl.toLowerCase().includes(deliverableHash.slice(0, 16));
