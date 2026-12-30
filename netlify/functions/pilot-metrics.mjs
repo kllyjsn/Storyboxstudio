@@ -12,7 +12,7 @@ import { isYouTubeFactoryAdmin } from "../lib/youtube-factory.mjs";
 
 const METRICS_STORE = "storybox-pilot-metrics";
 const FEEDBACK_NOTES_KEY = "feedback/notes";
-export const MAX_FEEDBACK_NOTE_LENGTH = 180;
+export const MAX_FEEDBACK_NOTE_LENGTH = 500;
 const MAX_RECENT_FEEDBACK_NOTES = 50;
 const FEEDBACK_PII_RE =
   /([A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}|https?:\/\/\S+|\b\d{3}[-.\s]?\d{3}[-.\s]?\d{4}\b)/i;

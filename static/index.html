@@ -210,9 +210,9 @@
               </select>
             </label>
             <label class="wide">
-              <span>What are they into right now?</span>
-              <textarea id="interests" name="interests" required maxlength="240" rows="3" placeholder="Space, friendly robots, and collecting interesting rocks"></textarea>
-              <small class="field-hint">Describe ideas and traits instead of requesting branded characters.</small>
+              <span>One main idea or interest for tonight’s story</span>
+              <textarea id="interests" name="interests" required maxlength="240" rows="3" placeholder="A snowy ski run where they feel brave at the top, or scoring their first soccer goal"></textarea>
+              <small class="field-hint">Focus on one main topic or moment (plus a personality trait or detail if you like)—focused stories read much better than combining several unrelated topics. No branded characters.</small>
             </label>
             <div class="wide create-cast-picker" id="create-cast-picker">
               <div class="create-cast-header">
@@ -350,8 +350,11 @@
                 <button type="button" class="text-button" data-story-feedback="negative">👎 Needs work</button>
               </div>
               <form class="story-feedback-note-form hidden" id="story-feedback-note-form">
-                <input id="story-feedback-note" type="text" maxlength="180" autocomplete="off" aria-label="Optional feedback note" placeholder="Optional: what delighted you or felt clunky? (No names or personal details)">
-                <button type="submit" class="secondary-button compact" id="story-feedback-note-submit">Send note</button>
+                <textarea id="story-feedback-note" rows="3" maxlength="500" autocomplete="off" aria-label="Optional feedback note" placeholder="Optional: what delighted you or felt clunky? Press Send note when finished. (No names or personal details)"></textarea>
+                <div class="story-feedback-note-footer">
+                  <small class="story-feedback-note-count" id="story-feedback-note-count">0 / 500</small>
+                  <button type="submit" class="secondary-button compact" id="story-feedback-note-submit">Send note</button>
+                </div>
               </form>
               <p class="status" id="story-feedback-status" role="status" aria-live="polite" tabindex="-1"></p>
             </section>
