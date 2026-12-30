@@ -384,7 +384,7 @@ function writePendingMovieJob(storyId, spreadIndex, entry) {
   try {
     const jobs = readPendingMovieJobs();
     const key = `${storyId}:${spreadIndex}`;
-    if (entry) jobs[key] = entry;
+    if (entry) jobs[key] = { ...entry, accountOwner: entry.accountOwner ?? (state.cloudOwner || "") };
     else delete jobs[key];
     localStorage.setItem(PENDING_MOVIE_JOBS_KEY, JSON.stringify(jobs));
   } catch {}
@@ -1613,11 +1613,15 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const downloadBtn = $("#download-movie-button");
   const shareBtn = $("#share-movie-button");
   const pilot = state.moviePilot;
+  const storyDigest = story?.id ? storyContentDigest(story) : "";
   const hasPendingMovieJob = Boolean(
-    story?.id &&
+    state.account &&
+      story?.id &&
       Object.values(readPendingMovieJobs()).some(
         (item) =>
           item?.storyId === story.id &&
+          item?.contentDigest === storyDigest &&
+          (!item?.accountOwner || item.accountOwner === state.cloudOwner) &&
           typeof item?.jobToken === "string" &&
           Date.now() - Number(item.savedAt || 0) < 30 * 60 * 1000
       )
@@ -3521,6 +3525,7 @@ async function resumePendingMovieJobs(story) {
     (item) =>
       item?.storyId === story.id &&
       item?.contentDigest === digest &&
+      (!item?.accountOwner || item.accountOwner === state.cloudOwner) &&
       typeof item?.jobToken === "string" &&
       Date.now() - Number(item.savedAt || 0) < 30 * 60 * 1000
   );
