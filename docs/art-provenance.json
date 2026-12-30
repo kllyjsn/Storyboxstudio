@@ -73,15 +73,15 @@
       "poster": "static/art/storybox-preview-poster.jpg",
       "captions": "static/art/storybox-preview-60s.vtt",
       "scene_id": "TRAILER-60S",
-      "label": "Pippa & Bramble 60-second watercolor movie preview",
-      "duration_sec": 60,
-      "resolution": "1280x720 (encoded from 768p clips)",
+      "label": "The Song of Pebble Cove Lighthouse — 1080p watercolor short film preview",
+      "duration_sec": 80,
+      "resolution": "1920x1080 (Veo 3.1 1080p 8s clips)",
       "keyframe_model": "google/gemini-nano-banana-3",
-      "video_model": "tbc/mischief-2",
+      "video_model": "google/veo-3.1-fast + google/veo-3.1-lite",
       "narration_model": "google/gemini-3.8-flash-lite-tts",
-      "narration_voice": "Charon",
+      "narration_voice": "Charon + Puck",
       "provider_route": "OpenRouter",
-      "video_cost_usd": 1.2
+      "video_cost_usd": 4.0
     },
     {
       "file": "static/art/characters/pippa.webp",
