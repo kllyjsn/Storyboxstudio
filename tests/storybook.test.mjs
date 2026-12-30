@@ -4198,7 +4198,7 @@ test("unified Storybook card and calm Reader toolbar hide secondary clutter by d
   assert.doesNotMatch(html, /id="approve-illustrations-button"/);
   assert.doesNotMatch(html, /id="movie-shot-list"/);
   assert.doesNotMatch(html, /id="movie-length-controls"/);
-  assert.match(app, /if \(story\?\.movieApproved === true && Array\.isArray\(story\.movieHeroShots\)\)/);
+  assert.match(app, /if \(\(story\?\.movieApproved === true \|\| story\?\.hasMovie === true\) && Array\.isArray\(story\.movieHeroShots\)\)/);
   assert.match(app, /return defaultMovieHeroShots\(spreads\);/);
   assert.doesNotMatch(app, /Uncheck \$\{/);
   assert.doesNotMatch(app, /use “Retry clip”/);

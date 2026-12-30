@@ -514,7 +514,7 @@ function getStoryMovieTargetMinutes(story) {
 }
 
 function getStoryMovieShots(story, spreads) {
-  if (story?.movieApproved === true && Array.isArray(story.movieHeroShots)) {
+  if ((story?.movieApproved === true || story?.hasMovie === true) && Array.isArray(story.movieHeroShots)) {
     const preserved = story.movieHeroShots.filter(
       (idx) => Number.isInteger(idx) && idx >= 0 && idx < spreads.length
     );
