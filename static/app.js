@@ -1400,7 +1400,7 @@ function renderStoryFeedback(story = state.currentStory) {
     feedback && noteSent
       ? "Thank you. Your anonymous feedback and note were recorded."
       : feedback
-        ? "Thank you. Your anonymous feedback was recorded. You can add an optional 1-line note below."
+        ? "Thank you. Your anonymous feedback was recorded. You can add an optional note below."
         : ""
   );
 }
@@ -4599,9 +4599,13 @@ function closePdfReadyModal() {
   if (pdfReadyState?.url) {
     URL.revokeObjectURL(pdfReadyState.url);
   }
-  const trigger = pdfReadyState?.trigger || null;
+  const storyId = pdfReadyState?.story?.id || "";
+  let trigger = pdfReadyState?.trigger || null;
   pdfReadyState = null;
   setPdfReadyActionsBusy(false);
+  if (trigger && !trigger.isConnected && storyId) {
+    trigger = $$("[data-print-book]").find((btn) => btn.dataset.printBook === storyId) || null;
+  }
   trigger?.focus?.();
 }
 
@@ -4771,7 +4775,7 @@ async function printStorybookPdf(story, { statusEl = null, buttonEl = null } = {
           state.currentStory = story;
           await renderPreviewIllustrations(story);
         }
-        renderLibrary();
+        await renderLibrary();
         if (buttonEl && !buttonEl.isConnected) {
           buttonEl = $$("[data-print-book]").find((btn) => btn.dataset.printBook === story.id) || buttonEl;
         }
