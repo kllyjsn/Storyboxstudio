@@ -4215,3 +4215,81 @@ test("Alexis feedback fixes: focused single-concept prompt, authentic 6-7 early 
   assert.match(app, /if \(hasCurrentArt && story\.illustrationsApproved !== true\)/);
   assert.match(app, /if \(state\.illustratingStory\?\.id === story\.id\)/);
 });
+
+test("Story Quality Eval rubric catches multi-hobby mashups and preschool tone in 6-7 stories while passing focused chapter-book prose", async () => {
+  const { STORY_QUALITY_FIXTURES, evaluateStoryQuality } = await import("../scripts/eval_story_quality.mjs");
+  const fixture67 = STORY_QUALITY_FIXTURES.find((f) => f.profile.age === "6-7");
+  assert.ok(fixture67);
+
+  const mashupStory = {
+    title: "Leo Does Everything",
+    chapters: [
+      {
+        heading: "Chapter 1",
+        text: "Night-night! Leo kicked his soccer ball past the goalie, strapped on his skis at the chairlift, and ran into the jiujitsu dojo in his gi. His little tummy felt wiggly as he played soccer and went skiing and did jiujitsu grappling.",
+      },
+      {
+        heading: "Chapter 2",
+        text: "Peek-a-boo! Leo dribbled the soccer ball down the ski slope into the dojo mat.",
+      },
+    ],
+  };
+  const mashupEval = evaluateStoryQuality(mashupStory, fixture67);
+  assert.equal(mashupEval.pass, false);
+  assert.equal(mashupEval.checks.find((c) => c.name === "single_concept_focus")?.pass, false);
+  assert.equal(mashupEval.checks.find((c) => c.name === "no_preschool_tone")?.pass, false);
+
+  const focusedStory = {
+    title: "Leo and the Pinecone Slalom",
+    chapters: [
+      {
+        heading: "At the Crest",
+        text: Array.from(
+          { length: 8 },
+          () =>
+            'Leo clicked his boots into his ski bindings and studied the shaded bend ahead. "Try the outer powder edge," Aunt Clara called, adjusting her goggles as wind swept across the spruce ridge.'
+        ).join(" "),
+      },
+      {
+        heading: "The Powder Arc",
+        text: Array.from(
+          { length: 8 },
+          () =>
+            'Leo tossed a heavy spruce cone onto the snowy edge to test how fast it slid compared to the hidden ice. "That edge holds," he said, carving a wide, steady arc on his skis into the sunlit meadow.'
+        ).join(" "),
+      },
+    ],
+  };
+  const focusedEval = evaluateStoryQuality(focusedStory, fixture67);
+  assert.equal(focusedEval.pass, true);
+});
+
+test("simplified parent navigation and calm Create form hide prototype clutter", () => {
+  const html = fs.readFileSync(new URL("../static/index.html", import.meta.url), "utf8");
+  const navMatch = html.match(/<nav aria-label="Main navigation">([\s\S]*?)<\/nav>/);
+  assert.ok(navMatch, "Main navigation should exist");
+  const navHtml = navMatch[1];
+
+  // 3 visible parent tabs (Create, My stories, Learn) + hidden admin Studio
+  assert.match(navHtml, /data-view-link="create"/);
+  assert.match(navHtml, /data-view-link="library"/);
+  assert.match(navHtml, /data-view-link="learn"/);
+  assert.doesNotMatch(navHtml, /data-view-link="shop"/);
+  assert.doesNotMatch(navHtml, /data-view-link="safety"/);
+  assert.doesNotMatch(navHtml, /data-view-link="characters"/);
+
+  // Secondary destinations live in footer
+  const footerMatch = html.match(/<footer>([\s\S]*?)<\/footer>/);
+  assert.ok(footerMatch, "Footer should exist");
+  assert.match(footerMatch[1], /data-view-link="safety"/);
+  assert.match(footerMatch[1], /data-view-link="characters"/);
+
+  // Outdated "in development" showcase and academic Create labels are removed
+  assert.doesNotMatch(html, /class="watercolor-showcase"/);
+  assert.doesNotMatch(html, /live per-story illustrations and printable books are in development/i);
+  assert.doesNotMatch(html, /Swiss Waldkindergarten/);
+
+  // Optional Create helpers live in calm disclosures
+  assert.match(html, /<details class="create-disclosure" id="create-ideas-disclosure">/);
+  assert.match(html, /<details class="create-disclosure create-more-options" id="create-more-options">/);
+});
