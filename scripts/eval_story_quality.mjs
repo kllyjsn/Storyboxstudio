@@ -74,7 +74,7 @@ export const STORY_QUALITY_FIXTURES = [
     },
     unrelatedTopics: [
       { name: "soccer", pattern: /\b(soccer|goalie|cleats|shin guards|pitch|penalty kick|dribbl\w*)\b/gi },
-      { name: "skiing", pattern: /\b(ski\w*|chairlift|gondola|ski poles|snowplow|mogul\w*|ski slope)\b/gi },
+      { name: "skiing", pattern: /\b(ski|skis|skied|skiing|skier|skiers|chairlift|gondola|ski poles|snowplow|moguls?|ski slope)\b/gi },
       { name: "jiujitsu", pattern: /\b(jiu[\s-]?jitsu|bjj|dojo|gi\b|grappl\w*|tatami|sparring mat)\b/gi },
     ],
     requireDialogue: true,
@@ -256,13 +256,14 @@ export function formatEvalMarkdown(results, { mode = "live", staged = false } = 
   return lines.join("\n");
 }
 
-async function generateFixtureStory(fixture, { mode, staged }) {
+async function generateFixtureStory(fixture, { mode, staged, oneShot = false }) {
   const p = fixture.profile;
   const targetWords = ALLOWED_LENGTHS[p.minutes] || 500;
   if (mode === "dry-run") {
     return demoStory(p.nickname, p.interests, p.lesson, p.minutes, p.learningFocus);
   }
-  if (staged) {
+  const useStaged = staged || (!oneShot && p.minutes >= 5);
+  if (useStaged) {
     const outline = await openrouterStoryOutline(
       buildStoryOutlinePrompt({ ...p, targetWords })
     );
@@ -292,6 +293,7 @@ async function main() {
   const args = process.argv.slice(2);
   const mode = args.includes("--live") ? "live" : "dry-run";
   const staged = args.includes("--staged");
+  const oneShot = args.includes("--one-shot");
   const onlyAgeArg = args.find((a) => a.startsWith("--age="));
   const onlyAge = onlyAgeArg ? onlyAgeArg.slice("--age=".length) : "";
   const outArg = args.find((a) => a.startsWith("--out="));
@@ -308,7 +310,7 @@ async function main() {
   const results = [];
   for (const fixture of selected) {
     process.stderr.write(`Evaluating ${fixture.id} (${mode}${staged ? ", staged" : ""})...\n`);
-    const story = await generateFixtureStory(fixture, { mode, staged });
+    const story = await generateFixtureStory(fixture, { mode, staged, oneShot });
     const evalResult = evaluateStoryQuality(story, fixture);
     results.push(evalResult);
     process.stderr.write(

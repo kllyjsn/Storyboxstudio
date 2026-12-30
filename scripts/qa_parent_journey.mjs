@@ -252,9 +252,11 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
     await evalInPage(
       cdp,
       sessionId,
-      `new Promise((resolve) => {
+      `new Promise((resolve, reject) => {
+        const start = Date.now();
         const check = () => {
           if (document.readyState === "complete" && window.StoryboxBookReader && document.querySelector("#interests")) resolve(true);
+          else if (Date.now() - start > 10000) reject(new Error("Timed out waiting for StoryboxBookReader and #interests"));
           else setTimeout(check, 50);
         };
         check();
@@ -315,6 +317,7 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
           return {
             bytes: pdfBlob.size,
             hasHeader: text.startsWith("%PDF-1.4"),
+            mediaBox: (text.match(/\\/MediaBox \\[0 0 (\\d+) (\\d+)\\]/) || []).slice(1, 3).join("x"),
             jpegCount: (text.match(/\\/DCTDecode/g) || []).length,
             ch1Count: (text.match(/CHAPTER 1/g) || []).length,
             ch2Count: (text.match(/CHAPTER 2/g) || []).length,
@@ -323,12 +326,14 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
         };
         return {
           letter: await inspectPdf("letter"),
-          square8x8: await inspectPdf("square8x8"),
+          keepsakeSquare: await inspectPdf("keepsake-square"),
         };
       })()`
     );
     for (const [fmt, info] of Object.entries(pdfCheck)) {
+      const expectedBox = fmt === "keepsakeSquare" ? "594x594" : "612x792";
       assertCheck(info.hasHeader && info.bytes > 10000, `${fmt} PDF generated`, `${info.bytes} bytes`);
+      assertCheck(info.mediaBox === expectedBox, `${fmt} PDF page dimensions`, info.mediaBox);
       assertCheck(info.jpegCount >= 4, `${fmt} PDF embeds cover + spread artwork`, `${info.jpegCount} page images`);
       assertCheck(
         info.ch1Count === 1 && info.ch2Count === 1 && !info.hasContinued,
