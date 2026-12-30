@@ -1,0 +1,470 @@
+#!/usr/bin/env node
+import { spawn } from "node:child_process";
+import fs from "node:fs";
+import http from "node:http";
+import os from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(__dirname, "..");
+const STATIC_DIR = path.join(REPO_ROOT, "static");
+
+const MIME_TYPES = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".svg": "image/svg+xml",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".json": "application/json; charset=utf-8",
+};
+
+function findChromeBinary() {
+  const candidates = [
+    process.env.CHROME_BIN,
+    "/home/ubuntu/.local/bin/google-chrome",
+    "/usr/bin/google-chrome",
+    "/usr/bin/chromium",
+    "/usr/bin/chromium-browser",
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+  ].filter(Boolean);
+  for (const bin of candidates) {
+    if (fs.existsSync(bin)) return bin;
+  }
+  throw new Error("Chrome/Chromium binary not found. Set CHROME_BIN to run qa:parent.");
+}
+
+function createSyntheticStory() {
+  const longChapterOne = Array.from(
+    { length: 22 },
+    (_, i) =>
+      `Leo tested the powdery outer edge of Pinecrest Ridge near spruce marker ${i + 1}, carving carefully around the hidden blue ice.`
+  ).join(" ");
+  return {
+    title: "Leo and the Pinecone Slalom",
+    summary: "Leo tests a hypothesis with a pinecone to carve safely around an icy bend on Whisper Ridge.",
+    visual_bible: "Crisp pine trees, bright red ski jacket, sunlit mountain snow in warm watercolor.",
+    estimated_minutes: 5,
+    learning_focus: "whole-child",
+    chapters: [
+      {
+        heading: "The Icy Bend",
+        text: longChapterOne,
+      },
+      {
+        heading: "The Powder Arc",
+        text: "Leo tapped his ski tips together, leaned into his uphill knee, and swept cleanly around the shadow into the bright sunshine of High Meadow.",
+      },
+    ],
+  };
+}
+
+function startLocalServer() {
+  const recordedMetrics = [];
+  const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url || "/", "http://127.0.0.1");
+    const sendJson = (status, data) => {
+      res.writeHead(status, { "Content-Type": "application/json; charset=utf-8" });
+      res.end(JSON.stringify(data));
+    };
+
+    if (url.pathname === "/api/config") {
+      return sendJson(200, {
+        demoMode: false,
+        authEnabled: false,
+        audioEnabled: false,
+        illustrationsEnabled: false,
+        movieEnabled: false,
+        billingEnabled: false,
+      });
+    }
+    if (url.pathname === "/api/account") {
+      return sendJson(200, { authenticated: false, authEnabled: false });
+    }
+    if (url.pathname === "/api/generate-story" && req.method === "POST") {
+      return sendJson(200, createSyntheticStory());
+    }
+    if (url.pathname === "/api/approve-story" && req.method === "POST") {
+      return sendJson(200, { approved: true, approval_token: "qa-synthetic-token" });
+    }
+    if (url.pathname === "/api/pilot-metrics" && req.method === "POST") {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      if (body.event === "story_feedback_note") {
+        const note = String(body.note || "");
+        if (/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/i.test(note)) {
+          return sendJson(400, { error: "Please remove emails, phone numbers, or links before sending." });
+        }
+        recordedMetrics.push(body);
+        return sendJson(200, { ok: true });
+      }
+      recordedMetrics.push(body);
+      return sendJson(200, { ok: true });
+    }
+
+    const rel = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
+    const target = path.resolve(STATIC_DIR, rel);
+    if (!target.startsWith(STATIC_DIR) || !fs.existsSync(target) || fs.statSync(target).isDirectory()) {
+      res.writeHead(404);
+      res.end("Not found");
+      return;
+    }
+    const ext = path.extname(target).toLowerCase();
+    res.writeHead(200, { "Content-Type": MIME_TYPES[ext] || "application/octet-stream" });
+    fs.createReadStream(target).pipe(res);
+  });
+
+  return new Promise((resolve, reject) => {
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      resolve({
+        server,
+        baseUrl: `http://127.0.0.1:${addr.port}`,
+        recordedMetrics,
+      });
+    });
+  });
+}
+
+async function launchHeadlessChrome(chromeBin) {
+  const userDataDir = fs.mkdtempSync(path.join(os.tmpdir(), "storybox-qa-chrome-"));
+  const proc = spawn(
+    chromeBin,
+    [
+      "--headless=new",
+      "--no-sandbox",
+      "--disable-gpu",
+      "--disable-dev-shm-usage",
+      "--remote-debugging-port=0",
+      `--user-data-dir=${userDataDir}`,
+      "about:blank",
+    ],
+    { stdio: ["ignore", "pipe", "pipe"] }
+  );
+
+  const wsUrl = await new Promise((resolve, reject) => {
+    let stderr = "";
+    const timer = setTimeout(() => reject(new Error(`Chrome startup timed out:\n${stderr}`)), 15000);
+    proc.stderr.on("data", (chunk) => {
+      stderr += chunk.toString("utf8");
+      const match = stderr.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+      if (match) {
+        clearTimeout(timer);
+        resolve(match[1]);
+      }
+    });
+    proc.on("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Chrome exited early (${code}):\n${stderr}`));
+    });
+  });
+
+  return { proc, wsUrl, userDataDir };
+}
+
+class CdpClient {
+  constructor(ws) {
+    this.ws = ws;
+    this.seq = 0;
+    this.pending = new Map();
+    ws.addEventListener("message", (event) => {
+      const msg = JSON.parse(String(event.data));
+      if (msg.id && this.pending.has(msg.id)) {
+        const { resolve, reject } = this.pending.get(msg.id);
+        this.pending.delete(msg.id);
+        if (msg.error) reject(new Error(msg.error.message || JSON.stringify(msg.error)));
+        else resolve(msg.result);
+      }
+    });
+  }
+
+  static async connect(wsUrl) {
+    const ws = new WebSocket(wsUrl);
+    await new Promise((resolve, reject) => {
+      ws.addEventListener("open", resolve, { once: true });
+      ws.addEventListener("error", reject, { once: true });
+    });
+    return new CdpClient(ws);
+  }
+
+  send(method, params = {}, sessionId = undefined) {
+    const id = ++this.seq;
+    const payload = { id, method, params };
+    if (sessionId) payload.sessionId = sessionId;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify(payload));
+    });
+  }
+
+  close() {
+    try {
+      this.ws.close();
+    } catch {
+      // ignore
+    }
+  }
+}
+
+async function evalInPage(cdp, sessionId, expression) {
+  const res = await cdp.send(
+    "Runtime.evaluate",
+    { expression, awaitPromise: true, returnByValue: true },
+    sessionId
+  );
+  if (res.exceptionDetails) {
+    throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text || "Page exception");
+  }
+  return res.result?.value;
+}
+
+function assertCheck(condition, label, detail = "") {
+  if (!condition) {
+    throw new Error(`QA FAIL: ${label}${detail ? ` — ${detail}` : ""}`);
+  }
+  console.log(`  PASS: ${label}${detail ? ` (${detail})` : ""}`);
+}
+
+async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
+  console.log(`\nRunning parent golden-path QA at ${viewport.width}x${viewport.height}...`);
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  try {
+    await cdp.send("Page.enable", {}, sessionId);
+    await cdp.send("Runtime.enable", {}, sessionId);
+    await cdp.send(
+      "Emulation.setDeviceMetricsOverride",
+      {
+        width: viewport.width,
+        height: viewport.height,
+        deviceScaleFactor: 1,
+        mobile: viewport.width < 500,
+      },
+      sessionId
+    );
+    await cdp.send("Page.navigate", { url: baseUrl }, sessionId);
+    await evalInPage(
+      cdp,
+      sessionId,
+      `new Promise((resolve) => {
+        const check = () => {
+          if (document.readyState === "complete" && window.StoryboxBookReader && document.querySelector("#interests")) resolve(true);
+          else setTimeout(check, 50);
+        };
+        check();
+      })`
+    );
+
+    // 1. Focused prompt & zero horizontal overflow
+    const formCheck = await evalInPage(
+      cdp,
+      sessionId,
+      `(() => {
+        const label = document.querySelector('label:has(#interests) span')?.textContent?.trim() || "";
+        const overflow = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+        return { label, overflow };
+      })()`
+    );
+    assertCheck(
+      /one main idea/i.test(formCheck.label),
+      "Focused single-concept interests label",
+      formCheck.label
+    );
+    assertCheck(
+      formCheck.overflow <= 1,
+      `No horizontal overflow at ${viewport.width}px`,
+      `overflow=${formCheck.overflow}px`
+    );
+
+    // 2. Render both Letter and 8x8 Square PDFs with local artwork + multi-spread chapter 1 + chapter 2
+    const pdfCheck = await evalInPage(
+      cdp,
+      sessionId,
+      `(async () => {
+        const resp = await fetch("/art/characters/pippa.webp");
+        const blob = await resp.blob();
+        const dataUrl = await new Promise((resolve, reject) => {
+          const reader = new FileReader();
+          reader.onload = () => resolve(reader.result);
+          reader.onerror = () => reject(reader.error);
+          reader.readAsDataURL(blob);
+        });
+        const longText = Array.from({ length: 24 }, (_, i) =>
+          "Leo tested the powdery outer edge of Pinecrest Ridge near spruce marker " + (i + 1) + "."
+        ).join(" ");
+        const story = {
+          title: "Leo and the Pinecone Slalom",
+          summary: "A snowy mountain adventure.",
+          estimated_minutes: 5,
+        };
+        const spreads = [
+          { chapterIndex: 0, chapterTitle: "The Icy Bend", text: longText },
+          { chapterIndex: 0, chapterTitle: "The Icy Bend", text: "He tossed a second pinecone along the snowy edge." },
+          { chapterIndex: 1, chapterTitle: "The Powder Arc", text: "He carved cleanly into the sunshine." },
+        ];
+        const images = [dataUrl, dataUrl, dataUrl];
+        const inspectPdf = async (format) => {
+          const pdfBlob = await window.StoryboxBookReader.renderStorybookPdfBlob(story, spreads, images, { format });
+          const text = new TextDecoder("latin1").decode(await pdfBlob.arrayBuffer());
+          return {
+            bytes: pdfBlob.size,
+            hasHeader: text.startsWith("%PDF-1.4"),
+            jpegCount: (text.match(/\\/DCTDecode/g) || []).length,
+            ch1Count: (text.match(/CHAPTER 1/g) || []).length,
+            ch2Count: (text.match(/CHAPTER 2/g) || []).length,
+            hasContinued: text.includes("(continued)"),
+          };
+        };
+        return {
+          letter: await inspectPdf("letter"),
+          square8x8: await inspectPdf("square8x8"),
+        };
+      })()`
+    );
+    for (const [fmt, info] of Object.entries(pdfCheck)) {
+      assertCheck(info.hasHeader && info.bytes > 10000, `${fmt} PDF generated`, `${info.bytes} bytes`);
+      assertCheck(info.jpegCount >= 4, `${fmt} PDF embeds cover + spread artwork`, `${info.jpegCount} page images`);
+      assertCheck(
+        info.ch1Count === 1 && info.ch2Count === 1 && !info.hasContinued,
+        `${fmt} PDF shows each chapter heading once`,
+        `ch1=${info.ch1Count}, ch2=${info.ch2Count}, continued=${info.hasContinued}`
+      );
+    }
+
+    // 3. Full Create -> Approve -> Multiline 500-char Feedback (Enter newline + PII preservation + submit)
+    const feedbackCheck = await evalInPage(
+      cdp,
+      sessionId,
+      `(async () => {
+        document.querySelector("#age").value = "6-7";
+        document.querySelector("#interests").value = "soccer, skiing, jiujitsu";
+        document.querySelector("#parent-confirm").checked = true;
+        document.querySelector("#story-form").requestSubmit();
+        await new Promise((resolve, reject) => {
+          const start = Date.now();
+          const poll = () => {
+            const approveBtn = document.querySelector("#approve-button");
+            if (approveBtn && !approveBtn.disabled) resolve(true);
+            else if (Date.now() - start > 5000) reject(new Error("Approve button never enabled"));
+            else setTimeout(poll, 50);
+          };
+          poll();
+        });
+        document.querySelector("#approve-button").click();
+        await new Promise((resolve, reject) => {
+          const start = Date.now();
+          const poll = () => {
+            const fb = document.querySelector("#story-feedback");
+            if (fb && !fb.classList.contains("hidden")) resolve(true);
+            else if (Date.now() - start > 5000) reject(new Error("Feedback section never appeared"));
+            else setTimeout(poll, 50);
+          };
+          poll();
+        });
+        document.querySelector('#story-feedback [data-story-feedback="positive"]').click();
+        await new Promise((resolve, reject) => {
+          const start = Date.now();
+          const poll = () => {
+            const nf = document.querySelector("#story-feedback-note-form");
+            if (nf && !nf.classList.contains("hidden")) resolve(true);
+            else if (Date.now() - start > 5000) reject(new Error("Feedback note form never opened"));
+            else setTimeout(poll, 50);
+          };
+          poll();
+        });
+        const statusBefore = document.querySelector("#story-feedback-status")?.textContent?.trim() || "";
+        const textarea = document.querySelector("#story-feedback-note");
+        const countEl = document.querySelector("#story-feedback-note-count");
+
+        // Test PII rejection preserves draft
+        textarea.value = "Loved the ski scene, reach me at parent@example.com";
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        const countWithPii = countEl?.textContent?.trim() || "";
+        document.querySelector("#story-feedback-note-form").requestSubmit();
+        await new Promise((r) => setTimeout(r, 250));
+        const draftAfterPii = textarea.value;
+        const piiStatus = document.querySelector("#story-feedback-status")?.textContent?.trim() || "";
+
+        // Test clean 260-char multiline note succeeds
+        const longNote = "Line one of thoughtful feedback.\\n" + "Loved the early chapter-book pacing and pinecone experiment. ".repeat(4);
+        textarea.value = longNote.slice(0, 260);
+        textarea.dispatchEvent(new Event("input", { bubbles: true }));
+        const countLong = countEl?.textContent?.trim() || "";
+        document.querySelector("#story-feedback-note-form").requestSubmit();
+        await new Promise((r) => setTimeout(r, 250));
+        const finalStatus = document.querySelector("#story-feedback-status")?.textContent?.trim() || "";
+        const formHiddenAfter = document.querySelector("#story-feedback-note-form")?.classList.contains("hidden");
+        const overflowAfter = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+
+        return {
+          statusBefore,
+          countWithPii,
+          draftPreserved: draftAfterPii.includes("parent@example.com"),
+          piiStatus,
+          countLong,
+          finalStatus,
+          formHiddenAfter,
+          overflowAfter,
+        };
+      })()`
+    );
+    assertCheck(
+      feedbackCheck.statusBefore.includes("optional note") && !feedbackCheck.statusBefore.includes("1-line"),
+      "Feedback copy invites multiline optional note",
+      feedbackCheck.statusBefore
+    );
+    assertCheck(
+      feedbackCheck.draftPreserved && /remove emails/i.test(feedbackCheck.piiStatus),
+      "PII rejection preserves user draft",
+      feedbackCheck.piiStatus
+    );
+    assertCheck(
+      feedbackCheck.countLong === "260 / 500" && feedbackCheck.formHiddenAfter,
+      "260-char multiline feedback note updates counter and submits cleanly",
+      `${feedbackCheck.countLong} -> ${feedbackCheck.finalStatus}`
+    );
+    assertCheck(
+      feedbackCheck.overflowAfter <= 1,
+      `No horizontal overflow after story + feedback at ${viewport.width}px`,
+      `overflow=${feedbackCheck.overflowAfter}px`
+    );
+  } finally {
+    await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+  }
+}
+
+async function main() {
+  const chromeBin = findChromeBinary();
+  const { server, baseUrl } = await startLocalServer();
+  const { proc, wsUrl, userDataDir } = await launchHeadlessChrome(chromeBin);
+  const cdp = await CdpClient.connect(wsUrl);
+  try {
+    await runParentJourneyAtViewport(cdp, baseUrl, { width: 1280, height: 900 });
+    await runParentJourneyAtViewport(cdp, baseUrl, { width: 390, height: 844 });
+    console.log("\nALL PARENT GOLDEN-PATH QA CHECKS PASSED.");
+  } finally {
+    cdp.close();
+    proc.kill("SIGTERM");
+    await new Promise((resolve) => {
+      proc.once("exit", resolve);
+      setTimeout(resolve, 1000);
+    });
+    server.close();
+    try {
+      fs.rmSync(userDataDir, { recursive: true, force: true, maxRetries: 3, retryDelay: 100 });
+    } catch {
+      // ignore tmp cleanup race
+    }
+  }
+}
+
+main().catch((err) => {
+  console.error(err?.message || err);
+  process.exit(1);
+});
