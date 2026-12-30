@@ -642,11 +642,11 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .story-feedback > p { margin: 4px 0 12px; color: var(--ink-soft); font-size: 12px; }
 .story-feedback-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; }
 .story-feedback-actions button { min-height: 44px; }
-.story-feedback-note-form { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
-.story-feedback-note-form textarea {
+.story-feedback-note-form { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 10px; }
+.story-feedback-note-form select {
   width: 100%;
   min-width: 0;
-  min-height: 76px;
+  min-height: 44px;
   padding: 10px 12px;
   border: 1px solid var(--line);
   border-radius: 10px;
@@ -655,16 +655,7 @@ fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
   font: inherit;
   font-size: 14px;
   line-height: 1.45;
-  resize: vertical;
 }
-.story-feedback-note-footer {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 12px;
-}
-.story-feedback-note-count { color: var(--ink-soft); font-size: 12px; }
 .story-feedback-note-form button { min-height: 44px; }
 
 .parent-invite-panel {
@@ -1026,6 +1017,22 @@ footer {
 footer > div { display: flex; flex-wrap: wrap; gap: 18px; }
 footer a { color: #fff; text-decoration: none; }
 .footer-brand { color: #fff; font-weight: 800; }
+
+.telemetry-settings {
+  width: min(calc(100% - 32px), 750px);
+  margin: 32px auto;
+  padding: clamp(16px, 4vw, 24px);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface);
+  scroll-margin-block-start: 100px;
+}
+.telemetry-settings h2 { font-size: 19px; margin: 0 0 12px; }
+.telemetry-opt-in { display: flex; align-items: flex-start; gap: 10px; font-weight: 700; }
+.telemetry-opt-in input { flex: none; width: 20px; height: 20px; padding: 0; margin: 2px 0 0; }
+.telemetry-settings p { color: var(--ink-soft); font-size: 14px; margin: 10px 0; }
+.telemetry-settings button { max-width: 100%; white-space: normal; }
+.telemetry-settings .status:empty { display: none; }
 
 .legal-page { max-width: 760px; min-height: calc(100vh - 172px); margin: 0 auto; padding: 70px 24px; }
 .legal-page h1 { margin-bottom: 12px; font-family: Georgia, serif; font-size: clamp(40px, 7vw, 64px); font-weight: 500; }

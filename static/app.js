@@ -12,6 +12,7 @@ const state = {
   accountLoaded: false,
   moviePilot: null,
   youtubeFactoryAdmin: false,
+  pilotMetricsAdmin: false,
   youtubeFactoryCatalog: null,
   editorialInbox: null,
   editorialInboxFilter: "inbox",
@@ -722,35 +723,69 @@ function stitchWavBuffers(buffers, pauseSeconds = 0.75) {
   };
 }
 
-function getAnonymousFunnelIdentity() {
+const TELEMETRY_CONSENT_KEY = "storybox-telemetry-consent";
+const TELEMETRY_COOKIE_RETRY_KEY = "storybox-telemetry-cookie-retry";
+const TELEMETRY_CLEANUP_ERROR = "Could not clear all local telemetry data. Try again or clear this site's browser data.";
+const TELEMETRY_VISITOR_KEY = "storybox-anonymous-visitor";
+const TELEMETRY_FIRST_SEEN_KEY = "storybox-first-seen";
+const VIDEO_VOTE_STORAGE_KEY = "storybox-video-vote";
+const PILOT_FUNNEL_EVENTS = new Set([
+  "landing_visit", "create_opened", "story_submitted", "story_created", "story_approved", "seven_day_return",
+]);
+let telemetryRevision = 0;
+let createVisitObserver;
+let pendingVideoVote;
+let resettingTelemetry = false;
+let telemetryRevoked = false;
+let retryVideoCookieCleanup = false;
+
+function hasTelemetryConsent() {
   try {
-    let visitorId = localStorage.getItem("storybox-anonymous-visitor");
-    let firstSeen = localStorage.getItem("storybox-first-seen");
-    if (!visitorId) {
-      visitorId = crypto.randomUUID();
-      localStorage.setItem("storybox-anonymous-visitor", visitorId);
-    }
-    if (!firstSeen) {
-      firstSeen = new Date().toISOString();
-      localStorage.setItem("storybox-first-seen", firstSeen);
-    }
-    return { visitorId, firstSeen };
+    return !telemetryRevoked && !resettingTelemetry && localStorage.getItem(TELEMETRY_CONSENT_KEY) === "1";
   } catch {
-    return { visitorId: "", firstSeen: "" };
+    return false;
   }
 }
 
-function trackPilotEvent(eventName) {
-  const { visitorId } = getAnonymousFunnelIdentity();
+function getAnonymousFunnelIdentity() {
+  if (!hasTelemetryConsent()) return {};
+  try {
+    let visitorId = localStorage.getItem(TELEMETRY_VISITOR_KEY);
+    let firstSeen = localStorage.getItem(TELEMETRY_FIRST_SEEN_KEY);
+    if (!/^[a-f0-9-]{16,80}$/i.test(visitorId || "")) {
+      visitorId = crypto.randomUUID();
+      localStorage.setItem(TELEMETRY_VISITOR_KEY, visitorId);
+    }
+    if (!Number.isFinite(Date.parse(firstSeen))) {
+      firstSeen = new Date().toISOString();
+      localStorage.setItem(TELEMETRY_FIRST_SEEN_KEY, firstSeen);
+    }
+    return { visitorId, firstSeen };
+  } catch {
+    return {};
+  }
+}
+
+function trackPilotEvent(eventName, fields = {}) {
+  if (!hasTelemetryConsent()) return Promise.resolve(null);
+  const body = { event: eventName, consent: true };
+  if (PILOT_FUNNEL_EVENTS.has(eventName)) {
+    const { visitorId } = getAnonymousFunnelIdentity();
+    if (visitorId) body.visitor_id = visitorId;
+  } else if (eventName === "story_feedback_note") {
+    body.sentiment = fields.sentiment;
+    body.note = fields.note;
+  }
   return fetch("/api/pilot-metrics", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ event: eventName, visitor_id: visitorId }),
+    body: JSON.stringify(body),
     keepalive: true,
   }).catch(() => null);
 }
 
 function trackFunnelVisit() {
+  if (!hasTelemetryConsent()) return;
   const { firstSeen } = getAnonymousFunnelIdentity();
   trackPilotEvent("landing_visit");
   if (firstSeen && Date.now() - Date.parse(firstSeen) >= 7 * 24 * 60 * 60 * 1000) {
@@ -760,16 +795,132 @@ function trackFunnelVisit() {
 
 function observeCreateFormVisit() {
   const form = $("#story-form");
-  if (!form || typeof IntersectionObserver !== "function") return;
+  if (!hasTelemetryConsent() || !form || typeof IntersectionObserver !== "function") return;
+  createVisitObserver?.disconnect();
   const observer = new IntersectionObserver(
     (entries) => {
-      if (!entries.some((entry) => entry.isIntersecting)) return;
+      if (createVisitObserver !== observer || !entries.some((entry) => entry.isIntersecting)) return;
       trackPilotEvent("create_opened");
       observer.disconnect();
+      createVisitObserver = null;
     },
     { threshold: 0.2 }
   );
+  createVisitObserver = observer;
   observer.observe(form);
+}
+
+function removeTelemetryStorage() {
+  localStorage.removeItem(TELEMETRY_CONSENT_KEY);
+  localStorage.removeItem(TELEMETRY_VISITOR_KEY);
+  localStorage.removeItem(TELEMETRY_FIRST_SEEN_KEY);
+  localStorage.removeItem(VIDEO_VOTE_STORAGE_KEY);
+  for (let index = localStorage.length - 1; index >= 0; index -= 1) {
+    const key = localStorage.key(index);
+    if (key?.startsWith("storybox-feedback-")) localStorage.removeItem(key);
+  }
+}
+
+function renderTelemetryConsent() {
+  const optedIn = hasTelemetryConsent();
+  $("#telemetry-consent-checkbox").checked = optedIn;
+  renderStoryFeedback();
+  renderVideoInterest();
+  if (!optedIn || $('.view[data-view="factory"]')?.classList.contains("active")) {
+    loadAdminFunnelDashboard();
+  }
+}
+
+async function clearVideoVoteCookie() {
+  let cleared = false;
+  try {
+    const response = await fetch("/api/pilot-metrics", { method: "DELETE" });
+    cleared = response.ok && (await response.json()).cleared === true;
+  } catch {}
+  retryVideoCookieCleanup = !cleared;
+  try {
+    if (cleared) localStorage.removeItem(TELEMETRY_COOKIE_RETRY_KEY);
+    else localStorage.setItem(TELEMETRY_COOKIE_RETRY_KEY, "1");
+  } catch {}
+  return cleared;
+}
+
+async function resetTelemetry() {
+  if (resettingTelemetry) return;
+  let needsCookieCleanup = hasTelemetryConsent() || Boolean(pendingVideoVote) || retryVideoCookieCleanup;
+  try {
+    needsCookieCleanup ||= localStorage.getItem(TELEMETRY_COOKIE_RETRY_KEY) === "1";
+    needsCookieCleanup ||= localStorage.getItem(VIDEO_VOTE_STORAGE_KEY) !== null;
+  } catch {}
+  resettingTelemetry = true;
+  telemetryRevoked = true;
+  telemetryRevision += 1;
+  createVisitObserver?.disconnect();
+  createVisitObserver = null;
+  storyFeedbackResponses.clear();
+  storyFeedbackNotesSent.clear();
+  const checkbox = $("#telemetry-consent-checkbox");
+  const reset = $("#telemetry-reset-button");
+  const status = $("#telemetry-consent-status");
+  checkbox.disabled = true;
+  reset.disabled = true;
+  setStatus(status, "Turning off pilot telemetry and clearing local data…", true);
+  let storageCleared = false;
+  try {
+    removeTelemetryStorage();
+    storageCleared = true;
+  } catch {}
+  renderTelemetryConsent();
+  await pendingVideoVote;
+  const cookieCleared = !needsCookieCleanup || await clearVideoVoteCookie();
+  resettingTelemetry = false;
+  checkbox.disabled = false;
+  reset.disabled = false;
+  setStatus(
+    status,
+    storageCleared && cookieCleared
+      ? "Pilot telemetry is off. Local telemetry data was cleared."
+      : TELEMETRY_CLEANUP_ERROR
+  );
+}
+
+function initializeTelemetryConsent() {
+  const checkbox = $("#telemetry-consent-checkbox");
+  const status = $("#telemetry-consent-status");
+  checkbox.addEventListener("change", () => {
+    if (!checkbox.checked) return resetTelemetry();
+    try {
+      if (!hasTelemetryConsent()) {
+        removeTelemetryStorage();
+        localStorage.setItem(TELEMETRY_CONSENT_KEY, "1");
+      }
+      telemetryRevoked = false;
+    } catch {
+      checkbox.checked = false;
+      setStatus(status, "Pilot telemetry is off because browser storage is unavailable.");
+      return;
+    }
+    renderTelemetryConsent();
+    trackFunnelVisit();
+    observeCreateFormVisit();
+    setStatus(status, "Optional pilot telemetry is on for this browser.");
+  });
+  $("#telemetry-reset-button").addEventListener("click", resetTelemetry);
+  window.addEventListener("storage", (event) => {
+    if (event.key !== TELEMETRY_CONSENT_KEY && event.key !== null) return;
+    telemetryRevoked = event.newValue !== "1";
+    telemetryRevision += 1;
+    createVisitObserver?.disconnect();
+    createVisitObserver = null;
+    storyFeedbackResponses.clear();
+    storyFeedbackNotesSent.clear();
+    renderTelemetryConsent();
+    setStatus(status, "");
+    observeCreateFormVisit();
+  });
+  renderTelemetryConsent();
+  trackFunnelVisit();
+  observeCreateFormVisit();
 }
 
 const firstStorySparks = {
@@ -1339,6 +1490,7 @@ function feedbackNoteStorageKey(storyId) {
 }
 
 function getStoryFeedback(storyId) {
+  if (!hasTelemetryConsent()) return "";
   if (storyFeedbackResponses.has(storyId)) return storyFeedbackResponses.get(storyId);
   try {
     return localStorage.getItem(feedbackStorageKey(storyId)) || "";
@@ -1348,6 +1500,7 @@ function getStoryFeedback(storyId) {
 }
 
 function hasSentStoryFeedbackNote(storyId) {
+  if (!hasTelemetryConsent()) return false;
   if (storyFeedbackNotesSent.has(storyId)) return true;
   try {
     return localStorage.getItem(feedbackNoteStorageKey(storyId)) === "1";
@@ -1369,7 +1522,7 @@ function updateFirstStorySteps(story = state.currentStory) {
 function renderStoryFeedback(story = state.currentStory) {
   const panel = $("#story-feedback");
   if (!panel) return;
-  const visible = Boolean(story?.approved);
+  const visible = Boolean(story?.approved && hasTelemetryConsent());
   panel.classList.toggle("hidden", !visible);
   const noteInput = $("#story-feedback-note");
   if (!visible) {
@@ -1379,28 +1532,30 @@ function renderStoryFeedback(story = state.currentStory) {
   }
   const feedback = getStoryFeedback(story.id);
   const noteSent = hasSentStoryFeedbackNote(story.id);
+  if (noteInput) {
+    for (const option of noteInput.options) {
+      option.hidden = Boolean(option.dataset.sentiment && option.dataset.sentiment !== feedback);
+      option.disabled = option.hidden;
+    }
+  }
   $$("#story-feedback [data-story-feedback]").forEach((button) => {
     button.hidden = Boolean(feedback);
   });
   const noteForm = $("#story-feedback-note-form");
-  const noteCount = $("#story-feedback-note-count");
   if (noteForm) {
     const showNoteForm = Boolean(feedback) && !noteSent;
     noteForm.classList.toggle("hidden", !showNoteForm);
     if ((!showNoteForm || feedbackNoteStoryId !== story.id) && noteInput) {
       noteInput.value = "";
     }
-    if (noteCount) {
-      noteCount.textContent = `${String(noteInput?.value || "").length} / 500`;
-    }
     feedbackNoteStoryId = story.id;
   }
   setStatus(
     $("#story-feedback-status"),
     feedback && noteSent
-      ? "Thank you. Your anonymous feedback and note were recorded."
+      ? "Thank you. Your anonymous feedback and detail were recorded."
       : feedback
-        ? "Thank you. Your anonymous feedback was recorded. You can add an optional note below."
+        ? "Thank you. Your anonymous feedback was recorded. You can choose an optional detail below."
         : ""
   );
 }
@@ -2406,6 +2561,7 @@ function renderAccount() {
 }
 
 async function loadAccount() {
+  state.pilotMetricsAdmin = false;
   state.cloudStoryIds = new Set();
   state.cloudStories = new Map();
   if (!state.config.accountEnabled) {
@@ -2425,6 +2581,7 @@ async function loadAccount() {
     state.account = result.authenticated ? result.user : null;
     state.moviePilot = result.authenticated ? result.moviePilot || null : null;
     state.youtubeFactoryAdmin = Boolean(result.authenticated && result.youtubeFactoryAdmin);
+    state.pilotMetricsAdmin = result.authenticated === true && result.pilotMetricsAdmin === true;
     if (!state.youtubeFactoryAdmin) {
       state.youtubeFactoryCatalog = null;
     }
@@ -2994,6 +3151,7 @@ $$("[data-story-feedback]").forEach((button) => {
     const story = state.currentStory;
     const feedback = button.dataset.storyFeedback;
     if (
+      !hasTelemetryConsent() ||
       !story?.approved ||
       !["positive", "negative"].includes(feedback) ||
       getStoryFeedback(story.id) ||
@@ -3006,13 +3164,12 @@ $$("[data-story-feedback]").forEach((button) => {
       btn.disabled = true;
     });
     setStatus($("#story-feedback-status"), "Sending anonymous feedback…", true);
+    const revision = telemetryRevision;
     try {
-      const response = await fetch("/api/pilot-metrics", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ event: `story_feedback_${feedback}` }),
-      });
+      const response = await trackPilotEvent(`story_feedback_${feedback}`);
+      if (!response) throw new Error("Could not record feedback right now. Please try again.");
       const data = await response.json().catch(() => ({}));
+      if (revision !== telemetryRevision || !hasTelemetryConsent()) return;
       if (!response.ok || data.counted === false) {
         throw new Error("Could not record feedback right now. Please try again.");
       }
@@ -3025,7 +3182,7 @@ $$("[data-story-feedback]").forEach((button) => {
         $("#story-feedback-note")?.focus();
       }
     } catch (error) {
-      if (state.currentStory?.id === story.id) {
+      if (revision === telemetryRevision && hasTelemetryConsent() && state.currentStory?.id === story.id) {
         setStatus(
           $("#story-feedback-status"),
           error?.message || "Could not record feedback right now. Please try again."
@@ -3037,13 +3194,6 @@ $$("[data-story-feedback]").forEach((button) => {
       });
     }
   });
-});
-
-$("#story-feedback-note")?.addEventListener("input", (event) => {
-  const countEl = $("#story-feedback-note-count");
-  if (countEl) {
-    countEl.textContent = `${String(event.currentTarget?.value || "").length} / 500`;
-  }
 });
 
 $("#story-feedback-note")?.addEventListener("keydown", (event) => {
@@ -3059,34 +3209,28 @@ $("#story-feedback-note-form")?.addEventListener("submit", async (event) => {
   const feedback = story ? getStoryFeedback(story.id) : "";
   const noteInput = $("#story-feedback-note");
   const submitBtn = $("#story-feedback-note-submit");
-  if (!story?.approved || !feedback || hasSentStoryFeedbackNote(story.id) || submitBtn?.disabled) {
+  if (!story?.approved || !feedback || !noteInput || hasSentStoryFeedbackNote(story.id) || submitBtn?.disabled) {
     return;
   }
-  const note = String(noteInput?.value || "")
-    .replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 500)
-    .trim();
+  const note = noteInput.value;
   if (!note) {
     setStatus(
       $("#story-feedback-status"),
-      "Add a short note first, or skip—your tap was already saved."
+      "Choose a feedback option first, or skip—your tap was already saved."
     );
     noteInput?.focus();
     return;
   }
   if (submitBtn) submitBtn.disabled = true;
-  setStatus($("#story-feedback-status"), "Sending anonymous note…", true);
+  setStatus($("#story-feedback-status"), "Sending anonymous detail…", true);
+  const revision = telemetryRevision;
   try {
-    const response = await fetch("/api/pilot-metrics", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event: "story_feedback_note", sentiment: feedback, note }),
-    });
+    const response = await trackPilotEvent("story_feedback_note", { sentiment: feedback, note });
+    if (!response) throw new Error("Could not send detail right now. Please try again.");
     const data = await response.json().catch(() => ({}));
+    if (revision !== telemetryRevision || !hasTelemetryConsent()) return;
     if (!response.ok || data.counted === false) {
-      throw new Error(data.error || "Could not send note right now. Please try again.");
+      throw new Error(data.error || "Could not send detail right now. Please try again.");
     }
     try {
       localStorage.setItem(feedbackNoteStorageKey(story.id), "1");
@@ -3098,10 +3242,10 @@ $("#story-feedback-note-form")?.addEventListener("submit", async (event) => {
       $("#story-feedback-status")?.focus();
     }
   } catch (error) {
-    if (state.currentStory?.id === story.id) {
+    if (revision === telemetryRevision && hasTelemetryConsent() && state.currentStory?.id === story.id) {
       setStatus(
         $("#story-feedback-status"),
-        error?.message || "Could not send note right now. Please try again."
+        error?.message || "Could not send detail right now. Please try again."
       );
     }
   } finally {
@@ -5440,13 +5584,7 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
   const showModalMovieExport = Boolean(modalState.preferMovie && story.movieApproved === true);
   $("#storybook-download-movie")?.classList.toggle("hidden", !showModalMovieExport);
   $("#storybook-share-movie")?.classList.toggle("hidden", !showModalMovieExport);
-  const alreadyVoted = localStorage.getItem("storybox-video-vote") === "1";
-  $("#video-interest-yes").disabled = alreadyVoted;
-  $("#video-interest-no").disabled = alreadyVoted;
-  setStatus(
-    $("#video-interest-status"),
-    alreadyVoted ? "Thanks — your free pilot vote has already been counted on this browser." : ""
-  );
+  renderVideoInterest();
   setStatus(
     $("#storybook-status"),
     modalState.hasAudio
@@ -5476,7 +5614,7 @@ async function openStorybookModal(story, startIndex = 0, triggerElement = null, 
 }
 
 function setBackgroundInert(isInert) {
-  [".skip-link", "header", "main", "footer"].forEach((selector) => {
+  [".skip-link", "header", "main", "#telemetry-settings", "footer"].forEach((selector) => {
     const element = $(selector);
     if (element) element.inert = isInert;
   });
@@ -5772,18 +5910,57 @@ $("#storybook-audio").addEventListener("ended", () => {
   }
 });
 
+function renderVideoInterest() {
+  const consent = hasTelemetryConsent();
+  let alreadyVoted = false;
+  try {
+    alreadyVoted = consent && localStorage.getItem(VIDEO_VOTE_STORAGE_KEY) === "1";
+  } catch {}
+  $("#video-interest-box").classList.toggle("hidden", !consent);
+  $("#video-interest-yes").disabled = alreadyVoted || Boolean(pendingVideoVote);
+  $("#video-interest-no").disabled = alreadyVoted || Boolean(pendingVideoVote);
+  setStatus(
+    $("#video-interest-status"),
+    alreadyVoted ? "Thanks — your free pilot vote has already been counted on this browser." : ""
+  );
+}
+
 async function submitVideoInterest(interested) {
+  if (!hasTelemetryConsent() || pendingVideoVote) return;
+  const revision = telemetryRevision;
   $("#video-interest-yes").disabled = true;
   $("#video-interest-no").disabled = true;
   setStatus($("#video-interest-status"), "Counting your free pilot vote…", true);
-  const response = await trackPilotEvent(interested ? "video_interest_yes" : "video_interest_no");
+  pendingVideoVote = trackPilotEvent(interested ? "video_interest_yes" : "video_interest_no");
+  const response = await pendingVideoVote;
+  const data = response?.ok && hasTelemetryConsent()
+    ? await response.json().catch(() => ({}))
+    : null;
+  pendingVideoVote = null;
+  if (!hasTelemetryConsent()) {
+    if (!resettingTelemetry && !(await clearVideoVoteCookie())) {
+      setStatus($("#telemetry-consent-status"), TELEMETRY_CLEANUP_ERROR);
+    }
+    renderVideoInterest();
+    return;
+  }
+  if (revision !== telemetryRevision) {
+    renderVideoInterest();
+    return;
+  }
   if (!response?.ok) {
     $("#video-interest-yes").disabled = false;
     $("#video-interest-no").disabled = false;
     setStatus($("#video-interest-status"), "Your vote was not counted. Please try again.");
     return;
   }
-  localStorage.setItem("storybox-video-vote", "1");
+  try {
+    localStorage.setItem(VIDEO_VOTE_STORAGE_KEY, "1");
+  } catch {}
+  if (data?.alreadyCounted === true) {
+    setStatus($("#video-interest-status"), "Your pilot vote was already counted in this browser.");
+    return;
+  }
   setStatus(
     $("#video-interest-status"),
     interested
@@ -7682,15 +7859,22 @@ document.querySelectorAll("[data-editorial-filter]").forEach((tab) => {
 });
 
 async function loadAdminFunnelDashboard() {
+  const panel = $("#admin-funnel-panel");
   const grid = $("#admin-funnel-grid");
   const dailyBody = $("#admin-funnel-daily");
   const period = $("#admin-funnel-period");
-  if (!state.youtubeFactoryAdmin || !grid || !dailyBody) return;
-  grid.innerHTML = '<div class="admin-funnel-card">Loading conversion data…</div>';
+  const notesList = $("#admin-feedback-notes");
+  panel.hidden = true;
+  grid.replaceChildren();
+  dailyBody.replaceChildren();
+  notesList.replaceChildren();
+  if (!state.pilotMetricsAdmin || !hasTelemetryConsent()) return;
+  const revision = telemetryRevision;
   try {
     const response = await fetch("/api/pilot-metrics");
     const data = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(data.error || "Conversion data is unavailable.");
+    if (!response.ok || !state.pilotMetricsAdmin || revision !== telemetryRevision ||
+        !hasTelemetryConsent()) return;
     const unique = data.unique || {};
     const totals = data.totals || {};
     const conversions = data.conversions || {};
@@ -7724,7 +7908,6 @@ async function loadAdminFunnelDashboard() {
           )
           .join("")
       : '<tr><td colspan="6">No post-launch funnel data yet.</td></tr>';
-    const notesList = $("#admin-feedback-notes");
     if (notesList) {
       const notes = Array.isArray(data.feedbackNotes) ? data.feedbackNotes : [];
       notesList.innerHTML = notes.length
@@ -7736,7 +7919,7 @@ async function loadAdminFunnelDashboard() {
                   ? "👍 Loved it"
                   : item.sentiment === "negative"
                     ? "👎 Needs work"
-                    : "Note";
+                    : "Detail";
               const pillClass =
                 item.sentiment === "positive"
                   ? "positive"
@@ -7753,17 +7936,15 @@ async function loadAdminFunnelDashboard() {
               </li>`;
             })
             .join("")
-        : '<li class="admin-feedback-note-empty">No parent feedback notes yet.</li>';
+        : '<li class="admin-feedback-note-empty">No parent feedback details yet.</li>';
     }
     if (period) {
       period.textContent = data.trackingStartedAt
         ? `Unique conversion tracking since ${new Date(data.trackingStartedAt).toLocaleDateString()}. Anonymous IDs are hashed server-side; no names or child data are collected.`
         : "Privacy-safe unique visitor tracking starts when this update is deployed.";
     }
-  } catch (err) {
-    grid.innerHTML = `<div class="admin-funnel-card">${escapeHtml(err.message || "Conversion data is unavailable.")}</div>`;
-    dailyBody.innerHTML = "";
-  }
+    panel.hidden = false;
+  } catch {}
 }
 
 function renderYouTubeFactory(catalog) {
@@ -9139,8 +9320,7 @@ $("#story-circle-next-btn")?.addEventListener("click", () => {
 $("#story-circle-apply-btn")?.addEventListener("click", () => applyStoryCircleToForm());
 
 async function initialize() {
-  trackFunnelVisit();
-  observeCreateFormVisit();
+  initializeTelemetryConsent();
   loadDevicePreferences();
   await loadConfig();
   await loadAccount();

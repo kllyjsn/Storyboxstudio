@@ -55,4 +55,11 @@ to copy them to a private Netlify Blobs library for cross-device access. Before
 a public launch, complete abuse controls, a retention audit, verified legal
 policies, and an approved Tonies affiliate or reseller agreement.
 
+Netlify publishes `static/` and bundles `netlify/functions/` separately; there
+is no `netlify-dist/` build. Keep that directory ignored and outside the
+publish root. Netlify deploy previews use the same layout: `app.js` is the
+public Studio client, not a metrics export. The pilot metrics API validates
+opt-in submissions and only returns dashboard data to a verified admin;
+do not copy function sources, metric data, or admin exports into `static/`.
+
 Storybox Studio is independent from tonies GmbH. Tonie and Toniebox are trademarks of their respective owner.

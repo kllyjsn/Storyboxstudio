@@ -7,6 +7,10 @@ export function isYouTubeFactoryAdmin(user) {
   return email === YOUTUBE_FACTORY_ADMIN_EMAIL;
 }
 
+export function canReadPilotDashboard(user) {
+  return user?.emailVerified === true && isYouTubeFactoryAdmin(user);
+}
+
 export function getFactorySeriesCatalog() {
   const beats = Number(seriesBible.target_beats || 28);
   const bridges = Number(seriesBible.target_bridges || 10);

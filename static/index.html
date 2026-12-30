@@ -350,11 +350,16 @@
                 <button type="button" class="text-button" data-story-feedback="negative">👎 Needs work</button>
               </div>
               <form class="story-feedback-note-form hidden" id="story-feedback-note-form">
-                <textarea id="story-feedback-note" rows="3" maxlength="500" autocomplete="off" aria-label="Optional feedback note" placeholder="Optional: what delighted you or felt clunky? Press Send note when finished. (No names or personal details)"></textarea>
-                <div class="story-feedback-note-footer">
-                  <small class="story-feedback-note-count" id="story-feedback-note-count">0 / 500</small>
-                  <button type="submit" class="secondary-button compact" id="story-feedback-note-submit">Send note</button>
-                </div>
+                <select id="story-feedback-note" aria-label="Optional feedback detail">
+                  <option value="">Choose an optional detail</option>
+                  <option data-sentiment="positive">Loved the story</option>
+                  <option data-sentiment="positive">Loved the illustrations</option>
+                  <option data-sentiment="positive">Loved the narration</option>
+                  <option data-sentiment="negative">Story needs work</option>
+                  <option data-sentiment="negative">Illustrations need work</option>
+                  <option data-sentiment="negative">Narration needs work</option>
+                </select>
+                <button type="submit" class="secondary-button compact" id="story-feedback-note-submit">Send detail</button>
               </form>
               <p class="status" id="story-feedback-status" role="status" aria-live="polite" tabindex="-1"></p>
             </section>
@@ -880,7 +885,7 @@
         <div class="editorial-inbox-status" id="editorial-inbox-status" role="status" aria-live="polite"></div>
         <div class="editorial-inbox-list" id="editorial-inbox-list"></div>
       </section>
-      <section class="admin-funnel-panel" aria-labelledby="admin-funnel-title">
+      <section class="admin-funnel-panel" id="admin-funnel-panel" aria-labelledby="admin-funnel-title" hidden>
         <div class="admin-funnel-header">
           <p class="eyebrow">Private pilot analytics</p>
           <h2 id="admin-funnel-title">Visit-to-story conversion</h2>
@@ -896,7 +901,7 @@
           </table>
         </div>
         <div class="admin-feedback-notes">
-          <h3>Recent parent feedback notes</h3>
+          <h3>Recent parent feedback details</h3>
           <ul class="admin-feedback-notes-list" id="admin-feedback-notes" aria-live="polite"></ul>
         </div>
       </section>
@@ -905,12 +910,24 @@
     </section>
   </main>
 
+  <section class="telemetry-settings" id="telemetry-settings" aria-labelledby="telemetry-settings-title">
+    <h2 id="telemetry-settings-title">Optional pilot telemetry</h2>
+    <label class="telemetry-opt-in" for="telemetry-consent-checkbox">
+      <input type="checkbox" id="telemetry-consent-checkbox" aria-describedby="telemetry-consent-details" autocomplete="off">
+      <span>I’m a parent or guardian aged 18 or older and agree to anonymous pilot telemetry.</span>
+    </label>
+    <p id="telemetry-consent-details">This is optional. It uses a random browser ID and a vote cookie, not your story prompts. You can use Storybox without it.</p>
+    <button type="button" class="secondary-button compact" id="telemetry-reset-button">Turn off and clear local telemetry</button>
+    <p class="status" id="telemetry-consent-status" role="status"></p>
+  </section>
+
   <footer>
     <div>
       <span class="footer-brand">Storybox Studio</span>
       <span>Original stories, made together.</span>
     </div>
     <div>
+      <a href="#telemetry-settings">Pilot telemetry settings</a>
       <a href="/privacy">Privacy</a>
       <a href="/terms">Terms</a>
     </div>
@@ -981,7 +998,7 @@
         </div>
         <div class="wonder-card wonder-activity-card" id="storybook-wonder-activity"></div>
       </section>
-      <div class="video-interest-box" id="video-interest-box">
+      <div class="video-interest-box hidden" id="video-interest-box">
         <div>
           <strong>Free pilot question</strong>
           <p>Would you want a full motion-picture version of stories like this?</p>
