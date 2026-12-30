@@ -4186,7 +4186,7 @@ test("unified Storybook card and calm Reader toolbar hide secondary clutter by d
   assert.match(html, /<details class="create-disclosure family-voice-disclosure" id="family-voice-disclosure">/);
   assert.match(html, /<div class="movie-box hidden" id="movie-pilot-box">/);
   assert.doesNotMatch(html, /Mischief 2 scene-to-scene animated bridges/);
-  assert.match(app, /const hasMovieAccess = Boolean\(pilot\?\.invited \|\| pilot\?\.unlimited/);
+  assert.match(app, /const hasMovieAccess = Boolean\(\s*pilot\?\.invited \|\| pilot\?\.unlimited/);
 
   // Reader modal keeps primary controls clean and tucks secondary toggles into Options
   assert.match(html, /<details class="storybook-options-disclosure" id="storybook-options-disclosure">/);
