@@ -1744,6 +1744,8 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const badge = $("#movie-pilot-badge");
   const signinLink = $("#movie-signin-link");
   const createBtn = $("#create-movie-button");
+  const buyCreditsBtn = $("#buy-movie-credits-button");
+  const creditsDrawer = $("#movie-credits-drawer");
   const approveBtn = $("#approve-movie-button");
   const watchBtn = $("#watch-movie-button");
   const downloadBtn = $("#download-movie-button");
@@ -1761,8 +1763,15 @@ async function renderMoviePilotStudio(story = state.currentStory) {
           Date.now() - Number(item.savedAt || 0) < 30 * 60 * 1000
       )
   );
+  const canBuyCredits = Boolean(state.account && pilot?.canPurchaseCredits && !pilot?.unlimited);
   const hasMovieAccess = Boolean(
-    pilot?.invited || pilot?.unlimited || story?.hasMovie || story?.movieApproved || hasPendingMovieJob
+    pilot?.invited ||
+      pilot?.unlimited ||
+      (pilot?.remainingClips || 0) > 0 ||
+      canBuyCredits ||
+      story?.hasMovie ||
+      story?.movieApproved ||
+      hasPendingMovieJob
   );
   box.classList.toggle("hidden", !hasMovieAccess);
   if (!hasMovieAccess) return;
@@ -1771,16 +1780,29 @@ async function renderMoviePilotStudio(story = state.currentStory) {
 
   badge.classList.remove("unlimited");
   if (pilot?.unlimited) {
-    badge.textContent = "Unlimited pilot access";
+    badge.textContent = "Unlimited studio access";
     badge.classList.add("unlimited");
+  } else if (state.account && pilot && pilot.remainingClips > 0) {
+    badge.textContent = `${pilot.remainingClips} movie credit${pilot.remainingClips === 1 ? "" : "s"} left`;
+  } else if (canBuyCredits) {
+    badge.textContent = "Movie credits";
   } else if (state.account && pilot && !pilot.invited) {
     badge.textContent = "Invite-only pilot";
   } else if (state.account && pilot) {
-    badge.textContent = pilot.eligible
-      ? `${pilot.remainingClips} free pilot clip${pilot.remainingClips === 1 ? "" : "s"} left`
-      : "Pilot clips used";
+    badge.textContent = "0 movie credits left";
   } else {
-    badge.textContent = "Free invite-only pilot";
+    badge.textContent = "Movie credits";
+  }
+
+  if (buyCreditsBtn) {
+    buyCreditsBtn.classList.toggle("hidden", !canBuyCredits);
+    buyCreditsBtn.textContent =
+      (pilot?.remainingClips || 0) > 0 ? "Buy more credits" : "Buy movie credits";
+  }
+  if (creditsDrawer && !canBuyCredits) {
+    creditsDrawer.classList.add("hidden");
+  } else if (canBuyCredits) {
+    renderMovieCreditPacks();
   }
 
   const needsSignIn = !state.account && state.config.accountEnabled;
@@ -1821,9 +1843,17 @@ async function renderMoviePilotStudio(story = state.currentStory) {
 
   const readyHeroCount = heroShots.filter((idx) => Boolean(savedClips[idx])).length;
   const allHeroReady = heroShots.length > 0 && readyHeroCount === heroShots.length;
+  const neededCredits = Math.max(0, heroShots.length - readyHeroCount);
+  const hasEnoughCredits = Boolean(
+    pilot?.unlimited || (typeof pilot?.remainingClips === "number" && pilot.remainingClips >= (neededCredits || heroShots.length))
+  );
+  if (buyCreditsBtn && canBuyCredits) {
+    buyCreditsBtn.classList.toggle("primary-button", !hasEnoughCredits);
+    buyCreditsBtn.classList.toggle("secondary-button", hasEnoughCredits);
+  }
   const canGenerate =
     Boolean(state.account) &&
-    Boolean(pilot?.eligible) &&
+    (Boolean(pilot?.eligible) || canBuyCredits) &&
     state.config.moviePilotEnabled !== false &&
     heroShots.length > 0 &&
     !busy &&
@@ -3722,7 +3752,7 @@ async function animateSingleMovieClip(story, spreadIndex, layout, directorNotes 
 
 async function runMovieClipBatch(story, targetIndices = null, { directorNotes = "" } = {}) {
   if (!story?.approved || story.hasIllustrations !== true || state.illustratingStory?.id === story.id) return;
-  if (!state.account || !state.moviePilot?.eligible) return;
+  if (!state.account) return;
   const trimmedNotes = String(directorNotes || "").trim().slice(0, 280);
   const { layout, spreads } = getStoryDisplaySpreads(story);
   const heroShots = getStoryMovieShots(story, spreads);
@@ -3734,13 +3764,16 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
   if (!toRun.length) return;
   if (
     !state.moviePilot?.unlimited &&
-    typeof state.moviePilot?.remainingClips === "number" &&
-    toRun.length > state.moviePilot.remainingClips
+    (typeof state.moviePilot?.remainingClips !== "number" || toRun.length > state.moviePilot.remainingClips)
   ) {
+    const have = Math.max(0, Number(state.moviePilot?.remainingClips || 0));
     setStatus(
       $("#movie-status"),
-      `This ${toRun.length}-chapter short film needs ${toRun.length} pilot clips, and you have ${state.moviePilot.remainingClips} free pilot clip${state.moviePilot.remainingClips === 1 ? "" : "s"} left.`
+      `This ${toRun.length}-chapter short film needs ${toRun.length} movie credit${toRun.length === 1 ? "" : "s"}, and you have ${have}. Choose a one-time credit pack below — credits never expire.`
     );
+    if (state.moviePilot?.canPurchaseCredits) {
+      openMovieCreditsDrawer();
+    }
     return;
   }
 
@@ -3870,8 +3903,155 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
   }
 }
 
+function renderMovieCreditPacks() {
+  const grid = $("#movie-credits-grid");
+  if (!grid) return;
+  const packs = Array.isArray(state.moviePilot?.packs) ? state.moviePilot.packs : [];
+  if (!packs.length) {
+    grid.innerHTML = "";
+    return;
+  }
+  grid.innerHTML = "";
+  packs.forEach((pack) => {
+    const card = document.createElement("article");
+    card.className = `movie-credit-pack${pack.id === "family" ? " popular" : ""}`;
+    card.dataset.packId = pack.id;
+
+    const top = document.createElement("div");
+    top.className = "movie-credit-pack-top";
+    const name = document.createElement("span");
+    name.className = "movie-credit-pack-name";
+    name.textContent = pack.name;
+    top.append(name);
+    if (pack.badge) {
+      const badgeEl = document.createElement("span");
+      badgeEl.className = "movie-credit-pack-badge";
+      badgeEl.textContent = pack.badge;
+      top.append(badgeEl);
+    }
+
+    const price = document.createElement("div");
+    price.className = "movie-credit-pack-price";
+    price.textContent = pack.priceLabel;
+
+    const meta = document.createElement("div");
+    meta.className = "movie-credit-pack-meta";
+    meta.textContent = `${pack.credits} credits · ${pack.approxFilms} (${pack.perFilmLabel})`;
+
+    const desc = document.createElement("p");
+    desc.className = "movie-credit-pack-desc";
+    desc.textContent = pack.description;
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = pack.id === "family" ? "primary-button compact" : "secondary-button compact";
+    btn.textContent = `Buy ${pack.name} · ${pack.priceLabel}`;
+    btn.addEventListener("click", () => startMovieCreditsCheckout(pack.id, btn));
+
+    card.append(top, price, meta, desc, btn);
+    grid.append(card);
+  });
+}
+
+function openMovieCreditsDrawer() {
+  renderMovieCreditPacks();
+  const drawer = $("#movie-credits-drawer");
+  if (!drawer) return;
+  drawer.classList.remove("hidden");
+  drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
+}
+
+function closeMovieCreditsDrawer() {
+  $("#movie-credits-drawer")?.classList.add("hidden");
+}
+
+async function startMovieCreditsCheckout(packId, buttonEl) {
+  if (!state.account) {
+    window.location.assign("/auth/login");
+    return;
+  }
+  const buttons = [...document.querySelectorAll("#movie-credits-grid button")];
+  const originalLabel = buttonEl?.textContent || "";
+  buttons.forEach((b) => {
+    b.disabled = true;
+  });
+  if (buttonEl) buttonEl.textContent = "Opening Stripe…";
+  setStatus($("#movie-status"), "Opening secure Stripe Checkout…");
+  try {
+    const response = await fetch("/api/movie-credits-checkout", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ pack_id: packId }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.checkoutUrl) {
+      throw new Error(data?.error || "Could not start Stripe Checkout. Please try again.");
+    }
+    window.location.assign(data.checkoutUrl);
+  } catch (err) {
+    buttons.forEach((b) => {
+      b.disabled = false;
+    });
+    if (buttonEl) buttonEl.textContent = originalLabel;
+    setStatus($("#movie-status"), err?.message || "Could not start Stripe Checkout.", true);
+  }
+}
+
+async function handleMovieCreditsCheckoutReturn(checkoutState, sessionId) {
+  showView("create");
+  if (checkoutState === "cancelled") {
+    setStatus($("#movie-status"), "Checkout cancelled — no charge was made.");
+    return;
+  }
+  if (checkoutState !== "success" || !sessionId) return;
+  if (!state.account) {
+    setStatus($("#movie-status"), "Sign in as a parent to finish adding your movie credits.");
+    return;
+  }
+  setStatus($("#movie-status"), "Confirming your movie credits with Stripe…");
+  try {
+    const response = await fetch("/api/movie-credits-confirm", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ session_id: sessionId }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok || !data?.ok) {
+      throw new Error(data?.error || "Could not confirm your credits yet. Refresh in a moment.");
+    }
+    if (data.moviePilot) {
+      state.moviePilot = data.moviePilot;
+    }
+    closeMovieCreditsDrawer();
+    await renderMoviePilotStudio(state.currentStory);
+    setStatus(
+      $("#movie-status"),
+      data.duplicate
+        ? `Your ${data.credits} movie credits from ${data.packName || "this pack"} are already in your family account.`
+        : `Added ${data.credits} movie credits to your family account! Tap Generate short film whenever you’re ready.`
+    );
+    $("#movie-pilot-box")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  } catch (err) {
+    setStatus($("#movie-status"), err?.message || "Could not confirm your movie credits yet.", true);
+  }
+}
+
 $("#create-movie-button").addEventListener("click", () => {
   if (state.currentStory) runMovieClipBatch(state.currentStory).catch(() => {});
+});
+
+$("#buy-movie-credits-button")?.addEventListener("click", () => {
+  const drawer = $("#movie-credits-drawer");
+  if (!drawer) return;
+  if (drawer.classList.contains("hidden")) {
+    openMovieCreditsDrawer();
+  } else {
+    closeMovieCreditsDrawer();
+  }
+});
+
+$("#close-movie-credits-button")?.addEventListener("click", () => {
+  closeMovieCreditsDrawer();
 });
 
 $("#revise-movie-button")?.addEventListener("click", () => {
@@ -9457,6 +9637,11 @@ async function initialize() {
     showView("library");
     $("#library-description").textContent =
       "Parent sign-in did not finish. Please try Parent sign in again.";
+  } else if (params.has("credits_checkout")) {
+    const checkoutState = params.get("credits_checkout");
+    const sessionId = params.get("session_id") || "";
+    history.replaceState({}, "", window.location.pathname);
+    await handleMovieCreditsCheckoutReturn(checkoutState, sessionId);
   } else {
     applyLandingPresetParams(window.location.search);
   }

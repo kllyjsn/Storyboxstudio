@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { getStore } from "@netlify/blobs";
+import { getPublicMovieCreditPacks, stripeCreditsEnabled } from "./movie-credits.mjs";
 import { buildStorySpreads, cleanText, getOpenRouterKey, jsonResponse } from "./storybox.mjs";
 
 export const MOVIE_MODEL = process.env.MOVIE_MODEL || "google/veo-3.1-fast";
@@ -95,10 +96,26 @@ function normalizeUsageRecord(raw) {
     raw && typeof raw.usedClips === "number" && Number.isFinite(raw.usedClips)
       ? Math.max(0, Math.floor(raw.usedClips))
       : 0;
+  const purchasedCredits =
+    raw && typeof raw.purchasedCredits === "number" && Number.isFinite(raw.purchasedCredits)
+      ? Math.max(0, Math.floor(raw.purchasedCredits))
+      : 0;
   const refundedJobIds = Array.isArray(raw?.refundedJobIds)
     ? raw.refundedJobIds.filter((id) => typeof id === "string" && id).slice(-50)
     : [];
-  return { usedClips, refundedJobIds };
+  const grantedSessionIds = Array.isArray(raw?.grantedSessionIds)
+    ? raw.grantedSessionIds.filter((id) => typeof id === "string" && id).slice(-100)
+    : [];
+  return { usedClips, purchasedCredits, refundedJobIds, grantedSessionIds };
+}
+
+function computeTotalClipsAllowed(user, record) {
+  const freePilotClips = isInvitedMovieUser(user) ? MOVIE_PILOT_MAX_CLIPS_PER_USER : 0;
+  return freePilotClips + (record?.purchasedCredits || 0);
+}
+
+function computeRemainingClips(user, record) {
+  return Math.max(0, computeTotalClipsAllowed(user, record) - (record?.usedClips || 0));
 }
 
 async function runLocalLocked(key, fn) {
@@ -152,19 +169,55 @@ async function mutateUserUsageAtomically(userId, mutator) {
   }
 }
 
-async function readUserClipUsage(userId) {
+async function readUserUsageRecord(userId) {
   const key = usageKey(userId);
   try {
     const store = getStore(MOVIE_USAGE_STORE, { consistency: "strong" });
-    const record = normalizeUsageRecord(await store.get(key, { type: "json" }));
-    return record.usedClips;
+    return normalizeUsageRecord(await store.get(key, { type: "json" }));
   } catch {
-    return normalizeUsageRecord(localUsageFallback.get(key)).usedClips;
+    return normalizeUsageRecord(localUsageFallback.get(key));
   }
+}
+
+export async function grantMovieCredits(userId, credits, sessionId) {
+  const amount = Number.isInteger(credits) && credits > 0 ? credits : 0;
+  const cleanSessionId = typeof sessionId === "string" ? sessionId.trim() : "";
+  if (!userId || amount <= 0 || !cleanSessionId) {
+    throw new Error("Invalid movie credit grant.");
+  }
+  return mutateUserUsageAtomically(userId, (record) => {
+    if (record.grantedSessionIds.includes(cleanSessionId)) {
+      return {
+        write: false,
+        result: {
+          granted: false,
+          duplicate: true,
+          purchasedCredits: record.purchasedCredits,
+        },
+      };
+    }
+    const nextPurchased = record.purchasedCredits + amount;
+    const nextGranted = [...record.grantedSessionIds, cleanSessionId].slice(-100);
+    return {
+      write: true,
+      nextRecord: {
+        ...record,
+        purchasedCredits: nextPurchased,
+        grantedSessionIds: nextGranted,
+      },
+      result: {
+        granted: true,
+        duplicate: false,
+        purchasedCredits: nextPurchased,
+      },
+    };
+  });
 }
 
 export async function getMoviePilotAccess(user) {
   const enabled = Boolean(getOpenRouterKey());
+  const creditsEnabled = enabled && stripeCreditsEnabled();
+  const packs = creditsEnabled ? getPublicMovieCreditPacks() : [];
   if (!user || !user.id) {
     return {
       enabled,
@@ -172,10 +225,14 @@ export async function getMoviePilotAccess(user) {
       eligible: false,
       requiresSignIn: true,
       unlimited: false,
+      creditsEnabled,
+      canPurchaseCredits: creditsEnabled,
+      packs,
       model: MOVIE_MODEL,
       resolution: MOVIE_RESOLUTION,
       clipDurationSeconds: MOVIE_CLIP_DURATION_SECONDS,
       usedClips: 0,
+      purchasedCredits: 0,
       maxClips: MOVIE_PILOT_MAX_CLIPS_PER_USER,
       remainingClips: 0,
       allowedMovieLengths: [],
@@ -188,44 +245,38 @@ export async function getMoviePilotAccess(user) {
       eligible: enabled,
       requiresSignIn: false,
       unlimited: true,
+      creditsEnabled,
+      canPurchaseCredits: false,
+      packs,
       model: MOVIE_MODEL,
       resolution: MOVIE_RESOLUTION,
       clipDurationSeconds: MOVIE_CLIP_DURATION_SECONDS,
       usedClips: 0,
+      purchasedCredits: 0,
       maxClips: null,
       remainingClips: null,
       allowedMovieLengths: [...UNLIMITED_MOVIE_LENGTHS],
     };
   }
-  if (!isInvitedMovieUser(user)) {
-    return {
-      enabled,
-      invited: false,
-      eligible: false,
-      requiresSignIn: false,
-      unlimited: false,
-      model: MOVIE_MODEL,
-      resolution: MOVIE_RESOLUTION,
-      clipDurationSeconds: MOVIE_CLIP_DURATION_SECONDS,
-      usedClips: 0,
-      maxClips: 0,
-      remainingClips: 0,
-      allowedMovieLengths: [],
-    };
-  }
-  const usedClips = await readUserClipUsage(user.id);
-  const remainingClips = Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - usedClips);
+  const invited = isInvitedMovieUser(user);
+  const record = await readUserUsageRecord(user.id);
+  const maxClips = computeTotalClipsAllowed(user, record);
+  const remainingClips = computeRemainingClips(user, record);
   return {
     enabled,
-    invited: true,
+    invited,
     eligible: enabled && remainingClips > 0,
     requiresSignIn: false,
     unlimited: false,
+    creditsEnabled,
+    canPurchaseCredits: creditsEnabled,
+    packs,
     model: MOVIE_MODEL,
     resolution: MOVIE_RESOLUTION,
     clipDurationSeconds: MOVIE_CLIP_DURATION_SECONDS,
-    usedClips,
-    maxClips: MOVIE_PILOT_MAX_CLIPS_PER_USER,
+    usedClips: record.usedClips,
+    purchasedCredits: record.purchasedCredits,
+    maxClips,
     remainingClips,
     allowedMovieLengths: [],
   };
@@ -235,25 +286,28 @@ export async function reserveMoviePilotClip(user) {
   if (isUnlimitedMovieUser(user)) {
     return { allowed: true, invited: true, unlimited: true, remainingClips: null };
   }
-  if (!isInvitedMovieUser(user)) {
+  if (!user?.id) {
     return { allowed: false, invited: false, unlimited: false, remainingClips: 0 };
   }
+  const invited = isInvitedMovieUser(user);
   return mutateUserUsageAtomically(user.id, (record) => {
-    if (record.usedClips >= MOVIE_PILOT_MAX_CLIPS_PER_USER) {
+    const remainingBefore = computeRemainingClips(user, record);
+    if (remainingBefore <= 0) {
       return {
         write: false,
-        result: { allowed: false, invited: true, unlimited: false, remainingClips: 0 },
+        result: { allowed: false, invited, unlimited: false, remainingClips: 0 },
       };
     }
     const nextUsed = record.usedClips + 1;
+    const nextRecord = { ...record, usedClips: nextUsed };
     return {
       write: true,
-      nextRecord: { ...record, usedClips: nextUsed },
+      nextRecord,
       result: {
         allowed: true,
-        invited: true,
+        invited,
         unlimited: false,
-        remainingClips: Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - nextUsed),
+        remainingClips: computeRemainingClips(user, nextRecord),
       },
     };
   });
@@ -269,18 +323,19 @@ export async function refundMoviePilotClip(user, jobId = null) {
         write: false,
         result: {
           refunded: false,
-          remainingClips: Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - record.usedClips),
+          remainingClips: computeRemainingClips(user, record),
         },
       };
     }
     const nextUsed = Math.max(0, record.usedClips - 1);
     const nextRefunded = jobId ? [...record.refundedJobIds, jobId].slice(-50) : record.refundedJobIds;
+    const nextRecord = { ...record, usedClips: nextUsed, refundedJobIds: nextRefunded };
     return {
       write: true,
-      nextRecord: { usedClips: nextUsed, refundedJobIds: nextRefunded },
+      nextRecord,
       result: {
         refunded: nextUsed !== record.usedClips,
-        remainingClips: Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - nextUsed),
+        remainingClips: computeRemainingClips(user, nextRecord),
       },
     };
   });

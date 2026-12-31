@@ -486,13 +486,25 @@
                 <p>You can keep using Storybox. We’ll notify you when the movie is ready.</p>
               </section>
               <div class="storybook-box-actions">
-                <a class="secondary-button button-link hidden" id="movie-signin-link" href="/auth/login">Sign in to check invite-only access</a>
+                <a class="secondary-button button-link hidden" id="movie-signin-link" href="/auth/login">Sign in to create short films</a>
                 <button type="button" class="secondary-button" id="create-movie-button" disabled>Create short film</button>
+                <button type="button" class="secondary-button compact hidden" id="buy-movie-credits-button">Buy movie credits</button>
                 <button type="button" class="secondary-button hidden" id="approve-movie-button">Approve film</button>
                 <button type="button" class="primary-button compact hidden" id="watch-movie-button">Watch film</button>
                 <button type="button" class="secondary-button compact hidden" id="download-movie-button">Download film</button>
                 <button type="button" class="secondary-button compact hidden" id="share-movie-button">Share film</button>
               </div>
+              <section class="movie-credits-drawer hidden" id="movie-credits-drawer" aria-label="Movie credit packs">
+                <div class="movie-credits-header">
+                  <div>
+                    <strong>Choose a movie credit pack</strong>
+                    <p>1 credit = 1 animated 1080p scene. Credits never expire and failed scenes auto-refund.</p>
+                  </div>
+                  <button type="button" class="text-button" id="close-movie-credits-button">Hide</button>
+                </div>
+                <div class="movie-credits-grid" id="movie-credits-grid"></div>
+                <p class="movie-credits-footnote">One-time purchase via Stripe · No subscription · Private to your family account.</p>
+              </section>
               <div class="movie-revision-box hidden" id="movie-revision-box">
                 <label class="movie-revision-label" for="movie-revision-notes">Want to improve the movie before approving?</label>
                 <textarea id="movie-revision-notes" class="movie-revision-notes" rows="2" maxlength="280" placeholder="e.g. Slower camera drift, warmer lantern glow, gentler river ripples…"></textarea>

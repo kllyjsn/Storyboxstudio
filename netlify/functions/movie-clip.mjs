@@ -2,7 +2,6 @@ import { isSameOrigin, requireUser, withRefreshedSession } from "../lib/auth.mjs
 import {
   MOVIE_MODEL,
   buildMovieClipPrompt,
-  isInvitedMovieUser,
   issueMovieJobToken,
   parseFrameDataUrl,
   parseMovieJsonBody,
@@ -90,13 +89,6 @@ export default async (req) => {
 
   if (!isSameOrigin(req)) {
     return withRefreshedSession(jsonResponse({ error: "Cross-origin movie requests are not allowed." }, 403), auth);
-  }
-
-  if (!isInvitedMovieUser(auth.user)) {
-    return withRefreshedSession(
-      jsonResponse({ error: "This account is not on the invite-only movie pilot list yet." }, 403),
-      auth
-    );
   }
 
   const parsed = await parseMovieJsonBody(req);
@@ -190,10 +182,10 @@ export default async (req) => {
     return withRefreshedSession(
       jsonResponse(
         {
-          error: "You have used your free invite-only pilot movie clips for this account.",
+          error: "You don’t have enough movie credits left. Buy a movie credit pack to animate more scenes.",
           remaining_clips: 0,
         },
-        429
+        402
       ),
       auth
     );
