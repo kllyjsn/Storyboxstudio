@@ -7247,6 +7247,21 @@ function sanitizeLearnHttpsUrl(value) {
   const trimmed = value.trim();
   if (!trimmed) return "";
   try {
+    if (trimmed.startsWith("/api/learn?")) {
+      const baseOrigin =
+        typeof window !== "undefined" && window.location?.origin
+          ? window.location.origin
+          : "https://storybox-studio.netlify.app";
+      const parsed = new URL(trimmed, baseOrigin);
+      if (
+        parsed.origin === baseOrigin &&
+        parsed.pathname === "/api/learn" &&
+        (parsed.searchParams.has("video") || parsed.searchParams.has("captions"))
+      ) {
+        return `${parsed.pathname}${parsed.search}`;
+      }
+      return "";
+    }
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:" || parsed.username || parsed.password) return "";
     return parsed.toString();
