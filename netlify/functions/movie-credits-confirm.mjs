@@ -2,7 +2,7 @@ import { isSameOrigin, requireUser, withRefreshedSession } from "../lib/auth.mjs
 import {
   extractPaidCreditGrant,
   fetchStripeCheckoutSession,
-  stripeCreditsEnabled,
+  getStripeSecretKey,
 } from "../lib/movie-credits.mjs";
 import { getMoviePilotAccess, grantMovieCredits } from "../lib/movie-pilot.mjs";
 import { jsonResponse } from "../lib/storybox.mjs";
@@ -14,7 +14,7 @@ export default async (req) => {
   if (!isSameOrigin(req)) {
     return jsonResponse({ error: "Cross-origin checkout confirmation is not allowed." }, 403);
   }
-  if (!stripeCreditsEnabled()) {
+  if (!getStripeSecretKey()) {
     return jsonResponse({ error: "Movie credit checkout is not enabled on this preview yet." }, 503);
   }
   const auth = await requireUser(req);
