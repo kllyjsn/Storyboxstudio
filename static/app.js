@@ -4106,7 +4106,6 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
 
   let audioSource = null;
   let scoreSource = null;
-  let exportAudioDest = null;
   let recorder = null;
   let clipVideos = [];
   let imageBitmaps = [];
@@ -4141,7 +4140,6 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
 
     if (audioCtx) {
       const dest = audioCtx.createMediaStreamDestination();
-      exportAudioDest = dest;
       if (decodedNarration) {
         audioSource = audioCtx.createBufferSource();
         audioSource.buffer = decodedNarration;
@@ -4165,7 +4163,7 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
           }
         }
       }
-      if (audioSource || scoreSource || scoreAtExportStart) {
+      if (audioSource || scoreSource) {
         dest.stream.getAudioTracks().forEach((track) => mediaStream.addTrack(track));
       }
     }
@@ -4207,19 +4205,6 @@ async function exportApprovedMovieFile(story, statusEl, prewarmedAudioCtx = null
         vid.setAttribute("webkit-playsinline", "");
         vid.src = makeUrl(blob);
         videoHost.append(vid);
-        if (audioCtx && exportAudioDest && scoreAtExportStart && typeof audioCtx.createMediaElementSource === "function") {
-          try {
-            const clipAudioSource = audioCtx.createMediaElementSource(vid);
-            const clipAudioGain = audioCtx.createGain();
-            clipAudioGain.gain.value = decodedNarration ? 0.14 : 0.35;
-            clipAudioSource.connect(clipAudioGain);
-            clipAudioGain.connect(exportAudioDest);
-            vid.muted = false;
-            vid.volume = 1;
-          } catch {
-            vid.muted = true;
-          }
-        }
         await new Promise((resolve) => {
           let settled = false;
           const finish = () => {
@@ -5367,12 +5352,7 @@ function activateModalBridgeVideo(clamped) {
   if (!movieUrl || !video) return;
   modalState.bridgeStartedForIndex = clamped;
   video.loop = Boolean(modalState.preferMovie);
-  if (cinemaScorePreferred) {
-    video.muted = false;
-    video.volume = modalState.hasAudio ? 0.16 : 0.36;
-  } else {
-    video.muted = true;
-  }
+  video.muted = true;
   video.onerror = () => {
     if (modalState && modalState.index === clamped) {
       video.pause();
@@ -5870,8 +5850,7 @@ $("#storybook-toggle-score")?.addEventListener("click", () => {
   modalCinemaScore.setEnabled(next);
   const video = $("#storybook-video");
   if (video) {
-    video.muted = !next;
-    if (next) video.volume = modalState?.hasAudio ? 0.16 : 0.36;
+    video.muted = true;
   }
   $("#storybook-toggle-score").textContent = next ? "Music: On" : "Music: Off";
   if (modalState?.story?.id) invalidateExportedMovieCache(modalState.story.id);

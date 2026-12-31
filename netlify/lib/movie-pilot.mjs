@@ -15,7 +15,7 @@ const RAW_CLIP_DURATION = Number.parseInt(
 export const MOVIE_CLIP_DURATION_SECONDS = ALLOWED_CLIP_DURATIONS.has(RAW_CLIP_DURATION)
   ? RAW_CLIP_DURATION
   : DEFAULT_CLIP_DURATION;
-export const MOVIE_GENERATE_AUDIO = process.env.MOVIE_GENERATE_AUDIO !== "false";
+export const MOVIE_GENERATE_AUDIO = process.env.MOVIE_GENERATE_AUDIO === "true";
 export const UNLIMITED_MOVIE_LENGTHS = [3, 5, 8, 10];
 export const MOVIE_PILOT_MAX_CLIPS_PER_USER =
   Number.parseInt(process.env.MOVIE_PILOT_MAX_CLIPS_PER_USER || "4", 10) || 4;
@@ -377,6 +377,9 @@ function buildSceneDirection(spread, spreadIndex, totalSpreads) {
   const atmosphere = atmosphereCues.length
     ? `Atmosphere & physics: ${atmosphereCues.slice(0, 2).join("; ")}.`
     : "Atmosphere & physics: soft natural daylight, subtle dust motes, and gentle swaying of clothing and foliage.";
+  if (!MOVIE_GENERATE_AUDIO) {
+    return [cameraMove, atmosphere, "Silent visual animation only—strictly NO spoken dialogue or voices."].join(" ");
+  }
   const soundscape = foleyCues.length
     ? `Soundscape: very soft ambient ${foleyCues.slice(0, 2).join(" and ")} only—strictly NO spoken dialogue, NO voices, NO singing, and NO loud music.`
     : "Soundscape: quiet, gentle natural ambience only—strictly NO spoken dialogue, NO voices, NO singing, and NO loud music.";

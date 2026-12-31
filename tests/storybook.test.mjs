@@ -1582,7 +1582,7 @@ test("StoryboxCinema infers story moods and builds deterministic particle fields
   assert.ok(nextAlpha > 0 && nextAlpha < 1);
 });
 
-test("buildMovieClipPrompt generates non-looping scene-to-scene transition prompts when bridging", () => {
+test("buildMovieClipPrompt generates non-looping scene-to-scene transition prompts when bridging", async () => {
   const bridgePrompt = buildMovieClipPrompt({
     title: "Pippa and the Lantern",
     chapters: [
@@ -1597,13 +1597,22 @@ test("buildMovieClipPrompt generates non-looping scene-to-scene transition promp
   assert.match(bridgePrompt, /without looping or sudden cuts/i);
   assert.match(bridgePrompt, /Flowing naturally into the next scene: Bramble waited/);
   assert.match(bridgePrompt, /Camera:/);
-  assert.match(bridgePrompt, /Soundscape:/);
+  assert.doesNotMatch(bridgePrompt, /Soundscape:/);
+
+  const { MOVIE_GENERATE_AUDIO } = await import("../netlify/lib/movie-pilot.mjs");
+  assert.equal(MOVIE_GENERATE_AUDIO, false);
 
   const app = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
   assert.match(app, /canvas\.width = 1920;\s*canvas\.height = 1080;/);
   assert.match(app, /canvas\.captureStream\(30\)/);
   assert.match(app, /videoBitsPerSecond: 10_000_000/);
   assert.match(app, /audioBitsPerSecond: 192_000/);
+  assert.doesNotMatch(app, /video\.muted = false/);
+  assert.doesNotMatch(app, /createMediaElementSource\(vid\)/);
+
+  const storybox = fs.readFileSync(new URL("../netlify/lib/storybox.mjs", import.meta.url), "utf8");
+  assert.match(storybox, /Narrate in clear, natural British English, reading the exact approved story text aloud/);
+  assert.match(storybox, /Narrate in clear, natural English, reading the exact approved story text aloud/);
 });
 
 test("YouTube Factory admin access is strictly restricted to kllyjsn@gmail.com", async () => {

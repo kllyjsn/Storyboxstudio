@@ -1119,8 +1119,8 @@ ${cleanText(prompt, 3000)}`,
 
 export async function openrouterAudio(transcript, voice) {
   const instructions = voice === "Charon"
-    ? "Warm, refined British children's storyteller. Sound gentle, reassuring, and unhurried, with natural expression and no cartoon affect. Pause naturally between chapters."
-    : "Warm children's audiobook narration. Speak clearly, gently, and at a relaxed bedtime pace. Pause naturally between chapters.";
+    ? "Narrate in clear, natural British English, reading the exact approved story text aloud without switching the narration into another language. Warm, refined children's storyteller. Sound gentle, reassuring, and unhurried, with natural expression and no cartoon affect. Pause naturally between chapters."
+    : "Narrate in clear, natural English, reading the exact approved story text aloud without switching the narration into another language. Warm children's audiobook narration. Speak clearly, gently, and at a relaxed bedtime pace. Pause naturally between chapters.";
   const response = await fetch(`${getOpenRouterBaseUrl()}/audio/speech`, {
     method: "POST",
     headers: openrouterHeaders(),
