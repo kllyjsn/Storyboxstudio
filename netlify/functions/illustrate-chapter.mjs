@@ -1,4 +1,5 @@
 import {
+  ILLUSTRATIONS_ENABLED,
   IMAGE_MODEL,
   buildIllustrationPrompt,
   buildStorySpreads,
@@ -65,7 +66,7 @@ export default async (req, context) => {
     );
   }
 
-  if (!getOpenRouterKey()) {
+  if (!ILLUSTRATIONS_ENABLED || !getOpenRouterKey()) {
     return jsonResponse(
       { error: "Story illustrations are not enabled on this preview yet." },
       503

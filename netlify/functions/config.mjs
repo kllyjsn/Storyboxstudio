@@ -1,4 +1,4 @@
-import { ALLOWED_VOICES, getOpenRouterKey, jsonResponse } from "../lib/storybox.mjs";
+import { ALLOWED_VOICES, ILLUSTRATIONS_ENABLED, getOpenRouterKey, jsonResponse } from "../lib/storybox.mjs";
 import { authEnabled } from "../lib/auth.mjs";
 
 export default async (req) => {
@@ -9,7 +9,7 @@ export default async (req) => {
   return jsonResponse({
     aiEnabled,
     audioEnabled: aiEnabled,
-    illustrationsEnabled: aiEnabled,
+    illustrationsEnabled: ILLUSTRATIONS_ENABLED,
     moviePilotEnabled: aiEnabled && authEnabled(),
     accountEnabled: authEnabled(),
     voices: Object.entries(ALLOWED_VOICES).map(([id, description]) => ({ id, description })),

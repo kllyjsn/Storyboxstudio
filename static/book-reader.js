@@ -3,6 +3,8 @@
 
   const ABBREVIATIONS = /\b(?:Mr|Mrs|Ms|Dr|Prof|Sr|Jr|St|Mt|vs|etc)\.$/i;
   const MAX_PDF_DEDICATION_LENGTH = 120;
+  // Trust hold: needs server-side approval tokens, dedication moderation, and the AI colophon.
+  const KEEPSAKE_SQUARE_ENABLED = false;
   const PDF_FORMATS = Object.freeze({
     letter: Object.freeze({
       id: "letter",
@@ -529,6 +531,9 @@
   }
 
   async function renderStorybookPdfBlob(story, spreads, imageSources = [], options = {}) {
+    if (!KEEPSAKE_SQUARE_ENABLED && getPdfFormatSpec(options?.format).id === "keepsake-square") {
+      throw new Error("The 8×8 Keepsake Square export is not available yet.");
+    }
     if (typeof document === "undefined") {
       throw new Error("PDF rendering requires a browser canvas.");
     }

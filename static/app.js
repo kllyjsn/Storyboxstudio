@@ -71,8 +71,6 @@ const storyCirclePortraitUrls = new Set();
 const libraryAudioUrls = new Set();
 const libraryCoverUrls = new Set();
 const storyFeedbackResponses = new Map();
-const storyFeedbackNotesSent = new Set();
-let feedbackNoteStoryId = "";
 const previewIllustrationUrls = new Set();
 const modalIllustrationUrls = new Set();
 const modalMovieUrls = new Set();
@@ -1112,7 +1110,11 @@ async function copyTextToClipboard(text) {
   if (!ok) throw new Error("Copy failed");
 }
 
+// Trust hold: the in-app share prompt is off for pilot/public scope.
+const PARENT_INVITE_ENABLED = false;
+
 function initParentInviteControl() {
+  if (!PARENT_INVITE_ENABLED) return;
   const ageSelect = $("#parent-invite-age");
   const copyBtn = $("#copy-parent-invite-btn");
   const shareBtn = $("#share-parent-invite-btn");
@@ -1500,25 +1502,12 @@ function feedbackStorageKey(storyId) {
   return `storybox-feedback-${storyId}`;
 }
 
-function feedbackNoteStorageKey(storyId) {
-  return `storybox-feedback-note-${storyId}`;
-}
-
 function getStoryFeedback(storyId) {
   if (storyFeedbackResponses.has(storyId)) return storyFeedbackResponses.get(storyId);
   try {
     return localStorage.getItem(feedbackStorageKey(storyId)) || "";
   } catch {
     return "";
-  }
-}
-
-function hasSentStoryFeedbackNote(storyId) {
-  if (storyFeedbackNotesSent.has(storyId)) return true;
-  try {
-    return localStorage.getItem(feedbackNoteStorageKey(storyId)) === "1";
-  } catch {
-    return false;
   }
 }
 
@@ -1537,37 +1526,14 @@ function renderStoryFeedback(story = state.currentStory) {
   if (!panel) return;
   const visible = Boolean(story?.approved);
   panel.classList.toggle("hidden", !visible);
-  const noteInput = $("#story-feedback-note");
-  if (!visible) {
-    feedbackNoteStoryId = "";
-    if (noteInput) noteInput.value = "";
-    return;
-  }
+  if (!visible) return;
   const feedback = getStoryFeedback(story.id);
-  const noteSent = hasSentStoryFeedbackNote(story.id);
   $$("#story-feedback [data-story-feedback]").forEach((button) => {
     button.hidden = Boolean(feedback);
   });
-  const noteForm = $("#story-feedback-note-form");
-  const noteCount = $("#story-feedback-note-count");
-  if (noteForm) {
-    const showNoteForm = Boolean(feedback) && !noteSent;
-    noteForm.classList.toggle("hidden", !showNoteForm);
-    if ((!showNoteForm || feedbackNoteStoryId !== story.id) && noteInput) {
-      noteInput.value = "";
-    }
-    if (noteCount) {
-      noteCount.textContent = `${String(noteInput?.value || "").length} / 500`;
-    }
-    feedbackNoteStoryId = story.id;
-  }
   setStatus(
     $("#story-feedback-status"),
-    feedback && noteSent
-      ? "Thank you. Your anonymous feedback and note were recorded."
-      : feedback
-        ? "Thank you. Your anonymous feedback was recorded. You can add an optional note below."
-        : ""
+    feedback ? "Thank you. Your anonymous feedback was recorded." : ""
   );
 }
 
@@ -3098,7 +3064,7 @@ $$("[data-story-feedback]").forEach((button) => {
       storyFeedbackResponses.set(story.id, feedback);
       if (state.currentStory?.id === story.id) {
         renderStoryFeedback(story);
-        $("#story-feedback-note")?.focus();
+        $("#story-feedback-status")?.focus();
       }
     } catch (error) {
       if (state.currentStory?.id === story.id) {
@@ -3113,76 +3079,6 @@ $$("[data-story-feedback]").forEach((button) => {
       });
     }
   });
-});
-
-$("#story-feedback-note")?.addEventListener("input", (event) => {
-  const countEl = $("#story-feedback-note-count");
-  if (countEl) {
-    countEl.textContent = `${String(event.currentTarget?.value || "").length} / 500`;
-  }
-});
-
-$("#story-feedback-note")?.addEventListener("keydown", (event) => {
-  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-    event.preventDefault();
-    $("#story-feedback-note-form")?.requestSubmit();
-  }
-});
-
-$("#story-feedback-note-form")?.addEventListener("submit", async (event) => {
-  event.preventDefault();
-  const story = state.currentStory;
-  const feedback = story ? getStoryFeedback(story.id) : "";
-  const noteInput = $("#story-feedback-note");
-  const submitBtn = $("#story-feedback-note-submit");
-  if (!story?.approved || !feedback || hasSentStoryFeedbackNote(story.id) || submitBtn?.disabled) {
-    return;
-  }
-  const note = String(noteInput?.value || "")
-    .replace(/[\u0000-\u001F\u007F-\u009F]+/g, " ")
-    .replace(/\s+/g, " ")
-    .trim()
-    .slice(0, 500)
-    .trim();
-  if (!note) {
-    setStatus(
-      $("#story-feedback-status"),
-      "Add a short note first, or skip—your tap was already saved."
-    );
-    noteInput?.focus();
-    return;
-  }
-  if (submitBtn) submitBtn.disabled = true;
-  setStatus($("#story-feedback-status"), "Sending anonymous note…", true);
-  try {
-    const response = await fetch("/api/pilot-metrics", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ event: "story_feedback_note", sentiment: feedback, note }),
-    });
-    const data = await response.json().catch(() => ({}));
-    if (!response.ok || data.counted === false) {
-      throw new Error(data.error || "Could not send note right now. Please try again.");
-    }
-    try {
-      localStorage.setItem(feedbackNoteStorageKey(story.id), "1");
-    } catch {}
-    storyFeedbackNotesSent.add(story.id);
-    if (noteInput) noteInput.value = "";
-    if (state.currentStory?.id === story.id) {
-      renderStoryFeedback(story);
-      $("#story-feedback-status")?.focus();
-    }
-  } catch (error) {
-    if (state.currentStory?.id === story.id) {
-      setStatus(
-        $("#story-feedback-status"),
-        error?.message || "Could not send note right now. Please try again."
-      );
-    }
-  } finally {
-    if (submitBtn) submitBtn.disabled = false;
-  }
 });
 
 $("#narrate-button").addEventListener("click", async () => {
@@ -9007,6 +8903,10 @@ $("#paint-character-portrait-btn")?.addEventListener("click", async () => {
   const statusEl = $("#character-form-status");
   const btn = $("#paint-character-portrait-btn");
   const saveBtn = $("#save-character-btn");
+  if (state.config?.illustrationsEnabled !== true) {
+    setStatus(statusEl, "Character portraits are not enabled on this preview yet.");
+    return;
+  }
   if (!state.account) {
     setStatus(statusEl, "Sign in with your parent account in My stories to paint a watercolor portrait.");
     return;

@@ -34,6 +34,7 @@ import struct
 import subprocess
 import sys
 import time
+import urllib.parse
 import urllib.request
 import wave
 from pathlib import Path
@@ -41,13 +42,14 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_SERIES = REPO_ROOT / "factory" / "series" / "pippa-and-bramble.json"
-OR_BASE = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").rstrip("/")
+OR_BASE = "https://openrouter.ai/api/v1"
 
 SCRIPT_MODEL = os.environ.get("STORYBOX_FACTORY_SCRIPT_MODEL", "google/gemini-3.8-flash")
 IMAGE_MODEL = os.environ.get("STORYBOX_FACTORY_IMAGE_MODEL", "google/gemini-nano-banana-3")
 TTS_MODEL = os.environ.get("STORYBOX_FACTORY_TTS_MODEL", "google/gemini-3.8-flash-lite-tts")
 VIDEO_MODEL = os.environ.get("STORYBOX_FACTORY_VIDEO_MODEL", "google/veo-3.1-fast")
 FACTORY_ADMIN_EMAIL = "kllyjsn@gmail.com"
+OR_PROVIDER = {"data_collection": "deny", "zdr": True, "allow_fallbacks": False}
 
 
 def content_digest(*parts: str) -> str:
@@ -156,15 +158,57 @@ def or_headers() -> dict[str, str]:
     }
 
 
+def url_origin(url: str) -> str:
+    try:
+        parts = urllib.parse.urlsplit(url)
+    except ValueError:
+        return ""
+    netloc = parts.netloc.lower()
+    if parts.scheme == "https":
+        netloc = netloc.removesuffix(":443")
+    return f"{parts.scheme}://{netloc}"
+
+
+def is_allowed_openrouter_url(url: str) -> bool:
+    return url_origin(url) == url_origin(OR_BASE)
+
+
+def is_allowed_download_url(url: str) -> bool:
+    return url.lower().startswith("https://") or is_allowed_openrouter_url(url)
+
+
+class _CheckedRedirectHandler(urllib.request.HTTPRedirectHandler):
+    def __init__(self, is_allowed):
+        self.is_allowed = is_allowed
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        downgrade = req.type == "https" and urllib.parse.urlsplit(newurl).scheme != "https"
+        if downgrade or not self.is_allowed(newurl):
+            fp.close()
+            raise RuntimeError(f"Refusing redirect to URL origin: {url_origin(newurl)!r}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+API_OPENER = urllib.request.build_opener(_CheckedRedirectHandler(is_allowed_openrouter_url))
+DOWNLOAD_OPENER = urllib.request.build_opener(_CheckedRedirectHandler(is_allowed_download_url))
+
+
+def openrouter_request(url: str, data: bytes | None = None, method: str = "GET") -> urllib.request.Request:
+    headers = or_headers()
+    authorization = headers.pop("Authorization")
+    req = urllib.request.Request(url, data=data, headers=headers, method=method)
+    if is_allowed_openrouter_url(url):
+        # Unredirected headers are never forwarded to a redirect target.
+        req.add_unredirected_header("Authorization", authorization)
+    return req
+
+
 def http_json(url: str, payload: dict[str, Any] | None = None, method: str | None = None, timeout: int = 90) -> dict[str, Any]:
+    if not is_allowed_openrouter_url(url):
+        raise RuntimeError(f"Refusing to call non-allowlisted OpenRouter URL origin: {url_origin(url)!r}")
     data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(
-        url,
-        data=data,
-        headers=or_headers(),
-        method=method or ("POST" if data is not None else "GET"),
-    )
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
+    req = openrouter_request(url, data=data, method=method or ("POST" if data is not None else "GET"))
+    with API_OPENER.open(req, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
 
 
@@ -343,6 +387,7 @@ Return ONLY valid JSON with this exact shape:
             f"{OR_BASE}/chat/completions",
             {
                 "model": SCRIPT_MODEL,
+                "provider": OR_PROVIDER,
                 "temperature": 0.7,
                 "max_tokens": 12000,
                 "response_format": {"type": "json_object"},
@@ -432,6 +477,7 @@ def generate_watercolor_plate(visual_bible: str, prompt: str, out_png: Path, wid
         f"{OR_BASE}/images",
         {
             "model": IMAGE_MODEL,
+            "provider": OR_PROVIDER,
             "prompt": full_prompt,
             "aspect_ratio": "16:9",
             "response_format": "b64_json",
@@ -552,6 +598,7 @@ def generate_motion_clip(prompt: str, first_png: Path, out_mp4: Path, label: str
             f"{OR_BASE}/videos",
             {
                 "model": VIDEO_MODEL,
+                "provider": OR_PROVIDER,
                 "prompt": prompt,
                 "duration": int(BRIDGE_DURATION_SEC),
                 "resolution": VIDEO_RESOLUTION,
@@ -578,8 +625,10 @@ def generate_motion_clip(prompt: str, first_png: Path, out_mp4: Path, label: str
         status = st.get("status")
         if status == "completed":
             video_url = st["unsigned_urls"][0]
-            req = urllib.request.Request(video_url, headers={"Authorization": or_headers()["Authorization"]})
-            with urllib.request.urlopen(req, timeout=120) as vr:
+            if not is_allowed_download_url(video_url):
+                raise RuntimeError(f"Refusing non-HTTPS bridge download URL: {url_origin(video_url)!r}")
+            req = openrouter_request(video_url)
+            with DOWNLOAD_OPENER.open(req, timeout=120) as vr:
                 out_mp4.write_bytes(vr.read())
             cost = float((st.get("usage") or {}).get("cost") or EST_COST_PER_BRIDGE_USD)
             meta_path.write_text(
@@ -610,21 +659,21 @@ def synthesize_tts_line(text: str, voice_cfg: dict[str, str], out_wav: Path) -> 
     if out_wav.exists() and out_wav.stat().st_size > 4000 and hash_path.exists() and hash_path.read_text(encoding="utf-8").strip() == sig:
         return
     out_wav.parent.mkdir(parents=True, exist_ok=True)
-    req = urllib.request.Request(
+    req = openrouter_request(
         f"{OR_BASE}/audio/speech",
         data=json.dumps(
             {
                 "model": TTS_MODEL,
+                "provider": OR_PROVIDER,
                 "input": text,
                 "voice": voice_cfg.get("voice", "Charon"),
                 "response_format": "wav",
                 "instructions": voice_cfg.get("instructions", "Warm, gentle children's storyteller."),
             }
         ).encode("utf-8"),
-        headers=or_headers(),
         method="POST",
     )
-    with urllib.request.urlopen(req, timeout=90) as resp:
+    with API_OPENER.open(req, timeout=90) as resp:
         raw_wav = out_wav.with_suffix(".raw.wav")
         raw_wav.write_bytes(resp.read())
     # Normalize every line to 48kHz stereo PCM so concatenation is seamless
