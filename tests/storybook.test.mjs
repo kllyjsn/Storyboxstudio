@@ -1611,8 +1611,8 @@ test("buildMovieClipPrompt generates non-looping scene-to-scene transition promp
   assert.doesNotMatch(app, /createMediaElementSource\(vid\)/);
 
   const storybox = fs.readFileSync(new URL("../netlify/lib/storybox.mjs", import.meta.url), "utf8");
-  assert.match(storybox, /Speak strictly in clear, natural British English only/);
-  assert.match(storybox, /Speak strictly in clear, natural English only/);
+  assert.match(storybox, /Narrate in clear, natural British English, reading the exact approved story text aloud/);
+  assert.match(storybox, /Narrate in clear, natural English, reading the exact approved story text aloud/);
 });
 
 test("YouTube Factory admin access is strictly restricted to kllyjsn@gmail.com", async () => {
