@@ -303,47 +303,47 @@ EPISODES = [
             },
             {
                 "imagePrompt": (
-                    "A sunlit meadow apple tree with low leafy branches holding three big glossy red apples clearly separated and easy to count, "
-                    "Pippa the rabbit and Bramble the bear looking up with joyful smiles. " + WATERCOLOR_STYLE
+                    "A sunlit meadow apple tree with low leafy branches holding EXACTLY THREE big glossy red apples clearly separated and easy to count (no other apples anywhere in the tree or grass), "
+                    "Pippa the cream lop-eared rabbit wearing her sage-green knit cardigan and bright yellow rain boots, and Bramble the brown bear in his ochre scarf looking up with joyful smiles. " + WATERCOLOR_STYLE
                 ),
                 "motionPrompt": (
-                    "A soft breeze sways the green apple leaves as the three bright red apples gleam gently in golden sunlight "
-                    "while Pippa points up toward them. Calm storybook motion, no text, no speech."
+                    "Locked-off stationary camera with zero panning or zooming. A soft breeze sways the green apple leaves gently while the exact three red apples stay clearly visible and Pippa points up toward them. "
+                    "No extra apples appear. Calm storybook motion, no text, no speech."
                 ),
                 "narration": "Look up in the apple tree! Let's count the red apples together slowly. One... two... three red apples!",
                 "pauseAfter": 2.2,
             },
             {
                 "imagePrompt": (
-                    "Close-up warm picnic blanket in the sunlit orchard with two woven baskets side by side: "
-                    "the left basket holds three plump red apples, and the right basket holds just one single red apple. " + WATERCOLOR_STYLE
+                    "Close-up warm picnic blanket in the sunlit orchard with EXACTLY TWO woven baskets side by side (no other baskets anywhere in frame): "
+                    "the left basket holds EXACTLY THREE plump red apples, and the right basket holds EXACTLY ONE single red apple. " + WATERCOLOR_STYLE
                 ),
                 "motionPrompt": (
-                    "Gentle camera glide across the sunlit blanket showing the basket with three apples beside the basket with one apple, "
-                    "soft meadow grass swaying behind them. Clear calm motion, no text, no speech."
+                    "Locked-off stationary camera with zero panning and zero zooming. Only gentle dappled sunlight flickers and soft meadow grass sways softly behind the two woven baskets; "
+                    "both baskets and their exact apples stay completely still so children can count clearly. No extra baskets or apples appear, no text, no speech."
                 ),
                 "narration": "Ooh, look closely at the two baskets. This basket has three apples. That basket has one apple. Which basket has MORE?",
                 "pauseAfter": 2.4,
             },
             {
                 "imagePrompt": (
-                    "Bramble the brown bear gently placing one red apple from the fuller basket into the smaller basket on the picnic blanket "
-                    "so both baskets now hold two red apples each, Pippa clapping happily. " + WATERCOLOR_STYLE
+                    "On a sunny checkered picnic blanket sit EXACTLY TWO open woven baskets side by side: the left basket clearly shows EXACTLY TWO red apples inside, and the right basket clearly shows EXACTLY TWO red apples inside (four red apples total in the entire picture, zero apples held in paws, zero loose apples on the blanket). "
+                    "Behind the baskets, Pippa the cream lop-eared rabbit wearing her sage-green knit cardigan and bright yellow rain boots claps happily beside Bramble the warm brown bear wearing his ochre scarf smiling warmly. " + WATERCOLOR_STYLE
                 ),
                 "motionPrompt": (
-                    "Bramble sets the red apple softly into the basket as Pippa claps her paws with a warm smile, "
-                    "golden sunlight glowing over the meadow. Smooth gentle motion, no text, no speech."
+                    "Locked-off stationary camera with zero panning or zooming. Pippa claps her paws gently and Bramble nods warmly beside the two baskets while the two red apples in the left basket and two red apples in the right basket stay completely clear and unchanged. "
+                    "No extra apples appear. Smooth gentle motion, no text, no speech."
                 ),
-                "narration": "This one had more, and that one had less! Now Bramble shares one apple—look, two for Pippa, and two for Bramble. The same!",
+                "narration": "This one had more, and that one had less! Now Bramble shared one apple—look, two for Pippa, and two for Bramble. The same!",
                 "pauseAfter": 1.8,
             },
             {
                 "imagePrompt": (
-                    "Pippa the rabbit and Bramble the bear walking happily together along the sunlit meadow path carrying their baskets "
+                    "Pippa the cream lop-eared rabbit wearing her sage-green knit cardigan and bright yellow rain boots and Bramble the warm brown bear wearing his ochre scarf walking happily together along the sunlit meadow path carrying their two woven baskets "
                     "toward a cozy cottage in warm afternoon light, peaceful ending. " + WATERCOLOR_STYLE
                 ),
                 "motionPrompt": (
-                    "Pippa and Bramble stroll gently forward down the flower-lined path as warm golden light softens across the meadow. "
+                    "Pippa in her sage cardigan and yellow boots and Bramble in his ochre scarf stroll gently forward down the flower-lined path as warm golden light softens across the meadow. "
                     "Peaceful storybook motion, no text, no speech."
                 ),
                 "narration": "Two boots, three apples, and two matching baskets. Great counting! Can you count three things in your room?",
@@ -358,15 +358,16 @@ EPISODES = [
         "ageBand": "2-3",
         "topic": "math",
         "contentType": "story-film",
-        "hook": "Explore round, square, taller, inside, and beside as Pippa & Bramble build a cozy garden nook.",
+        "hook": "Explore round pebbles, wooden cubes, taller vs. shorter towers, and spatial words as Pippa & Bramble build a cozy garden nook.",
         "synopsis": (
-            "In a sunlit garden clearing, Pippa the rabbit and Bramble the bear sort round river pebbles, "
-            "square wooden blocks, and tall pine cones. Children ages 2–3 explore shape sorting, height comparison "
-            "(taller vs. shorter), and everyday spatial words—inside, beside, and above."
+            "In a sunlit garden clearing, Pippa the rabbit and Bramble the bear sort smooth round river pebbles "
+            "and wooden cube blocks (each with six flat square faces). Children ages 2–3 explore shape sorting, "
+            "accurate block counting and height comparison (taller 4-block tower vs. shorter 2-block tower), "
+            "and everyday spatial words—inside, beside, and above."
         ),
         "learningGoal": (
-            "Recognize and sort basic 2D/3D shapes (round, square), compare height (taller/shorter), "
-            "and use spatial relationship words (inside, beside, above)."
+            "Recognize and sort round objects versus 3D wooden cubes (with six flat square faces), compare tower height "
+            "(taller vs. shorter with accurate counting), and use spatial relationship words (inside, beside, above)."
         ),
         "qualityRubric": (
             "Age 2–3 clear visual sorting and spatial vocabulary; interactive look-and-find pauses; "
@@ -395,8 +396,9 @@ EPISODES = [
             },
         ],
         "characterAnchor": (
-            "Character continuity lock: Pippa is always a small cream rabbit wearing a sage-green knit button cardigan; "
-            "Bramble is always a gentle warm cinnamon-brown bear with round ears and soft dark eyes."
+            "Character continuity lock (NO human children, NO hedgehogs, NO other animals): "
+            "Pippa is ALWAYS a small cream lop-eared rabbit wearing a sage-green knit button cardigan; "
+            "Bramble is ALWAYS a gentle warm cinnamon-brown bear with round ears and soft dark eyes (wearing no clothes and no scarf)."
         ),
         "sourceNotes": [
             {
@@ -418,49 +420,49 @@ EPISODES = [
         "offlineCompanion": {
             "title": "Household Shape & Spatial Hunt",
             "activity": (
-                "Place a laundry basket in the middle of the rug with 3 round items and 3 square items nearby. "
-                "Invite your child to put all ROUND things INSIDE the basket and SQUARE things BESIDE it, stack a taller and shorter tower, "
+                "Place a laundry basket in the middle of the rug with 3 round items and 6 cube or box-shaped items nearby. "
+                "Invite your child to put all ROUND things INSIDE the basket and CUBE or BOX things BESIDE it, count a 4-block taller tower and 2-block shorter tower, "
                 "and finish with spatial Simon Says (above your head, beside the pillow)."
             ),
-            "materials": ["1 laundry basket or box", "3 round items (cups, lids, balls)", "3 square/box items (blocks, books)"],
+            "materials": ["1 laundry basket or box", "3 round items (cups, lids, balls)", "6 cube or box items (wooden blocks, small boxes)"],
             "prompts": [
-                "Does this belong with the round things or the square things?",
+                "Does this belong with the round things or the cube/box things? Can you feel the six flat faces on a wooden cube?",
                 "Can you put your plush toy BESIDE the basket? Now INSIDE the basket!",
             ],
-            "drawingPrompt": "Draw one tall tower beside one short tower, and draw a round sun above both.",
+            "drawingPrompt": "Draw one 4-block tall tower beside one 2-block short tower, and draw a round sun above both.",
         },
         "scenes": [
             {
                 "imagePrompt": (
                     "A sunlit garden meadow clearing where Pippa the cream rabbit in her sage cardigan and Bramble the brown bear "
-                    "sit around a woven mat covered with smooth round river pebbles and square wooden blocks, warm morning light. " + WATERCOLOR_STYLE
+                    "sit around a woven mat covered with smooth round river pebbles and wooden cube blocks, warm morning light. " + WATERCOLOR_STYLE
                 ),
                 "motionPrompt": (
-                    "Pippa picks up a smooth round pebble and rolls it gently on the mat while Bramble holds up a square wooden block, "
+                    "Pippa picks up a smooth round pebble and rolls it gently on the mat while Bramble holds up a wooden cube block, "
                     "dappled sunlight swaying through garden leaves. Smooth storybook motion, no text, no speech."
                 ),
-                "narration": "Welcome to the garden clearing! Pippa and Bramble are building a cozy nook. Look at all the shapes—round pebbles and square blocks!",
+                "narration": "Welcome to the garden clearing! Pippa and Bramble are building a cozy nook. Look at all the shapes—round pebbles and wooden cube blocks!",
                 "pauseAfter": 1.8,
             },
             {
                 "imagePrompt": (
                     "Close-up of the woven garden mat neatly sorted into two clear groups: "
-                    "a wooden bowl filled with smooth round river pebbles on the left, and a neat row of square wooden blocks on the right. " + WATERCOLOR_STYLE
+                    "a wooden bowl filled with smooth round river pebbles on the left, and a neat row of natural wooden cube blocks on the right. " + WATERCOLOR_STYLE
                 ),
                 "motionPrompt": (
-                    "Gentle slow pan from the bowl of smooth round pebbles to the neat line of square wooden blocks as morning light glows softly. "
+                    "Gentle slow pan from the bowl of smooth round pebbles to the neat line of wooden cube blocks as morning light glows softly. "
                     "Calm storybook motion, no text, no speech."
                 ),
-                "narration": "Let's sort them by shape! Smooth round pebbles go together... and square blocks with four straight sides go together.",
+                "narration": "Let's sort them by shape! Smooth round pebbles go together... and wooden cube blocks—each with six flat square faces—go together.",
                 "pauseAfter": 2.0,
             },
             {
                 "imagePrompt": (
-                    "Pippa the rabbit carefully placing a warm glowing glass lantern INSIDE a cozy woven picnic basket "
-                    "while Bramble sets a soft patterned cushion BESIDE an old oak tree. " + WATERCOLOR_STYLE
+                    "In a sunlit oak grove, Pippa the small cream lop-eared rabbit in her sage-green knit cardigan carefully places a warm glowing brass lantern INSIDE an open woven picnic basket, "
+                    "while Bramble the large warm cinnamon-brown bear (not a hedgehog, no clothes) sets a soft patchwork cushion BESIDE the trunk of an old oak tree. " + WATERCOLOR_STYLE
                 ),
                 "motionPrompt": (
-                    "Pippa lowers the warm lantern softly inside the basket while Bramble pats the cozy cushion beside the oak tree trunk. "
+                    "Locked-off calm camera. Pippa the cream rabbit in her sage cardigan lowers the warm lantern softly inside the picnic basket while Bramble the large brown bear pats the patchwork cushion beside the oak tree trunk. "
                     "Smooth peaceful motion, no text, no speech."
                 ),
                 "narration": "Where does the lantern go? INSIDE the basket! And where does the soft cushion go? Right BESIDE the big oak tree.",
@@ -468,38 +470,39 @@ EPISODES = [
             },
             {
                 "imagePrompt": (
-                    "Two wooden block towers standing side by side on the garden mat: "
-                    "Bramble's tower on the left is five blocks tall, and Pippa's tower on the right is two blocks short, clear visual contrast. " + WATERCOLOR_STYLE
+                    "Clean eye-level view of a woven garden mat on sunlit grass with ONLY TWO simple vertical stacks of plain identical natural wooden cube blocks (NO decorative triangle roofs, NO curved dome roofs, NO flat base boards, NO extra loose blocks, NO characters): "
+                    "the left vertical stack has EXACTLY FOUR identical plain wooden cubes stacked cleanly one on top of another (1, 2, 3, 4 with crisp horizontal gaps between blocks), "
+                    "and the right vertical stack has EXACTLY TWO identical plain wooden cubes stacked cleanly one on top of another (1, 2 with a crisp horizontal gap between blocks). " + WATERCOLOR_STYLE
                 ),
                 "motionPrompt": (
-                    "Gentle upward camera tilt comparing the tall five-block tower next to the short two-block tower while Pippa looks up in wonder. "
-                    "Clear calm motion, no text, no speech."
+                    "Locked-off completely stationary camera with zero panning, zero zooming, zero characters entering the frame, and zero blocks moving or appearing. "
+                    "The left tower stays at exactly four plain wooden cubes and the right tower stays at exactly two plain wooden cubes while gentle dappled sunlight shimmers softly and garden leaves sway in the background. No text, no speech."
                 ),
-                "narration": "Look at our two towers! Bramble stacked five blocks, and Pippa stacked two. Can you point to the tower that is TALLER?",
+                "narration": "Look at our two towers of wooden cubes! One tower has four blocks stacked up high—one, two, three, four! And the other tower has two blocks—one, two! Can you point to the tower that is TALLER?",
                 "pauseAfter": 2.4,
             },
             {
                 "imagePrompt": (
-                    "A bright yellow butterfly fluttering calmly ABOVE the oak tree branch while Pippa and Bramble look upward smiling, "
-                    "their cozy garden nook with basket, cushion, and sorted shapes arranged neatly below. " + WATERCOLOR_STYLE
+                    "Under the big oak tree, Pippa the small cream lop-eared rabbit in her sage-green knit cardigan and Bramble the large warm cinnamon-brown bear (no human children, no hedgehogs) sit side by side on the patchwork cushion looking upward with joyful smiles "
+                    "at one bright yellow butterfly fluttering calmly ABOVE the leafy oak tree branch, with their woven picnic basket and wooden cube blocks resting neatly on the mat below. " + WATERCOLOR_STYLE
                 ),
                 "motionPrompt": (
-                    "The yellow watercolor butterfly glides gently above the leafy oak branch as Pippa and Bramble wave upward joyfully. "
+                    "Locked-off gentle camera. The single bright yellow butterfly glides calmly above the leafy oak branch while Pippa the cream rabbit in her sage cardigan and Bramble the brown bear look up and wave gently. "
                     "Smooth gentle motion, no text, no speech."
                 ),
-                "narration": "Yes, Bramble's tower is taller! And look way up—a yellow butterfly fluttering ABOVE the oak tree!",
+                "narration": "Yes, the four-block tower is taller! And look way up—a yellow butterfly fluttering ABOVE the oak tree!",
                 "pauseAfter": 1.8,
             },
             {
                 "imagePrompt": (
-                    "Pippa the rabbit and Bramble the bear sitting happily together on the cushion beside the oak tree, "
-                    "with the round pebbles, square blocks, and warm glowing lantern nestled inside their cozy garden nook at golden hour. " + WATERCOLOR_STYLE
+                    "Pippa the small cream lop-eared rabbit wearing her sage-green knit cardigan and Bramble the large warm cinnamon-brown bear (no scarf, no clothes) sitting happily together on the patchwork cushion beside the old oak tree, "
+                    "with smooth round river pebbles, natural wooden cube blocks, and the warm glowing lantern nestled inside their cozy garden nook at golden hour. " + WATERCOLOR_STYLE
                 ),
                 "motionPrompt": (
-                    "Slow peaceful pull-back showing the whole cozy garden nook glowing softly in warm afternoon sunlight. "
+                    "Slow peaceful pull-back showing Pippa the cream rabbit in her sage cardigan and Bramble the brown bear smiling together in their cozy garden nook glowing softly in warm afternoon sunlight. "
                     "Calm storybook motion, no text, no speech."
                 ),
-                "narration": "Round and square, taller and shorter, inside, beside, and above! Now let's hunt for shapes right in your home.",
+                "narration": "Round pebbles and cube blocks, taller and shorter, inside, beside, and above! Now let's hunt for shapes right in your home.",
                 "pauseAfter": 1.5,
             },
         ],
@@ -773,36 +776,107 @@ def format_srt_ts(seconds: float) -> str:
     return format_vtt_ts(seconds).replace(".", ",")
 
 
-def build_episode(ep: dict) -> dict:
+def build_audit_sheet(ep_dir: Path, final_mp4: Path, scene_windows: list[tuple[float, float]]) -> Path:
+    """Export a contact sheet sampling start, mid, and end frames from the delivered final MP4 for each scene."""
+    tmp_dir = ep_dir / "_audit_frames"
+    if tmp_dir.exists():
+        for old in tmp_dir.iterdir():
+            old.unlink(missing_ok=True)
+    tmp_dir.mkdir(parents=True, exist_ok=True)
+    frames: list[Path] = []
+    for i, (win_start, win_end) in enumerate(scene_windows, start=1):
+        span = max(0.5, win_end - win_start)
+        t_start = win_start + min(0.6, span * 0.15)
+        t_mid = win_start + span * 0.5
+        t_end = max(t_mid, win_end - min(0.6, span * 0.15))
+        for label, ts in (("a_start", t_start), ("b_mid", t_mid), ("c_end", t_end)):
+            out_jpg = tmp_dir / f"{i:02d}_{label}.jpg"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-ss", f"{ts:.2f}", "-i", str(final_mp4),
+                    "-frames:v", "1", "-vf", "scale=640:360", "-q:v", "4", str(out_jpg),
+                ],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            frames.append(out_jpg)
+    sheet_path = ep_dir / "audit_sheet.jpg"
+    cmd = ["ffmpeg", "-y"]
+    for f in frames:
+        cmd.extend(["-i", str(f)])
+    concat_in = "".join(f"[{idx}:v]" for idx in range(len(frames)))
+    cmd.extend([
+        "-filter_complex", f"{concat_in}concat=n={len(frames)}:v=1:a=0,tile=3x{len(scene_windows)}",
+        "-frames:v", "1", "-q:v", "3", str(sheet_path),
+    ])
+    subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    for f in frames:
+        f.unlink(missing_ok=True)
+    tmp_dir.rmdir()
+    return sheet_path
+
+
+def build_episode(
+    ep: dict,
+    *,
+    images_only: bool = False,
+    refresh_scenes: set[int] | None = None,
+    keep_existing_images: bool = False,
+) -> dict:
     build_started = time.time()
     ep_id = ep["id"]
     ep_dir = OUT_ROOT / ep_id
     ep_dir.mkdir(parents=True, exist_ok=True)
     scenes = ep["scenes"]
     anchor = ep.get("characterAnchor", "").strip()
-    print(f"[{ep_id}] Starting build ({len(scenes)} scenes)...", flush=True)
+    print(f"[{ep_id}] Starting build ({len(scenes)} scenes, images_only={images_only})...", flush=True)
 
-    # 1. Paint all 6 scenes in parallel (with character anchor) + synthesize all 6 TTS lines in parallel
+    # 1. Paint scenes in parallel (with character anchor) + synthesize TTS lines in parallel
     img_paths = [ep_dir / f"scene_{i+1:02d}.png" for i in range(len(scenes))]
     wav_paths = [ep_dir / f"narration_{i+1:02d}.wav" for i in range(len(scenes))]
     clip_paths = [ep_dir / f"clip_{i+1:02d}.mp4" for i in range(len(scenes))]
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
-        img_futs = [
-            pool.submit(
-                generate_scene_image,
-                f"Scene {i+1} of {len(scenes)}. {anchor} {sc['imagePrompt']}".strip() if anchor else sc["imagePrompt"],
-                img_paths[i],
-            )
-            for i, sc in enumerate(scenes)
-        ]
-        tts_futs = [
-            pool.submit(synthesize_tts, sc["narration"], ep["voice"], ep["voiceInstructions"], wav_paths[i])
-            for i, sc in enumerate(scenes)
-        ]
+        img_futs = []
+        painted_indices: list[int] = []
+        for i, sc in enumerate(scenes):
+            scene_num = i + 1
+            prompt_text = f"Scene {scene_num} of {len(scenes)}. {anchor} {sc['imagePrompt']}".strip() if anchor else sc["imagePrompt"]
+            expected_sig = content_digest(IMAGE_MODEL, "1920x1080", prompt_text)
+            exists = img_paths[i].exists() and img_paths[i].stat().st_size > 10000
+            selected_for_refresh = refresh_scenes is None or scene_num in refresh_scenes
+            if images_only:
+                should_paint = selected_for_refresh and not (keep_existing_images and exists)
+            else:
+                # Full builds always require every scene image before queueing paid Veo jobs.
+                should_paint = (not exists) or (selected_for_refresh and not keep_existing_images)
+            if should_paint:
+                painted_indices.append(scene_num)
+                img_futs.append(pool.submit(generate_scene_image, prompt_text, img_paths[i]))
+            elif exists:
+                hash_path = img_paths[i].with_suffix(".sha256")
+                if not hash_path.exists() or hash_path.read_text(encoding="utf-8").strip() != expected_sig:
+                    print(
+                        f"[{ep_id}] WARNING: reusing existing {img_paths[i].name} whose prompt hash differs from current script.",
+                        flush=True,
+                    )
+        tts_futs = (
+            []
+            if images_only
+            else [
+                pool.submit(synthesize_tts, sc["narration"], ep["voice"], ep["voiceInstructions"], wav_paths[i])
+                for i, sc in enumerate(scenes)
+            ]
+        )
         for fut in img_futs:
             fut.result()
         tts_durations = [fut.result() for fut in tts_futs]
+    if images_only:
+        present = [str(p) for p in img_paths if p.exists() and p.stat().st_size > 10000]
+        print(f"[{ep_id}] Painted scene(s) {painted_indices or 'none'}; {len(present)}/{len(scenes)} images present for visual inspection.", flush=True)
+        return {"id": ep_id, "paintedScenes": painted_indices, "images": present}
+    missing_imgs = [p.name for p in img_paths if not (p.exists() and p.stat().st_size > 10000)]
+    if missing_imgs:
+        raise RuntimeError(f"[{ep_id}] Refusing to queue Veo clips with missing scene images: {missing_imgs}")
     print(f"[{ep_id}] All 6 images & 6 English narration tracks ready.", flush=True)
 
     # 2. Generate all 6 Veo 3.1 1080p silent clips in parallel (Fast for scene 1, Lite for scenes 2-6)
@@ -831,6 +905,7 @@ def build_episode(ep: dict) -> dict:
     # 3. Build timed scene segments (each scene matches max(8.0, narration + pause + 0.6))
     #    If narration + pause > 8.0s, smoothly slow the 8s Veo clip slightly (<=1.35x) so it never loops or freezes!
     seg_paths = []
+    scene_windows: list[tuple[float, float]] = []
     vtt_cues = ["WEBVTT", ""]
     srt_cues = []
     transcript_parts = []
@@ -868,7 +943,9 @@ def build_episode(ep: dict) -> dict:
         audio_inputs.append(wav_paths[i])
         delay_ms = int(round(start_time * 1000))
         audio_filter_parts.append(f"[{i+1}:a]adelay={delay_ms}|{delay_ms}[a{i}]")
-        cursor += target_dur - (fade_d if i < len(scenes) - 1 else 0.0)
+        scene_end = cursor + target_dur - (fade_d if i < len(scenes) - 1 else 0.0)
+        scene_windows.append((cursor, scene_end))
+        cursor = scene_end
 
     total_dur = cursor
     # 4. Assemble crossfaded 1080p video track
@@ -936,6 +1013,8 @@ def build_episode(ep: dict) -> dict:
         stderr=subprocess.DEVNULL,
     )
 
+    audit_sheet_path = build_audit_sheet(ep_dir, final_mp4, scene_windows)
+
     mins = int(total_dur // 60)
     secs = int(round(total_dur % 60))
     runtime_label = f"{mins}:{secs:02d}"
@@ -956,6 +1035,7 @@ def build_episode(ep: dict) -> dict:
         "captionsFile": str(srt_path),
         "captionsVttFile": str(vtt_path),
         "thumbnailFile": str(thumb_path),
+        "auditSheetFile": str(audit_sheet_path),
         "videoSha256": video_sha,
         "captionsSha256": captions_sha,
         "thumbnailSha256": thumb_sha,
@@ -967,20 +1047,37 @@ def build_episode(ep: dict) -> dict:
         },
     }
     (ep_dir / "metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    print(f"[{ep_id}] COMPLETE: {final_mp4.name} ({final_mp4.stat().st_size // 1024} KB, {runtime_label})", flush=True)
+    print(f"[{ep_id}] COMPLETE: {final_mp4.name} ({final_mp4.stat().st_size // 1024} KB, {runtime_label}) | audit: {audit_sheet_path.name}", flush=True)
     return meta
 
 
 def main() -> int:
-    selected = set(sys.argv[1:])
+    import argparse
+
+    parser = argparse.ArgumentParser(description="Build Storybox Learn Math 1080p Veo 3.1 episodes.")
+    parser.add_argument("episodes", nargs="*", help="Episode IDs to build (default: all).")
+    parser.add_argument("--images-only", action="store_true", help="Only paint scene PNGs so they can be visually audited before Veo.")
+    parser.add_argument("--scenes", default="", help="Comma-separated 1-based scene numbers to refresh (e.g. 3,4,5,6).")
+    parser.add_argument("--keep-existing-images", action="store_true", help="Reuse verified scene PNGs already on disk.")
+    args = parser.parse_args()
+
+    selected = set(args.episodes)
+    refresh_scenes = {int(x.strip()) for x in args.scenes.split(",") if x.strip()} or None
     targets = [e for e in EPISODES if not selected or e["id"] in selected]
     results = []
-    # Run episodes sequentially (each episode fans out 6-8 concurrent OpenRouter calls)
     for ep in targets:
-        results.append(build_episode(ep))
-    print("\nSUMMARY:")
-    for r in results:
-        print(f" - {r['id']}: {r['runtimeLabel']} | {Path(r['finalVideo']).stat().st_size // 1024} KB | {r['finalVideo']}")
+        results.append(
+            build_episode(
+                ep,
+                images_only=args.images_only,
+                refresh_scenes=refresh_scenes,
+                keep_existing_images=args.keep_existing_images,
+            )
+        )
+    if not args.images_only:
+        print("\nSUMMARY:")
+        for r in results:
+            print(f" - {r['id']}: {r['runtimeLabel']} | {Path(r['finalVideo']).stat().st_size // 1024} KB | {r['finalVideo']}")
     return 0
 
 
