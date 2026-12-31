@@ -545,6 +545,29 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
         const movieModalStatus = document.querySelector("#storybook-status")?.textContent || "";
         closeStorybookModal();
 
+        // Verify movie credits drawer renders Option A packs ($9 / $24 / $49) cleanly with zero overflow
+        state.account = { id: "qa-parent", email: "qa-parent@example.com", firstName: "Parent" };
+        state.moviePilot = {
+          enabled: true,
+          invited: false,
+          eligible: false,
+          unlimited: false,
+          canPurchaseCredits: true,
+          remainingClips: 0,
+          packs: [
+            { id: "starter", name: "First Film", priceLabel: "$9", credits: 4, approxFilms: "~1 short film", perFilmLabel: "$9 / film", description: "One complete 4-chapter 1080p bedtime film.", badge: "" },
+            { id: "family", name: "Family Movie Night", priceLabel: "$24", credits: 12, approxFilms: "~3 short films", perFilmLabel: "$8 / film", description: "Three family movie nights — save 11%.", badge: "Most popular" },
+            { id: "season", name: "Season Pack", priceLabel: "$49", credits: 28, approxFilms: "~7 short films", perFilmLabel: "$7 / film", description: "Seven short films for the season — save 22%.", badge: "Best value" },
+          ],
+        };
+        await renderMoviePilotStudio(story);
+        openMovieCreditsDrawer();
+        const creditsDrawerVisible = !document.querySelector("#movie-credits-drawer")?.classList.contains("hidden");
+        const creditPackCount = document.querySelectorAll("#movie-credits-grid .movie-credit-pack").length;
+        const creditPackText = document.querySelector("#movie-credits-grid")?.textContent || "";
+        const overflowAfterCredits = document.documentElement.scrollWidth - document.documentElement.clientWidth;
+        closeMovieCreditsDrawer();
+
         // Verify failure notification state + removal on delete
         upsertMovieNotification(story, { status: "failed", completed: 1, total: 2, unread: true });
         const failedLabel = document.querySelector("#notification-list")?.textContent || "";
@@ -575,6 +598,10 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
           clearedAfterDelete,
           notifAriaLabel,
           overflowAfterNotif,
+          creditsDrawerVisible,
+          creditPackCount,
+          creditPackText,
+          overflowAfterCredits,
         };
       })()`
     );
@@ -613,6 +640,16 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
         notificationCheck.overflowAfterNotif <= 1,
       `Notifications menu lists finished/failed films, clears on delete, keeps accessible label, and jumps back with zero overflow at ${viewport.width}px`,
       `items=${notificationCheck.itemCount}, aria=${notificationCheck.notifAriaLabel}, overflow=${notificationCheck.overflowAfterNotif}px`
+    );
+    assertCheck(
+      notificationCheck.creditsDrawerVisible &&
+        notificationCheck.creditPackCount === 3 &&
+        notificationCheck.creditPackText.includes("$9") &&
+        notificationCheck.creditPackText.includes("$24") &&
+        notificationCheck.creditPackText.includes("$49") &&
+        notificationCheck.overflowAfterCredits <= 1,
+      `Movie credit packs drawer renders Option A packs ($9/$24/$49) with zero overflow at ${viewport.width}px`,
+      `packs=${notificationCheck.creditPackCount}, overflow=${notificationCheck.overflowAfterCredits}px`
     );
   } finally {
     await cdp.send("Target.closeTarget", { targetId }).catch(() => {});

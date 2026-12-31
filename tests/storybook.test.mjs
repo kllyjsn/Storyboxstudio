@@ -1371,7 +1371,8 @@ test("issueMovieJobToken binds userId, pollingUrl, and TTL securely", () => {
   assert.equal(ok?.jobId, "gen-vid-123");
   assert.equal(ok?.pollingUrl, pollingUrl);
   assert.equal(verifyMovieJobToken(token, "user-2", 1100), null);
-  assert.equal(verifyMovieJobToken(token, "user-1", 1000 + 3600), null);
+  assert.equal(verifyMovieJobToken(token, "user-1", 1000 + 3600)?.jobId, "gen-vid-123");
+  assert.equal(verifyMovieJobToken(token, "user-1", 1000 + 60 * 60 * 24 + 60), null);
   assert.equal(verifyMovieJobToken(`${token}tampered`, "user-1", 1100), null);
 
   const ssrfToken = issueMovieJobToken({
@@ -4207,7 +4208,7 @@ test("unified Storybook card and calm Reader toolbar hide secondary clutter by d
   assert.match(html, /<details class="create-disclosure family-voice-disclosure" id="family-voice-disclosure">/);
   assert.match(html, /<div class="movie-box hidden" id="movie-pilot-box">/);
   assert.doesNotMatch(html, /Mischief 2 scene-to-scene animated bridges/);
-  assert.match(app, /const hasMovieAccess = Boolean\(\s*pilot\?\.invited \|\| pilot\?\.unlimited/);
+  assert.match(app, /const hasMovieAccess = Boolean\(\s*pilot\?\.invited \|\|\s*pilot\?\.unlimited/);
 
   // Reader modal keeps primary controls clean and tucks secondary toggles into Options
   assert.match(html, /<details class="storybook-options-disclosure" id="storybook-options-disclosure">/);
@@ -4223,4 +4224,202 @@ test("unified Storybook card and calm Reader toolbar hide secondary clutter by d
   assert.match(app, /return defaultMovieHeroShots\(spreads\);/);
   assert.doesNotMatch(app, /Uncheck \$\{/);
   assert.doesNotMatch(app, /use “Retry clip”/);
+});
+
+test("Movie credit packs (Option A: $9/$24/$49), Stripe webhook verification, and atomic credit ledger work end-to-end", async () => {
+  const crypto = await import("node:crypto");
+  const {
+    MOVIE_CREDIT_PACKS,
+    extractPaidCreditGrant,
+    getMovieCreditPack,
+    verifyStripeWebhookSignature,
+  } = await import("../netlify/lib/movie-credits.mjs");
+  const { grantMovieCredits } = await import("../netlify/lib/movie-pilot.mjs");
+  const { default: stripeWebhookHandler } = await import("../netlify/functions/stripe-webhook.mjs");
+  const { default: checkoutHandler } = await import("../netlify/functions/movie-credits-checkout.mjs");
+  const { default: confirmHandler } = await import("../netlify/functions/movie-credits-confirm.mjs");
+
+  // Option A pricing structure
+  assert.equal(MOVIE_CREDIT_PACKS.length, 3);
+  assert.deepEqual(
+    MOVIE_CREDIT_PACKS.map((p) => [p.id, p.priceCents, p.credits]),
+    [
+      ["starter", 900, 4],
+      ["family", 2400, 12],
+      ["season", 4900, 28],
+    ]
+  );
+  assert.equal(getMovieCreditPack("family")?.credits, 12);
+  assert.equal(getMovieCreditPack("nonexistent"), null);
+
+  // Payment grant validation rejects tampered or unpaid sessions
+  const validSession = {
+    id: "cs_test_paid_session_12345",
+    mode: "payment",
+    payment_status: "paid",
+    currency: "usd",
+    amount_total: 2400,
+    client_reference_id: "user-buyer-1",
+    metadata: {
+      product: "storybox_movie_credits",
+      user_id: "user-buyer-1",
+      pack_id: "family",
+      credits: "12",
+    },
+  };
+  const grant = extractPaidCreditGrant(validSession);
+  assert.equal(grant?.credits, 12);
+  assert.equal(grant?.userId, "user-buyer-1");
+  assert.equal(extractPaidCreditGrant({ ...validSession, payment_status: "unpaid" }), null);
+  assert.equal(extractPaidCreditGrant({ ...validSession, amount_total: 100 }), null);
+  assert.equal(extractPaidCreditGrant({ ...validSession, currency: "eur" }), null);
+  assert.equal(
+    extractPaidCreditGrant({ ...validSession, metadata: { ...validSession.metadata, product: "other" } }),
+    null
+  );
+
+  // HMAC-SHA256 Stripe webhook signature verification
+  const secret = "whsec_test_storybox_secret";
+  const now = 1798679000;
+  const payload = JSON.stringify({ type: "checkout.session.completed", data: { object: validSession } });
+  const sig = crypto.createHmac("sha256", secret).update(`${now}.${payload}`).digest("hex");
+  assert.equal(verifyStripeWebhookSignature(payload, `t=${now},v1=${sig}`, secret, now + 10), true);
+  assert.equal(verifyStripeWebhookSignature(payload + " ", `t=${now},v1=${sig}`, secret, now + 10), false);
+  assert.equal(verifyStripeWebhookSignature(payload, `t=${now},v1=${sig}`, secret, now + 400), false);
+
+  // Atomic credit grant + idempotency + non-invited user eligibility + refund preservation
+  const prevKey = process.env.OPENROUTER_API_KEY;
+  const prevStripe = process.env.STRIPE_SECRET_KEY;
+  const prevWebhook = process.env.STRIPE_WEBHOOK_SECRET;
+  const prevNodeEnv = process.env.NODE_ENV;
+  process.env.OPENROUTER_API_KEY = "test-openrouter-key";
+  process.env.STRIPE_SECRET_KEY = "sk_test_storybox_unit";
+  process.env.STRIPE_WEBHOOK_SECRET = secret;
+  process.env.NODE_ENV = "test";
+  try {
+    const buyer = { id: `user-credit-buyer-${Date.now()}`, email: "parent-buyer@example.com", emailVerified: true };
+    const before = await getMoviePilotAccess(buyer);
+    assert.equal(before.invited, false);
+    assert.equal(before.eligible, false);
+    assert.equal(before.canPurchaseCredits, true);
+    assert.equal(before.packs.length, 3);
+    assert.equal(before.remainingClips, 0);
+
+    // Grant via signed webhook
+    const buyerSession = {
+      ...validSession,
+      id: `cs_test_buyer_${Date.now()}`,
+      client_reference_id: buyer.id,
+      metadata: { ...validSession.metadata, user_id: buyer.id },
+    };
+    const eventBody = JSON.stringify({ type: "checkout.session.completed", data: { object: buyerSession } });
+    const ts = Math.floor(Date.now() / 1000);
+    const validSig = crypto.createHmac("sha256", secret).update(`${ts}.${eventBody}`).digest("hex");
+
+    const badWebhook = await stripeWebhookHandler(
+      new Request("https://storybox-studio.netlify.app/api/stripe-webhook", {
+        method: "POST",
+        headers: { "stripe-signature": `t=${ts},v1=${"0".repeat(64)}` },
+        body: eventBody,
+      })
+    );
+    assert.equal(badWebhook.status, 400);
+
+    const okWebhook = await stripeWebhookHandler(
+      new Request("https://storybox-studio.netlify.app/api/stripe-webhook", {
+        method: "POST",
+        headers: { "stripe-signature": `t=${ts},v1=${validSig}` },
+        body: eventBody,
+      })
+    );
+    assert.equal(okWebhook.status, 200);
+
+    // Duplicate grant for same checkout session must NOT double-credit
+    const dup = await grantMovieCredits(buyer.id, 12, buyerSession.id);
+    assert.equal(dup.granted, false);
+    assert.equal(dup.duplicate, true);
+    assert.equal(dup.purchasedCredits, 12);
+
+    const after = await getMoviePilotAccess(buyer);
+    assert.equal(after.eligible, true);
+    assert.equal(after.remainingClips, 12);
+    assert.equal(after.purchasedCredits, 12);
+
+    // Reserving and refunding preserves purchasedCredits
+    const res1 = await reserveMoviePilotClip(buyer);
+    assert.equal(res1.allowed, true);
+    assert.equal(res1.remainingClips, 11);
+    const ref1 = await refundMoviePilotClip(buyer, "job-credit-refund-1");
+    assert.equal(ref1.refunded, true);
+    assert.equal(ref1.remainingClips, 12);
+
+    // Past free pilot usage must NOT consume newly purchased credits if invite is removed
+    const prevInvited = process.env.MOVIE_PILOT_INVITED_EMAILS;
+    const formerPilot = {
+      id: `user-former-pilot-${Date.now()}`,
+      email: "former-pilot@example.com",
+      emailVerified: true,
+    };
+    process.env.MOVIE_PILOT_INVITED_EMAILS = formerPilot.email;
+    try {
+      const freeUse1 = await reserveMoviePilotClip(formerPilot);
+      const freeUse2 = await reserveMoviePilotClip(formerPilot);
+      assert.equal(freeUse1.allowed, true);
+      assert.equal(freeUse2.allowed, true);
+      delete process.env.MOVIE_PILOT_INVITED_EMAILS;
+      await grantMovieCredits(formerPilot.id, 4, `cs_test_former_${Date.now()}`);
+      const formerAccess = await getMoviePilotAccess(formerPilot);
+      assert.equal(formerAccess.invited, false);
+      assert.equal(formerAccess.remainingClips, 4);
+    } finally {
+      if (prevInvited === undefined) delete process.env.MOVIE_PILOT_INVITED_EMAILS;
+      else process.env.MOVIE_PILOT_INVITED_EMAILS = prevInvited;
+    }
+
+    // Old paid sessions must never be forgotten after >100 purchases
+    const heavyBuyerId = `user-heavy-buyer-${Date.now()}`;
+    const firstSessionId = `cs_test_heavy_0_${Date.now()}`;
+    await grantMovieCredits(heavyBuyerId, 4, firstSessionId);
+    for (let i = 1; i <= 105; i += 1) {
+      await grantMovieCredits(heavyBuyerId, 4, `cs_test_heavy_${i}_${Date.now()}`);
+    }
+    const replayFirst = await grantMovieCredits(heavyBuyerId, 4, firstSessionId);
+    assert.equal(replayFirst.granted, false);
+    assert.equal(replayFirst.duplicate, true);
+
+    // Checkout must be disabled when STRIPE_WEBHOOK_SECRET is missing
+    delete process.env.STRIPE_WEBHOOK_SECRET;
+    const withoutWebhook = await getMoviePilotAccess(buyer);
+    assert.equal(withoutWebhook.creditsEnabled, false);
+    assert.equal(withoutWebhook.canPurchaseCredits, false);
+    process.env.STRIPE_WEBHOOK_SECRET = secret;
+
+    // Checkout and confirm endpoints reject unauthenticated callers
+    const unauthCheckout = await checkoutHandler(
+      new Request("https://storybox-studio.netlify.app/api/movie-credits-checkout", {
+        method: "POST",
+        headers: { origin: "https://storybox-studio.netlify.app", "content-type": "application/json" },
+        body: JSON.stringify({ pack_id: "starter" }),
+      })
+    );
+    assert.equal(unauthCheckout.status, 401);
+
+    const unauthConfirm = await confirmHandler(
+      new Request("https://storybox-studio.netlify.app/api/movie-credits-confirm", {
+        method: "POST",
+        headers: { origin: "https://storybox-studio.netlify.app", "content-type": "application/json" },
+        body: JSON.stringify({ session_id: buyerSession.id }),
+      })
+    );
+    assert.equal(unauthConfirm.status, 401);
+  } finally {
+    if (prevKey === undefined) delete process.env.OPENROUTER_API_KEY;
+    else process.env.OPENROUTER_API_KEY = prevKey;
+    if (prevStripe === undefined) delete process.env.STRIPE_SECRET_KEY;
+    else process.env.STRIPE_SECRET_KEY = prevStripe;
+    if (prevWebhook === undefined) delete process.env.STRIPE_WEBHOOK_SECRET;
+    else process.env.STRIPE_WEBHOOK_SECRET = prevWebhook;
+    if (prevNodeEnv === undefined) delete process.env.NODE_ENV;
+    else process.env.NODE_ENV = prevNodeEnv;
+  }
 });

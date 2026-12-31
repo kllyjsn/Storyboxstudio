@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import { getStore } from "@netlify/blobs";
+import { getPublicMovieCreditPacks, stripeCreditsEnabled } from "./movie-credits.mjs";
 import { buildStorySpreads, cleanText, getOpenRouterKey, jsonResponse } from "./storybox.mjs";
 
 export const MOVIE_MODEL = process.env.MOVIE_MODEL || "google/veo-3.1-fast";
@@ -21,7 +22,7 @@ export const MOVIE_PILOT_MAX_CLIPS_PER_USER =
   Number.parseInt(process.env.MOVIE_PILOT_MAX_CLIPS_PER_USER || "4", 10) || 4;
 
 const MOVIE_USAGE_STORE = "storybox-movie-pilot-usage";
-const MOVIE_JOB_TOKEN_TTL_SECONDS = 60 * 30;
+const MOVIE_JOB_TOKEN_TTL_SECONDS = 60 * 60 * 24;
 const ILLUSTRATION_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30;
 const MAX_MOVIE_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_FRAME_IMAGE_BYTES = 6 * 1024 * 1024;
@@ -95,10 +96,39 @@ function normalizeUsageRecord(raw) {
     raw && typeof raw.usedClips === "number" && Number.isFinite(raw.usedClips)
       ? Math.max(0, Math.floor(raw.usedClips))
       : 0;
+  const purchasedCredits =
+    raw && typeof raw.purchasedCredits === "number" && Number.isFinite(raw.purchasedCredits)
+      ? Math.max(0, Math.floor(raw.purchasedCredits))
+      : 0;
+  const usedPurchasedCredits =
+    raw && typeof raw.usedPurchasedCredits === "number" && Number.isFinite(raw.usedPurchasedCredits)
+      ? Math.max(0, Math.floor(raw.usedPurchasedCredits))
+      : 0;
   const refundedJobIds = Array.isArray(raw?.refundedJobIds)
     ? raw.refundedJobIds.filter((id) => typeof id === "string" && id).slice(-50)
     : [];
-  return { usedClips, refundedJobIds };
+  const grantedSessionIds = Array.isArray(raw?.grantedSessionIds)
+    ? raw.grantedSessionIds.filter((id) => typeof id === "string" && id)
+    : [];
+  return { usedClips, purchasedCredits, usedPurchasedCredits, refundedJobIds, grantedSessionIds };
+}
+
+function computeRemainingFreeClips(user, record) {
+  if (!isInvitedMovieUser(user)) return 0;
+  return Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - (record?.usedClips || 0));
+}
+
+function computeRemainingPurchasedCredits(record) {
+  return Math.max(0, (record?.purchasedCredits || 0) - (record?.usedPurchasedCredits || 0));
+}
+
+function computeTotalClipsAllowed(user, record) {
+  const freePilotClips = isInvitedMovieUser(user) ? MOVIE_PILOT_MAX_CLIPS_PER_USER : 0;
+  return freePilotClips + (record?.purchasedCredits || 0);
+}
+
+function computeRemainingClips(user, record) {
+  return computeRemainingFreeClips(user, record) + computeRemainingPurchasedCredits(record);
 }
 
 async function runLocalLocked(key, fn) {
@@ -119,7 +149,7 @@ async function runLocalLocked(key, fn) {
   }
 }
 
-async function mutateUserUsageAtomically(userId, mutator) {
+async function mutateUserUsageAtomically(userId, mutator, { requireDurableStore = false } = {}) {
   const key = usageKey(userId);
   try {
     const store = getStore(MOVIE_USAGE_STORE, { consistency: "strong" });
@@ -141,6 +171,9 @@ async function mutateUserUsageAtomically(userId, mutator) {
     throw new Error("Could not update pilot quota due to concurrent requests. Please try again.");
   } catch (err) {
     if (String(err?.message || "").includes("concurrent requests")) throw err;
+    if (requireDurableStore && process.env.NODE_ENV !== "test") {
+      throw new Error("Could not persist paid movie credits to durable storage. Please retry.");
+    }
     return runLocalLocked(key, () => {
       const record = normalizeUsageRecord(localUsageFallback.get(key));
       const outcome = mutator(record);
@@ -152,19 +185,59 @@ async function mutateUserUsageAtomically(userId, mutator) {
   }
 }
 
-async function readUserClipUsage(userId) {
+async function readUserUsageRecord(userId) {
   const key = usageKey(userId);
   try {
     const store = getStore(MOVIE_USAGE_STORE, { consistency: "strong" });
-    const record = normalizeUsageRecord(await store.get(key, { type: "json" }));
-    return record.usedClips;
+    return normalizeUsageRecord(await store.get(key, { type: "json" }));
   } catch {
-    return normalizeUsageRecord(localUsageFallback.get(key)).usedClips;
+    return normalizeUsageRecord(localUsageFallback.get(key));
   }
+}
+
+export async function grantMovieCredits(userId, credits, sessionId) {
+  const amount = Number.isInteger(credits) && credits > 0 ? credits : 0;
+  const cleanSessionId = typeof sessionId === "string" ? sessionId.trim() : "";
+  if (!userId || amount <= 0 || !cleanSessionId) {
+    throw new Error("Invalid movie credit grant.");
+  }
+  return mutateUserUsageAtomically(
+    userId,
+    (record) => {
+      if (record.grantedSessionIds.includes(cleanSessionId)) {
+        return {
+          write: false,
+          result: {
+            granted: false,
+            duplicate: true,
+            purchasedCredits: record.purchasedCredits,
+          },
+        };
+      }
+      const nextPurchased = record.purchasedCredits + amount;
+      const nextGranted = [...record.grantedSessionIds, cleanSessionId];
+      return {
+        write: true,
+        nextRecord: {
+          ...record,
+          purchasedCredits: nextPurchased,
+          grantedSessionIds: nextGranted,
+        },
+        result: {
+          granted: true,
+          duplicate: false,
+          purchasedCredits: nextPurchased,
+        },
+      };
+    },
+    { requireDurableStore: true }
+  );
 }
 
 export async function getMoviePilotAccess(user) {
   const enabled = Boolean(getOpenRouterKey());
+  const creditsEnabled = enabled && stripeCreditsEnabled();
+  const packs = creditsEnabled ? getPublicMovieCreditPacks() : [];
   if (!user || !user.id) {
     return {
       enabled,
@@ -172,10 +245,14 @@ export async function getMoviePilotAccess(user) {
       eligible: false,
       requiresSignIn: true,
       unlimited: false,
+      creditsEnabled,
+      canPurchaseCredits: creditsEnabled,
+      packs,
       model: MOVIE_MODEL,
       resolution: MOVIE_RESOLUTION,
       clipDurationSeconds: MOVIE_CLIP_DURATION_SECONDS,
       usedClips: 0,
+      purchasedCredits: 0,
       maxClips: MOVIE_PILOT_MAX_CLIPS_PER_USER,
       remainingClips: 0,
       allowedMovieLengths: [],
@@ -188,44 +265,38 @@ export async function getMoviePilotAccess(user) {
       eligible: enabled,
       requiresSignIn: false,
       unlimited: true,
+      creditsEnabled,
+      canPurchaseCredits: false,
+      packs,
       model: MOVIE_MODEL,
       resolution: MOVIE_RESOLUTION,
       clipDurationSeconds: MOVIE_CLIP_DURATION_SECONDS,
       usedClips: 0,
+      purchasedCredits: 0,
       maxClips: null,
       remainingClips: null,
       allowedMovieLengths: [...UNLIMITED_MOVIE_LENGTHS],
     };
   }
-  if (!isInvitedMovieUser(user)) {
-    return {
-      enabled,
-      invited: false,
-      eligible: false,
-      requiresSignIn: false,
-      unlimited: false,
-      model: MOVIE_MODEL,
-      resolution: MOVIE_RESOLUTION,
-      clipDurationSeconds: MOVIE_CLIP_DURATION_SECONDS,
-      usedClips: 0,
-      maxClips: 0,
-      remainingClips: 0,
-      allowedMovieLengths: [],
-    };
-  }
-  const usedClips = await readUserClipUsage(user.id);
-  const remainingClips = Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - usedClips);
+  const invited = isInvitedMovieUser(user);
+  const record = await readUserUsageRecord(user.id);
+  const maxClips = computeTotalClipsAllowed(user, record);
+  const remainingClips = computeRemainingClips(user, record);
   return {
     enabled,
-    invited: true,
+    invited,
     eligible: enabled && remainingClips > 0,
     requiresSignIn: false,
     unlimited: false,
+    creditsEnabled,
+    canPurchaseCredits: creditsEnabled,
+    packs,
     model: MOVIE_MODEL,
     resolution: MOVIE_RESOLUTION,
     clipDurationSeconds: MOVIE_CLIP_DURATION_SECONDS,
-    usedClips,
-    maxClips: MOVIE_PILOT_MAX_CLIPS_PER_USER,
+    usedClips: record.usedClips,
+    purchasedCredits: record.purchasedCredits,
+    maxClips,
     remainingClips,
     allowedMovieLengths: [],
   };
@@ -235,25 +306,31 @@ export async function reserveMoviePilotClip(user) {
   if (isUnlimitedMovieUser(user)) {
     return { allowed: true, invited: true, unlimited: true, remainingClips: null };
   }
-  if (!isInvitedMovieUser(user)) {
+  if (!user?.id) {
     return { allowed: false, invited: false, unlimited: false, remainingClips: 0 };
   }
+  const invited = isInvitedMovieUser(user);
   return mutateUserUsageAtomically(user.id, (record) => {
-    if (record.usedClips >= MOVIE_PILOT_MAX_CLIPS_PER_USER) {
+    const remainingFree = computeRemainingFreeClips(user, record);
+    const remainingPaid = computeRemainingPurchasedCredits(record);
+    if (remainingFree + remainingPaid <= 0) {
       return {
         write: false,
-        result: { allowed: false, invited: true, unlimited: false, remainingClips: 0 },
+        result: { allowed: false, invited, unlimited: false, remainingClips: 0 },
       };
     }
-    const nextUsed = record.usedClips + 1;
+    const nextRecord =
+      remainingFree > 0
+        ? { ...record, usedClips: record.usedClips + 1 }
+        : { ...record, usedPurchasedCredits: record.usedPurchasedCredits + 1 };
     return {
       write: true,
-      nextRecord: { ...record, usedClips: nextUsed },
+      nextRecord,
       result: {
         allowed: true,
-        invited: true,
+        invited,
         unlimited: false,
-        remainingClips: Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - nextUsed),
+        remainingClips: computeRemainingClips(user, nextRecord),
       },
     };
   });
@@ -269,18 +346,33 @@ export async function refundMoviePilotClip(user, jobId = null) {
         write: false,
         result: {
           refunded: false,
-          remainingClips: Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - record.usedClips),
+          remainingClips: computeRemainingClips(user, record),
         },
       };
     }
-    const nextUsed = Math.max(0, record.usedClips - 1);
-    const nextRefunded = jobId ? [...record.refundedJobIds, jobId].slice(-50) : record.refundedJobIds;
+    let refunded = false;
+    let nextRecord = record;
+    if (record.usedPurchasedCredits > 0) {
+      refunded = true;
+      nextRecord = {
+        ...record,
+        usedPurchasedCredits: record.usedPurchasedCredits - 1,
+        refundedJobIds: jobId ? [...record.refundedJobIds, jobId].slice(-50) : record.refundedJobIds,
+      };
+    } else if (record.usedClips > 0) {
+      refunded = true;
+      nextRecord = {
+        ...record,
+        usedClips: record.usedClips - 1,
+        refundedJobIds: jobId ? [...record.refundedJobIds, jobId].slice(-50) : record.refundedJobIds,
+      };
+    }
     return {
-      write: true,
-      nextRecord: { usedClips: nextUsed, refundedJobIds: nextRefunded },
+      write: refunded,
+      nextRecord,
       result: {
-        refunded: nextUsed !== record.usedClips,
-        remainingClips: Math.max(0, MOVIE_PILOT_MAX_CLIPS_PER_USER - nextUsed),
+        refunded,
+        remainingClips: computeRemainingClips(user, nextRecord),
       },
     };
   });
