@@ -507,6 +507,488 @@ EPISODES = [
             },
         ],
     },
+    {
+        "id": "learn-math-04-five-acorn-cups",
+        "episodeCode": "LM04",
+        "title": "Five Acorn Cups — Counting to Five & Number Bonds",
+        "seriesTitle": "Storybox Learn · Math Foundations",
+        "ageBand": "4-5",
+        "contentType": "story-film",
+        "topic": "math",
+        "hook": "Count cleanly to five and discover how two and three—and four and one—both make five with Pippa & Bramble.",
+        "synopsis": (
+            "On a golden autumn meadow mat, Pippa the rabbit and Bramble the bear count five glossy oak acorns "
+            "and split them between two wooden bowls to discover number bonds of five (2 + 3 = 5 and 4 + 1 = 5). "
+            "Designed for ages 4–5 to build fluent counting, subitizing, and early addition thinking."
+        ),
+        "learningGoal": (
+            "Count accurately to five and decompose five into different equal-sum pairs (2 and 3; 4 and 1) using concrete objects."
+        ),
+        "qualityRubric": (
+            "Frame-audited start/mid/end of every scene: exact 5 acorns in Scene 2 and Scene 5, exact 2 vs. 3 bowls in Scene 3, "
+            "exact 4 vs. 1 bowls in Scene 4 under locked-off stationary cameras, consistent Pippa & Bramble character art, "
+            "and silent Veo 3.1 + clean English TTS narration."
+        ),
+        "standardsAlignments": [
+            {
+                "frameworkId": "head-start-elof",
+                "frameworkName": "Head Start Early Learning Outcomes Framework: Ages Birth to Five",
+                "code": "P-MATH 1–4",
+                "description": "Counts up to five objects accurately and begins combining and separating small sets.",
+                "sourceUrl": "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
+            },
+            {
+                "frameworkId": "ma-math-2017",
+                "frameworkName": "Massachusetts 2017 Mathematics Curriculum Framework",
+                "code": "K.OA.A.3",
+                "description": "Decompose numbers less than or equal to 10 into pairs in more than one way using objects or drawings.",
+                "sourceUrl": "https://www.doe.mass.edu/frameworks/math/2017-06.pdf",
+            },
+            {
+                "frameworkId": "lehrplan-21",
+                "frameworkName": "Lehrplan 21 Mathematics",
+                "code": "MA.1.A.1 (Zahl und Variable)",
+                "description": "Counts, structures, and splits small quantities flexibly through concrete play.",
+                "sourceUrl": "https://www.lehrplan21.ch/fachbereiche",
+            },
+        ],
+        "parentGuide": {
+            "whyItMatters": "Seeing that the same five acorns can split into 2+3 or 4+1 builds true number sense—the foundation for mental addition and subtraction without rote memorization.",
+            "talkAbout": [
+                "Pause on the two-bowl scenes and ask: 'How many are in this bowl? How many in that bowl? How many altogether?'",
+                "Point out that moving acorns from one bowl to the other changes each group, yet the total stays five.",
+                "Encourage your child to touch and count slowly on screen: one, two, three, four, five.",
+            ],
+            "tryTogether": "After watching, try the 5-Button Bowl Split at the kitchen table and let your child invent their own ways to split five.",
+        },
+        "offlineCompanion": {
+            "title": "5-Button Bowl Split",
+            "activity": (
+                "Place 2 small bowls and 5 identical small objects (buttons, dry beans, or coins) on a sheet of paper. "
+                "Invite your child to split all 5 items between the two bowls in as many ways as they can find (2 and 3, 4 and 1, 5 and 0), "
+                "saying the total aloud each time and drawing each split on paper."
+            ),
+            "materials": ["2 small bowls or cups", "5 identical buttons, coins, or beans", "1 sheet of paper and crayons"],
+            "prompts": [
+                "If 2 buttons are in this bowl, how many must be hiding in the other bowl to make 5?",
+                "Can you move just one button over and tell me the new way to make 5?",
+            ],
+            "drawingPrompt": "Draw two bowls side by side with 2 acorns in one bowl and 3 acorns in the other, then count all 5 together.",
+        },
+        "sourceNotes": [
+            {
+                "title": "Common Core Mathematics — Kindergarten Operations & Algebraic Thinking (K.OA.A.3)",
+                "organization": "Common Core State Standards Initiative",
+                "url": "https://www.thecorestandards.org/Math/Content/K/OA/",
+                "note": "Number decomposition of 5 into concrete pairs.",
+            },
+        ],
+        "characterAnchor": (
+            "Character continuity lock (NO human children, NO squirrels, NO hedgehogs, NO other animals): "
+            "Pippa is ALWAYS a small cream lop-eared rabbit wearing a sage-green knit button cardigan; "
+            "Bramble is ALWAYS a gentle warm cinnamon-brown bear with round ears and soft dark eyes (wearing no clothes and no scarf)."
+        ),
+        "voice": "Charon",
+        "voiceInstructions": (
+            "Speak in warm, encouraging, crystal-clear American English like a patient Montessori guide and storyteller. "
+            "Slow down slightly during counting (one... two... three... four... five) so a young child can count along out loud. Never switch languages."
+        ),
+        "musicRootHz": 261.63,  # C4 warm autumn folk
+        "scenes": [
+            {
+                "imagePrompt": (
+                    "A warm sunlit autumn oak meadow where Pippa the small cream lop-eared rabbit in her sage-green knit cardigan and Bramble the gentle warm cinnamon-brown bear (no clothes, no scarf) "
+                    "sit happily beside a flat cream linen picnic mat spread on golden grass under an oak tree, with one small empty woven basket resting beside Bramble. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Warm storybook opening: golden oak leaves drift gently down in the background breeze while Pippa and Bramble smile at each other beside the cream linen picnic mat. "
+                    "Calm gentle motion, no text, no speech."
+                ),
+                "narration": "Welcome to the autumn oak meadow! Pippa and Bramble gathered glossy brown acorns to count and share.",
+                "pauseAfter": 1.6,
+            },
+            {
+                "imagePrompt": (
+                    "Clean top-down view of a plain cream linen picnic mat on sunlit meadow grass holding EXACTLY FIVE large glossy brown oak acorns with textured caps spaced cleanly in one neat horizontal row across the center (1, 2, 3, 4, 5 with wide clear gaps between every acorn; ZERO other acorns, ZERO bowls, ZERO leaves on the mat, ZERO characters). " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Locked-off completely stationary camera with zero panning, zero zooming, and zero objects moving or appearing. "
+                    "The exact five glossy brown acorns stay completely still in one neat horizontal row on the cream linen mat while soft warm dappled sunlight flickers gently. No text, no speech."
+                ),
+                "narration": "Let's count every acorn slowly together! One... two... three... four... five acorns!",
+                "pauseAfter": 2.2,
+            },
+            {
+                "imagePrompt": (
+                    "Clean eye-level close-up of a plain cream linen picnic mat with EXACTLY TWO small open round wooden bowls sitting side by side (no other bowls, no loose acorns on the mat, no characters): "
+                    "the left wooden bowl clearly shows EXACTLY TWO large glossy brown acorns inside, and the right wooden bowl clearly shows EXACTLY THREE large glossy brown acorns inside (five acorns total in the entire picture, every acorn distinct and easy to count). " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Locked-off completely stationary camera with zero panning, zero zooming, and zero acorns moving or appearing. "
+                    "The left wooden bowl stays at exactly two brown acorns and the right wooden bowl stays at exactly three brown acorns while soft golden sunlight shimmers gently on the cream mat. No text, no speech."
+                ),
+                "narration": "Now let's split our five acorns into two wooden bowls! Two acorns on the left... and three acorns on the right. Two and three make five!",
+                "pauseAfter": 2.2,
+            },
+            {
+                "imagePrompt": (
+                    "Clean eye-level close-up of a plain cream linen picnic mat with EXACTLY TWO small open round wooden bowls sitting side by side (no other bowls, no loose acorns on the mat, no characters): "
+                    "the left wooden bowl clearly shows EXACTLY FOUR large glossy brown acorns inside (clearly separated and countable), and the right wooden bowl clearly shows EXACTLY ONE single large glossy brown acorn inside (five acorns total in the entire picture). " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Locked-off completely stationary camera with zero panning, zero zooming, and zero acorns moving or appearing. "
+                    "The left wooden bowl stays at exactly four brown acorns and the right wooden bowl stays at exactly one brown acorn while gentle golden sunlight glows softly on the cream mat. No text, no speech."
+                ),
+                "narration": "What if we move two acorns over? Now there are four acorns on the left... and one acorn on the right. Four and one STILL make five!",
+                "pauseAfter": 2.2,
+            },
+            {
+                "imagePrompt": (
+                    "On the sunlit cream linen picnic mat sits ONE neat horizontal row of EXACTLY FIVE large glossy brown acorns (1, 2, 3, 4, 5 clearly separated; zero extra acorns, zero bowls). "
+                    "Behind the mat, Pippa the small cream lop-eared rabbit in her sage-green knit cardigan claps happily beside Bramble the warm cinnamon-brown bear (no clothes, no scarf) smiling warmly under the golden oak tree. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Locked-off completely stationary camera with zero panning or zooming. Pippa claps her paws gently and Bramble nods with a warm smile behind the mat while the exact five brown acorns stay completely clear and unchanged. "
+                    "No extra acorns appear. Calm storybook motion, no text, no speech."
+                ),
+                "narration": "Two and three make five! Four and one make five! The exact same five acorns, split two different ways.",
+                "pauseAfter": 1.8,
+            },
+            {
+                "imagePrompt": (
+                    "Warm golden-hour storybook scene of Pippa the small cream lop-eared rabbit in her sage-green knit cardigan and Bramble the warm cinnamon-brown bear (no clothes, no scarf) "
+                    "walking happily together along the sunlit oak meadow path carrying a small closed woven picnic basket, golden autumn leaves glowing softly around them. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Gentle peaceful camera drift as Pippa and Bramble walk calmly down the golden autumn path beneath swaying oak leaves in soft afternoon light. "
+                    "Warm storybook motion, no text, no speech."
+                ),
+                "narration": "Now grab two small bowls and five buttons at home—how many ways can you split five?",
+                "pauseAfter": 1.5,
+            },
+        ],
+    },
+    {
+        "id": "learn-math-05-longer-shorter-pebbles",
+        "episodeCode": "LM05",
+        "title": "Longer, Shorter & Pebble Steps — Measuring Without a Ruler",
+        "seriesTitle": "Storybox Learn · Math Foundations",
+        "ageBand": "4-5",
+        "contentType": "story-film",
+        "topic": "math",
+        "hook": "Compare longer and shorter sticks and measure them end-to-end with smooth river pebbles—no ruler needed!",
+        "synopsis": (
+            "Beside a sunlit garden brook, Pippa the rabbit and Bramble the bear line up two smooth wooden sticks "
+            "at the same starting edge to compare longer vs. shorter, then measure each stick end-to-end using equal-sized "
+            "river pebbles (3 pebbles long vs. 5 pebbles long) with zero gaps."
+        ),
+        "learningGoal": (
+            "Compare object lengths by aligning endpoints and measure length accurately using identical non-standard units laid end-to-end with no gaps or overlaps."
+        ),
+        "qualityRubric": (
+            "Frame-audited start/mid/end of every scene: exact 2 aligned sticks in Scene 2, exact 3 end-to-end pebbles in Scene 3, "
+            "exact 5 end-to-end pebbles in Scene 4, exact 3 vs. 5 comparison in Scene 5 under locked-off stationary cameras, "
+            "and consistent Pippa & Bramble character art."
+        ),
+        "standardsAlignments": [
+            {
+                "frameworkId": "head-start-elof",
+                "frameworkName": "Head Start Early Learning Outcomes Framework: Ages Birth to Five",
+                "code": "P-MATH 8",
+                "description": "Measures objects by their various attributes using standard and non-standard measurement and compares lengths.",
+                "sourceUrl": "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
+            },
+            {
+                "frameworkId": "ma-math-2017",
+                "frameworkName": "Massachusetts 2017 Mathematics Curriculum Framework",
+                "code": "K.MD.A.2 & 1.MD.A.2",
+                "description": "Directly compare two objects with a measurable attribute in common and express length as a whole number of equal length units laid end-to-end.",
+                "sourceUrl": "https://www.doe.mass.edu/frameworks/math/2017-06.pdf",
+            },
+            {
+                "frameworkId": "lehrplan-21",
+                "frameworkName": "Lehrplan 21 Mathematics",
+                "code": "MA.3.A.1 (Grössen, Funktionen, Daten und Zufall)",
+                "description": "Compares and measures everyday lengths using hands-on reference units.",
+                "sourceUrl": "https://www.lehrplan21.ch/fachbereiche",
+            },
+        ],
+        "parentGuide": {
+            "whyItMatters": "Before children read inches or centimeters on a ruler, lining objects up at the same starting edge and iterating equal units end-to-end teaches what measurement actually means.",
+            "talkAbout": [
+                "Ask: 'Why did Pippa and Bramble line both sticks up on the left edge before comparing them?'",
+                "Emphasize the two golden measuring rules: use same-sized units, and place them touching end-to-end with no gaps.",
+                "Ask: 'If the longer stick is 5 pebbles and the shorter stick is 3 pebbles, how many pebbles longer is it?'",
+            ],
+            "tryTogether": "Measure a wooden spoon and a child's shoe on the rug using identical blocks or paperclips, then write down each number.",
+        },
+        "offlineCompanion": {
+            "title": "Block & Paperclip Measuring Hunt",
+            "activity": (
+                "Choose 6 identical blocks or large paperclips as your measuring units. Line up a kitchen spoon and a child's shoe on a sheet of paper, "
+                "predict which is longer, then lay the identical units end-to-end with zero gaps to count about how many whole units long each item is "
+                "(saying 'a little more than' or rounding to the nearest whole unit if an edge lands in between)."
+            ),
+            "materials": ["6 identical blocks or large paperclips", "1 wooden spoon", "1 child's shoe", "1 sheet of paper and pencil"],
+            "prompts": [
+                "Which one do you predict is longer—the spoon or your shoe? Let's line up their starting edges to check!",
+                "Are our blocks touching end-to-end with no gaps? Let's count them slowly!",
+            ],
+            "drawingPrompt": "Draw a shorter stick above 3 round pebbles and a longer stick above 5 round pebbles, both lined up on the left.",
+        },
+        "sourceNotes": [
+            {
+                "title": "Common Core Mathematics — Measurement & Data (1.MD.A.2)",
+                "organization": "Common Core State Standards Initiative",
+                "url": "https://www.thecorestandards.org/Math/Content/1/MD/",
+                "note": "Non-standard end-to-end length measurement with identical units.",
+            },
+        ],
+        "characterAnchor": (
+            "Character continuity lock (NO human children, NO frogs, NO hedgehogs, NO other animals): "
+            "Pippa is ALWAYS a small cream lop-eared rabbit wearing a sage-green knit button cardigan; "
+            "Bramble is ALWAYS a gentle warm cinnamon-brown bear with round ears and soft dark eyes (wearing no clothes and no scarf)."
+        ),
+        "voice": "Charon",
+        "voiceInstructions": (
+            "Speak in warm, curious, crystal-clear American English like a patient Montessori guide and storyteller. "
+            "Emphasize comparison words clearly (longer, shorter, edge to edge) and count pebbles at an unhurried pace. Never switch languages."
+        ),
+        "musicRootHz": 293.66,  # D4 cheerful brook folk
+        "scenes": [
+            {
+                "imagePrompt": (
+                    "A sunlit mossy garden brook where Pippa the small cream lop-eared rabbit in her sage-green knit cardigan and Bramble the gentle warm cinnamon-brown bear (no clothes, no scarf) "
+                    "sit beside a flat cream woven mat on green grass, with smooth gray river pebbles along the sparkling shallow water edge in soft morning light. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Gentle sunlit brook water ripples calmly and grass blades sway softly while Pippa and Bramble smile beside their woven mat on the mossy bank. "
+                    "Calm storybook motion, no text, no speech."
+                ),
+                "narration": "Down by the sunny garden brook, Pippa and Bramble found two smooth wooden sticks to compare and measure!",
+                "pauseAfter": 1.6,
+            },
+            {
+                "imagePrompt": (
+                    "Clean top-down view of a plain cream woven mat with ONLY TWO straight smooth brown wooden sticks lying horizontally, BOTH lined up flush along the exact same vertical starting line on the left (ZERO pebbles, ZERO other sticks, ZERO characters): "
+                    "the top wooden stick is clearly LONGER, and the bottom wooden stick is clearly SHORTER (about three-fifths the length of the top stick). " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Locked-off completely stationary camera with zero panning, zero zooming, and zero objects moving, sliding, or shifting. "
+                    "Both wooden sticks stay glued completely motionless in the exact center of the cream mat while soft warm sunlight glows gently. No text, no speech."
+                ),
+                "narration": "First, line both sticks up at the exact same starting edge! Can you point to the stick that is LONGER... and the one that is SHORTER?",
+                "pauseAfter": 2.2,
+            },
+            {
+                "imagePrompt": (
+                    "Clean top-down view of a plain cream woven mat showing ONE straight smooth brown wooden stick lying horizontally across the center, "
+                    "with EXACTLY THREE identical smooth round gray river pebbles lined up snugly end-to-end directly underneath the stick matching its exact length from left end to right end (1, 2, 3 round pebbles touching edge to edge with no gaps; ZERO extra pebbles, ZERO other sticks, ZERO characters). " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Locked-off completely stationary camera with zero panning, zero zooming, and zero pebbles moving or appearing. "
+                    "The single shorter wooden stick and the exact three smooth gray river pebbles lined up underneath it stay completely still while soft morning light shimmers gently. No text, no speech."
+                ),
+                "narration": "Let's measure the shorter stick with same-sized river pebbles, touching edge to edge with no gaps! One... two... three pebbles long!",
+                "pauseAfter": 2.2,
+            },
+            {
+                "imagePrompt": (
+                    "Clean top-down view of a plain cream woven mat showing ONE longer straight smooth brown wooden stick lying horizontally across the center, "
+                    "with EXACTLY FIVE identical smooth round gray river pebbles lined up snugly end-to-end directly underneath the stick matching its exact length from left end to right end (1, 2, 3, 4, 5 round pebbles touching edge to edge with no gaps; ZERO extra pebbles, ZERO other sticks, ZERO characters). " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Locked-off completely stationary camera with zero panning, zero zooming, and zero pebbles moving or appearing. "
+                    "The single longer wooden stick and the exact five smooth gray river pebbles lined up underneath it stay completely still while soft morning light shimmers gently. No text, no speech."
+                ),
+                "narration": "Now let's measure the longer stick the exact same way! One... two... three... four... five pebbles long!",
+                "pauseAfter": 2.2,
+            },
+            {
+                "imagePrompt": (
+                    "Clean top-down view of a plain cream woven mat showing BOTH horizontal wooden sticks lined up flush on the left edge, one above the other (ZERO extra pebbles, ZERO characters): "
+                    "the top shorter stick has EXACTLY THREE identical smooth round gray pebbles touching end-to-end directly under it (1, 2, 3), with the stick's right tip ending FLUSH with the right edge of the 3rd pebble (zero overhang); "
+                    "and the bottom longer stick has EXACTLY FIVE identical smooth round gray pebbles touching end-to-end directly under it (1, 2, 3, 4, 5), with the stick's right tip ending FLUSH with the right edge of the 5th pebble (zero overhang). " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Locked-off completely stationary camera with zero panning, zero zooming, and zero objects moving or appearing. "
+                    "Both sticks and their exact rows of three pebbles and five pebbles stay completely clear and unchanged in soft morning light. No text, no speech."
+                ),
+                "narration": "Three pebbles for the shorter stick, and five pebbles for the longer stick! Five is two pebbles longer than three.",
+                "pauseAfter": 2.0,
+            },
+            {
+                "imagePrompt": (
+                    "Warm sunlit meadow scene where Pippa the small cream lop-eared rabbit in her sage-green knit cardigan and Bramble the warm cinnamon-brown bear (no clothes, no scarf) "
+                    "smile happily together beside the sparkling garden brook after laying their smooth wooden sticks neatly on the mossy bank, golden afternoon light filtering through leaves. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Full-bleed watercolor scene with zero book borders, zero picture frames, and zero camera zoom-outs. "
+                    "Brook water sparkles gently and grass sways softly while Pippa and Bramble smile and wave warmly beside the mossy bank. No text, no speech."
+                ),
+                "narration": "You don't need a ruler to measure! Grab a few matching blocks or paperclips at home and measure a spoon and your shoe.",
+                "pauseAfter": 1.5,
+            },
+        ],
+    },
+    {
+        "id": "learn-math-06-two-fair-halves",
+        "episodeCode": "LM06",
+        "title": "Two Fair Halves — Equal Shares & First Fractions",
+        "seriesTitle": "Storybox Learn · Math Foundations",
+        "ageBand": "6-7",
+        "contentType": "story-film",
+        "topic": "math",
+        "hook": "Discover what makes two shares truly equal halves—and why two equal halves always make one whole—at Pippa & Bramble's picnic.",
+        "synopsis": (
+            "At a sunny meadow picnic table, Pippa the rabbit and Bramble the bear share a round golden berry tart "
+            "and a rectangular baked oat bar. Children ages 6–7 compare unequal pieces against two equal halves "
+            "on both circles and rectangles, building concrete fraction intuition (two equal halves make one whole)."
+        ),
+        "learningGoal": (
+            "Distinguish equal halves from unequal shares on circles and rectangles and understand that two equal halves compose one whole."
+        ),
+        "qualityRubric": (
+            "Frame-audited start/mid/end of every scene: 1 uncut whole round tart in Scene 2, clearly unequal large-vs-small split in Scene 3, "
+            "2 exact equal half-circles in Scene 4, 2 exact equal half-rectangles in Scene 5 under locked-off stationary cameras, "
+            "and consistent Pippa & Bramble character art."
+        ),
+        "standardsAlignments": [
+            {
+                "frameworkId": "nctm",
+                "frameworkName": "NCTM Principles and Standards for School Mathematics",
+                "code": "Pre-K–2 Number & Geometry",
+                "description": "Understand and represent commonly used fractions such as 1/2 by partitioning circles and rectangles into two equal shares.",
+                "sourceUrl": "https://www.nctm.org/Standards-and-Positions/Principles-and-Standards/Principles,-Standards,-and-Expectations/",
+            },
+            {
+                "frameworkId": "ma-math-2017",
+                "frameworkName": "Massachusetts 2017 Mathematics Curriculum Framework",
+                "code": "1.G.A.3",
+                "description": "Partition circles and rectangles into two equal shares and understand that decomposing into equal shares creates fair parts of a whole.",
+                "sourceUrl": "https://www.doe.mass.edu/frameworks/math/2017-06.pdf",
+            },
+            {
+                "frameworkId": "lehrplan-21",
+                "frameworkName": "Lehrplan 21 Mathematics",
+                "code": "MA.2.A.2 (Form und Raum)",
+                "description": "Partitions everyday geometric shapes symmetrically into equal parts.",
+                "sourceUrl": "https://www.lehrplan21.ch/fachbereiche",
+            },
+        ],
+        "parentGuide": {
+            "whyItMatters": "Children often call any two pieces 'halves' even when one piece is much bigger. Contrasting an unfair lopsided cut with two exact equal shares builds rock-solid fraction intuition before symbols like 1/2.",
+            "talkAbout": [
+                "Pause on the unequal tart cut and ask: 'There are two pieces here—are they halves? Why or why not?'",
+                "Point out that both a round circle and a straight rectangle can be split into two equal halves.",
+                "Ask: 'If we push both equal halves back together, what do we get?' (One whole!)",
+            ],
+            "tryTogether": "Fold a square sheet of paper in half edge-to-edge—then try folding it diagonally too to see that halves can look different and still be equal!",
+        },
+        "offlineCompanion": {
+            "title": "Paper-Fold Fair Halves Lab",
+            "activity": (
+                "Trace 1 round circle using a cup on paper and grab 2 square or rectangular sheets of paper. "
+                "Fold each shape so the edges match cleanly to make 2 equal halves, then color one half and compare it against an intentionally lopsided fold."
+            ),
+            "materials": ["2 rectangular or square sheets of paper", "1 cup to trace a circle", "1 pencil and crayons"],
+            "prompts": [
+                "When you fold the paper so both edges meet, do both sides match completely? Then each side is one half!",
+                "If we put one half and one half back together, what do they make?",
+            ],
+            "drawingPrompt": "Draw one round berry tart split into two equal halves and one rectangular oat bar split into two equal halves.",
+        },
+        "sourceNotes": [
+            {
+                "title": "Common Core Mathematics — Grade 1 Geometry (1.G.A.3)",
+                "organization": "Common Core State Standards Initiative",
+                "url": "https://www.thecorestandards.org/Math/Content/1/G/",
+                "note": "Equal-share partitioning of circles and rectangles into halves.",
+            },
+        ],
+        "characterAnchor": (
+            "Character continuity lock (NO human children, NO birds, NO hedgehogs, NO other animals): "
+            "Pippa is ALWAYS a small cream lop-eared rabbit wearing a sage-green knit button cardigan; "
+            "Bramble is ALWAYS a gentle warm cinnamon-brown bear with round ears and soft dark eyes (wearing no clothes and no scarf)."
+        ),
+        "voice": "Charon",
+        "voiceInstructions": (
+            "Speak in warm, clear, thoughtful American English like a gentle early-elementary math storyteller. "
+            "Highlight fair-share words (one whole, not equal, two equal halves) with calm curiosity and space to think. Never switch languages."
+        ),
+        "musicRootHz": 329.63,  # E4 sunny meadow waltz
+        "scenes": [
+            {
+                "imagePrompt": (
+                    "A sunny wooden picnic table in a flowering green meadow where Pippa the small cream lop-eared rabbit in her sage-green knit cardigan and Bramble the gentle warm cinnamon-brown bear (no clothes, no scarf) "
+                    "sit happily across from each other with one warm golden round berry tart resting on a cream ceramic plate in the middle of the table. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Warm sunlit meadow breeze sways wildflowers softly in the background while Pippa and Bramble smile eagerly at the golden berry tart on their wooden picnic table. "
+                    "Calm storybook motion, no text, no speech."
+                ),
+                "narration": "It's picnic time in the meadow! Pippa and Bramble baked a warm berry tart to share fairly.",
+                "pauseAfter": 1.6,
+            },
+            {
+                "imagePrompt": (
+                    "Clean top-down view of a warm natural wooden picnic table holding ONE single plain cream ceramic plate in the center with ONE WHOLE uncut round golden-crust tart filled with deep red raspberries and dark blueberries (completely intact circle, zero slice lines, zero knives, zero other plates or food, zero characters). " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Locked-off completely stationary camera with zero panning, zero zooming, and zero objects moving or changing. "
+                    "The single whole uncut round golden berry tart stays completely intact on the cream plate while soft warm sunlight glows gently across the wooden table. No text, no speech."
+                ),
+                "narration": "Here is ONE WHOLE round berry tart! Both friends want a fair share—each friend should get the exact same amount.",
+                "pauseAfter": 2.0,
+            },
+            {
+                "imagePrompt": (
+                    "Clean top-down view of a warm natural wooden picnic table holding ONE single plain cream ceramic plate in the center with a round golden berry tart cut UNEQUALLY into TWO lopsided pieces separated by a clear narrow gap (zero knives, zero other plates, zero characters): "
+                    "the left piece is HUGE (about three-quarters of the tart) and the right piece is a TINY narrow sliver (about one-quarter of the tart). " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Locked-off completely stationary camera with zero panning, zero zooming, and zero pieces moving or changing. "
+                    "The clearly unequal huge left piece and tiny right sliver stay completely still on the cream plate while warm sunlight glows softly. No text, no speech."
+                ),
+                "narration": "Wait—is this cut fair? One piece is huge and the other is tiny! Because the two pieces are NOT equal, they are NOT halves.",
+                "pauseAfter": 2.2,
+            },
+            {
+                "imagePrompt": (
+                    "Clean top-down view of a warm natural wooden picnic table holding ONE single plain cream ceramic plate in the center with a round golden-crust tart filled with deep red raspberries and dark blueberries sliced STRAIGHT DOWN THE EXACT VERTICAL CENTER into EXACTLY TWO EQUAL HALF-CIRCLES separated by a crisp narrow vertical gap (identical left half and identical right half, zero knives, zero other plates, zero characters). " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Locked-off completely stationary camera with zero panning, zero zooming, and zero pieces moving or changing. "
+                    "The two exact equal half-circles of the berry tart stay completely still and symmetric on the cream plate in warm dappled sunlight. No text, no speech."
+                ),
+                "narration": "Now look—sliced straight down the middle into TWO EQUAL pieces! Each fair piece is called ONE HALF, and two halves make one whole!",
+                "pauseAfter": 2.2,
+            },
+            {
+                "imagePrompt": (
+                    "Clean top-down view of a warm natural wooden picnic table holding ONE simple rectangular wooden cutting board with ONE rectangular golden baked oat bar sliced STRAIGHT DOWN THE EXACT VERTICAL CENTER into EXACTLY TWO EQUAL SMALLER RECTANGLES separated by a crisp narrow vertical gap (identical left half and identical right half, zero knives, zero extra crumbs or plates, zero characters). " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Locked-off completely stationary camera with zero panning, zero zooming, and zero pieces moving or changing. "
+                    "The two exact equal rectangular halves of the golden oat bar stay completely still and symmetric on the wooden board in warm sunlight. No text, no speech."
+                ),
+                "narration": "Rectangles can be split into halves too! Cut right down the middle—two equal parts, one half for Pippa and one half for Bramble.",
+                "pauseAfter": 2.2,
+            },
+            {
+                "imagePrompt": (
+                    "Warm golden-hour meadow picnic where Pippa the small cream lop-eared rabbit in her sage-green knit cardigan and Bramble the warm cinnamon-brown bear (no clothes, no scarf) "
+                    "sit happily across the wooden picnic table, each with one equal half-circle slice of berry tart on their own small cream plate, smiling warmly together. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Gentle peaceful camera drift as Pippa and Bramble smile warmly across their sunny meadow picnic table while wildflowers sway softly in golden light. "
+                    "Calm storybook motion, no text, no speech."
+                ),
+                "narration": "Equal parts make fair halves—and two halves always make one whole! Now grab a sheet of paper and fold your own fair halves at home.",
+                "pauseAfter": 1.5,
+            },
+        ],
+    },
 ]
 
 
