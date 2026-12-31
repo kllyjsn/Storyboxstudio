@@ -420,11 +420,11 @@ EPISODES = [
         "offlineCompanion": {
             "title": "Household Shape & Spatial Hunt",
             "activity": (
-                "Place a laundry basket in the middle of the rug with 3 round items and 3 cube or box-shaped items nearby. "
+                "Place a laundry basket in the middle of the rug with 3 round items and 6 cube or box-shaped items nearby. "
                 "Invite your child to put all ROUND things INSIDE the basket and CUBE or BOX things BESIDE it, count a 4-block taller tower and 2-block shorter tower, "
                 "and finish with spatial Simon Says (above your head, beside the pillow)."
             ),
-            "materials": ["1 laundry basket or box", "3 round items (cups, lids, balls)", "3 cube or box items (wooden blocks, small boxes)"],
+            "materials": ["1 laundry basket or box", "3 round items (cups, lids, balls)", "6 cube or box items (wooden blocks, small boxes)"],
             "prompts": [
                 "Does this belong with the round things or the cube/box things? Can you feel the six flat faces on a wooden cube?",
                 "Can you put your plush toy BESIDE the basket? Now INSIDE the basket!",
