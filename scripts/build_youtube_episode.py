@@ -494,9 +494,10 @@ def generate_bridge_clip(
     last_png: Path,
     out_mp4: Path,
 ) -> float:
+    dur_sec = int(round(BRIDGE_DURATION_SEC))
     prompt = (
         f"Gentle 2D hand-painted cold-press watercolor picture-book film transition. {visual_bible} "
-        f"Transition smoothly over 5 seconds without looping or cutting from {beat.get('chapter_title', 'this scene')} "
+        f"Transition smoothly over {dur_sec} seconds without looping or cutting from {beat.get('chapter_title', 'this scene')} "
         f"into {next_beat.get('chapter_title', 'the next scene')}. "
         f"{beat.get('bridge_prompt') or 'Fluid continuous camera glide and gentle character motion landing seamlessly on the exact next scene composition.'} "
         "Strictly wholesome and child-safe. No text, letters, logos, or watermarks."
@@ -505,9 +506,10 @@ def generate_bridge_clip(
 
 
 def generate_beat_animation(visual_bible: str, beat: dict[str, Any], first_png: Path, out_mp4: Path) -> float:
+    dur_sec = int(round(BRIDGE_DURATION_SEC))
     prompt = (
         f"Gentle 2D cold-press watercolor picture-book animation. {visual_bible} "
-        "Use the first frame as the exact composition. Animate only one gentle focal action over five seconds: "
+        f"Use the first frame as the exact composition. Animate only one gentle focal action over {dur_sec} seconds: "
         f"{beat.get('motion_prompt') or 'Let a focal detail in the existing scene move softly.'} "
         "Ease into and out of the motion. Keep the camera fixed and preserve all characters, "
         "objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe."
