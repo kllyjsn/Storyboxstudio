@@ -44,6 +44,15 @@ export function toPublicLearnItem(item) {
   } catch {
     return null;
   }
+  const encodedId = encodeURIComponent(item.id);
+  const publicVideoUrl =
+    typeof item.videoUrl === "string" && item.videoUrl.startsWith("/api/editorial-inbox?video=")
+      ? `/api/learn?video=${encodedId}`
+      : item.videoUrl;
+  const publicCaptionsUrl =
+    typeof item.captionsUrl === "string" && item.captionsUrl.startsWith("/api/editorial-inbox?captions=")
+      ? `/api/learn?captions=${encodedId}`
+      : item.captionsUrl;
   return {
     id: item.id,
     title: item.title,
@@ -57,16 +66,16 @@ export function toPublicLearnItem(item) {
     ageLabel: LEARN_AGE_BANDS[item.ageBand],
     learningGoal: item.learningGoal,
     runtimeLabel: item.runtimeLabel,
-    videoUrl: item.videoUrl,
+    videoUrl: publicVideoUrl,
     deliverableUrl: item.deliverableUrl,
-    captionsUrl: item.captionsUrl,
+    captionsUrl: publicCaptionsUrl,
     transcript: item.transcript,
     parentGuide: item.parentGuide,
     offlineCompanion: item.offlineCompanion,
     standardsAlignments: item.standardsAlignments,
     sourceNotes: item.sourceNotes,
     thumbnailUrl: item.thumbnailUrl
-      ? `/api/learn?thumbnail=${encodeURIComponent(item.id)}`
+      ? `/api/learn?thumbnail=${encodedId}`
       : "",
     qualityReview: {
       passed: true,
@@ -77,12 +86,25 @@ export function toPublicLearnItem(item) {
   };
 }
 
+export async function getPublishedLearnItem(id, { store, gitInboxDir, gitItems } = {}) {
+  const { items } = await listEditorialInboxItems({
+    status: "published",
+    store,
+    gitInboxDir,
+    gitItems,
+    resolveHostedMedia: true,
+  });
+  const matched = items.find((item) => item.id === id && toPublicLearnItem(item));
+  return matched || null;
+}
+
 export async function getPublicLearnCatalog({ store, gitInboxDir, gitItems } = {}) {
   const { items } = await listEditorialInboxItems({
     status: "published",
     store,
     gitInboxDir,
     gitItems,
+    resolveHostedMedia: true,
   });
   const publicItems = items
     .map(toPublicLearnItem)
@@ -104,6 +126,7 @@ export async function getPublicLearnThumbnail(id, { store, gitInboxDir, gitItems
     store,
     gitInboxDir,
     gitItems,
+    resolveHostedMedia: true,
   });
   const matched = items.find((item) => item.id === id && toPublicLearnItem(item));
   if (!matched?.revisionId) return null;

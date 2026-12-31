@@ -7247,6 +7247,21 @@ function sanitizeLearnHttpsUrl(value) {
   const trimmed = value.trim();
   if (!trimmed) return "";
   try {
+    if (trimmed.startsWith("/api/learn?")) {
+      const baseOrigin =
+        typeof window !== "undefined" && window.location?.origin
+          ? window.location.origin
+          : "https://storybox-studio.netlify.app";
+      const parsed = new URL(trimmed, baseOrigin);
+      if (
+        parsed.origin === baseOrigin &&
+        parsed.pathname === "/api/learn" &&
+        (parsed.searchParams.has("video") || parsed.searchParams.has("captions"))
+      ) {
+        return `${parsed.pathname}${parsed.search}`;
+      }
+      return "";
+    }
     const parsed = new URL(trimmed);
     if (parsed.protocol !== "https:" || parsed.username || parsed.password) return "";
     return parsed.toString();
@@ -7803,7 +7818,7 @@ function openLearnDetailModal(item, openerEl = null) {
   let canPlayInlineVideo = false;
   if (videoUrl) {
     try {
-      canPlayInlineVideo = new URL(videoUrl).origin === window.location.origin;
+      canPlayInlineVideo = new URL(videoUrl, window.location.origin).origin === window.location.origin;
     } catch {
       canPlayInlineVideo = false;
     }
@@ -7811,7 +7826,12 @@ function openLearnDetailModal(item, openerEl = null) {
   let captionsIsVtt = false;
   if (captionsUrl) {
     try {
-      captionsIsVtt = new URL(captionsUrl).pathname.toLowerCase().endsWith(".vtt");
+      const parsedCap = new URL(captionsUrl, window.location.origin);
+      captionsIsVtt =
+        parsedCap.pathname.toLowerCase().endsWith(".vtt") ||
+        (parsedCap.origin === window.location.origin &&
+          parsedCap.pathname === "/api/learn" &&
+          parsedCap.searchParams.has("captions"));
     } catch {
       captionsIsVtt = false;
     }

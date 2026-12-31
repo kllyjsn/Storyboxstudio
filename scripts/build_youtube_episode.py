@@ -46,7 +46,7 @@ OR_BASE = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").
 SCRIPT_MODEL = os.environ.get("STORYBOX_FACTORY_SCRIPT_MODEL", "google/gemini-3.8-flash")
 IMAGE_MODEL = os.environ.get("STORYBOX_FACTORY_IMAGE_MODEL", "google/gemini-nano-banana-3")
 TTS_MODEL = os.environ.get("STORYBOX_FACTORY_TTS_MODEL", "google/gemini-3.8-flash-lite-tts")
-VIDEO_MODEL = os.environ.get("STORYBOX_FACTORY_VIDEO_MODEL", "tbc/mischief-2")
+VIDEO_MODEL = os.environ.get("STORYBOX_FACTORY_VIDEO_MODEL", "google/veo-3.1-fast")
 FACTORY_ADMIN_EMAIL = "kllyjsn@gmail.com"
 
 
@@ -77,7 +77,9 @@ def require_factory_admin(operator_email: str) -> str:
 VIDEO_WIDTH = 1920
 VIDEO_HEIGHT = 1080
 VIDEO_FPS = 30
-BRIDGE_DURATION_SEC = 5.0
+_IS_VEO_MODEL = "veo" in VIDEO_MODEL.lower()
+BRIDGE_DURATION_SEC = 8.0 if _IS_VEO_MODEL else 5.0
+VIDEO_RESOLUTION = "1080p" if _IS_VEO_MODEL else "768p"
 TITLE_CARD_SEC = 4.0
 END_CARD_SEC = 8.0
 AUDIO_SAMPLE_RATE = 48000
@@ -85,7 +87,9 @@ AUDIO_SAMPLE_RATE = 48000
 # Planning unit cost estimates (USD) for dry-run budgeting
 EST_COST_SCRIPT_USD = 0.03
 EST_COST_PER_IMAGE_USD = 0.035
-EST_COST_PER_BRIDGE_USD = 0.10  # 5s x $0.02/s Mischief 2
+EST_COST_PER_BRIDGE_USD = (
+    0.40 if "veo-3.1-lite" in VIDEO_MODEL.lower() else (0.80 if _IS_VEO_MODEL else 0.10)
+)
 EST_COST_PER_TTS_BEAT_USD = 0.015
 
 MOOD_PROFILES: dict[str, dict[str, Any]] = {
@@ -490,9 +494,10 @@ def generate_bridge_clip(
     last_png: Path,
     out_mp4: Path,
 ) -> float:
+    dur_sec = int(round(BRIDGE_DURATION_SEC))
     prompt = (
         f"Gentle 2D hand-painted cold-press watercolor picture-book film transition. {visual_bible} "
-        f"Transition smoothly over 5 seconds without looping or cutting from {beat.get('chapter_title', 'this scene')} "
+        f"Transition smoothly over {dur_sec} seconds without looping or cutting from {beat.get('chapter_title', 'this scene')} "
         f"into {next_beat.get('chapter_title', 'the next scene')}. "
         f"{beat.get('bridge_prompt') or 'Fluid continuous camera glide and gentle character motion landing seamlessly on the exact next scene composition.'} "
         "Strictly wholesome and child-safe. No text, letters, logos, or watermarks."
@@ -501,9 +506,11 @@ def generate_bridge_clip(
 
 
 def generate_beat_animation(visual_bible: str, beat: dict[str, Any], first_png: Path, out_mp4: Path) -> float:
+    dur_sec = int(round(BRIDGE_DURATION_SEC))
+    dur_label = "five" if dur_sec == 5 else str(dur_sec)
     prompt = (
         f"Gentle 2D cold-press watercolor picture-book animation. {visual_bible} "
-        "Use the first frame as the exact composition. Animate only one gentle focal action over five seconds: "
+        f"Use the first frame as the exact composition. Animate only one gentle focal action over {dur_label} seconds: "
         f"{beat.get('motion_prompt') or 'Let a focal detail in the existing scene move softly.'} "
         "Ease into and out of the motion. Keep the camera fixed and preserve all characters, "
         "objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe."
@@ -547,7 +554,7 @@ def generate_motion_clip(prompt: str, first_png: Path, out_mp4: Path, label: str
                 "model": VIDEO_MODEL,
                 "prompt": prompt,
                 "duration": int(BRIDGE_DURATION_SEC),
-                "resolution": "768p",
+                "resolution": VIDEO_RESOLUTION,
                 "aspect_ratio": "16:9",
                 "generate_audio": False,
                 "frame_images": [
