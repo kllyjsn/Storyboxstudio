@@ -1,0 +1,132 @@
+{
+  "id": "ep04-cloud-bakery",
+  "submissionId": "git-ep04-cloud-bakery-v1",
+  "title": "Pippa & Bramble | The Cloud Bakery on Windmill Hill",
+  "seriesTitle": "Pippa & Bramble",
+  "episodeCode": "S01E04",
+  "hook": "Pippa and Bramble help a small finch bake honey cloud bread, finding patterns, comparing jars, naming shapes and sharing one loaf each.",
+  "synopsis": "A warm honey smell leads Pippa and Bramble up Windmill Hill. On the way they continue a yellow and white flower pattern. They help Mrs. Finch find her honey dipper under a bench, compare how much a tall thin jar and a short wide pot hold, and shape round, triangle and square loaves. While Mrs. Finch tends the oven, they look at clouds and say what they see, think and wonder. Each friend gets one loaf, and the pair walk home at dusk to sleep.",
+  "contentType": "story-film",
+  "ageBand": "4-5",
+  "topic": "math",
+  "transcript": "Act 1 — The Breeze from Windmill Hill (00:00)\nA warm, sweet smell of honey and oats drifted down across the meadow. Smell that, Bramble? Mrs. Finch must be baking bread at the windmill. So the two friends began to climb Windmill Hill, boots and paws tapping softly on the warm earth. Look at the flowers. Yellow dandelion, white clover, yellow dandelion, white clover. What flower comes next in our pattern? A yellow dandelion! Yellow, white, yellow, white, yellow. At the top stood the old stone windmill, its wooden sails turning slowly, round and round. We made it, Bramble! An oak leaf twirled across the stones, and Bramble hopped along behind it. The wind wants to play with you. On the railing sat Mrs. Finch, small and golden in her checked apron. She chirped hello, glad to have help on baking day. Hello, Mrs. Finch! May we help you make honey bread? Mrs. Finch fluttered toward her sunny garden to show them the way.\n\nAct 2 — Gathering Meadow Clover & Honey (01:36)\nThe garden hummed softly. Pippa knelt and picked white clover blossoms for the dough. They smell like summer. Mrs. Finch needed her wooden honey dipper, but where had it gone? Is it on top of the bench, beside the watering can, or under the bench? There it is, under the bench, in the cool green grass. Pippa lifted the dipper carefully, and Mrs. Finch ruffled her feathers happily. In the pantry stood two jars of dandelion honey. One was tall and thin. One was short and wide. Mrs. Finch counted scoops as she filled them. The tall jar took two scoops. The wide pot took four. Which jar holds more honey? The short, wide pot! Four is more than two. Taller does not always mean more. Into the big bowl of flour went golden honey, in one long, slow ribbon. It looks like liquid sunshine. With honey and blossoms ready, it was time for the happiest part: making cloud bread.\n\nAct 3 — Baking Cloud Loaves Together (03:13)\nPippa sprinkled flour across the table so the dough would not stick. Bramble, you have flour on your nose! Pippa pressed and folded, pressed and folded, until the dough felt as soft as a pillow. Three loaves! One round, one triangle, and one square. How many straight sides does the triangle loaf have? One, two, three straight sides, and three corners. Only grown-up bakers use the hot oven, so Mrs. Finch alone slid the loaves inside, while Pippa and Bramble waited safely by the table. While the bread bakes, let's watch the clouds. Out on the balcony, the whole wide world felt quiet and golden. Look up slowly. What do you see in that big white cloud? What do you think it looks like? What makes you think so? I think it is a sleeping sheep, because it is round and fluffy. I wonder where it will drift. Ding went the oven bell. Three golden loaves sat cooling on the linen: round, triangle, and square.\n\nAct 4 — Golden Hour Walk Home (04:48)\nThree loaves, and three friends: Mrs. Finch, Bramble, and me. How can we share so it is fair? One loaf for each friend. One, two, three. Pippa wrapped her loaf in clean linen and tucked it into her satchel. Thank you, Mrs. Finch. Sleep well on your windy hill. The sun sank low, and Pippa and Bramble walked slowly down the path, between the tall, sleepy grasses. Down in the valley, cottage windows began to glow, one by one, like little honey drops in the blue evening. At their own garden gate, a lantern made a warm pool of light. We are home, Bramble. Upstairs, Pippa tucked Bramble in beneath the patchwork quilt. Goodnight, little Bramble. Tomorrow the clouds will make new shapes. Far away, the windmill sails rested under the stars. Breathe in, soft and slow. Breathe out. Close your eyes. All is safe and still. Goodnight.",
+  "learningGoal": "Continue a two-part pattern, compare how much two jars hold, name round, triangle and square shapes, use position words, and share one loaf with each of three friends.",
+  "parentGuide": {
+    "whyItMatters": "Noticing what repeats, comparing how much containers hold, describing shapes and places, and giving one item to each friend are everyday beginnings of mathematical reasoning. Explaining how they know matters more than answering quickly.",
+    "talkAbout": [
+      "See: What do you notice in the clouds? Think: What does that shape make you think of? Wonder: What do you wonder about where it will drift?",
+      "Yellow, white, yellow, white: what do you think comes next, and how do you know?",
+      "Which jar do you think holds more? How could we check with scoops?",
+      "Can you tell me where something is using beside, under, or between?"
+    ],
+    "tryTogether": "At the table, lay out a spoon, cup, spoon, cup pattern and let your child continue it. Then pour dry pasta by the scoop into a tall and a short container, count the scoops together, and compare."
+  },
+  "offlineCompanion": {
+    "title": "The Cloud Bakery at Home",
+    "activity": "1. Make a two-colour paper flower path: yellow, white, yellow, white. Ask what comes next.\n2. Shape play dough into a round loaf, a triangle loaf and a square loaf. Count the sides of each.\n3. Set out three paper friends and give one loaf to each. Ask how your child knows everyone has one.",
+    "materials": [
+      "Yellow and white paper",
+      "Play dough",
+      "Three paper friends or soft toys",
+      "A large scoop and two different containers"
+    ],
+    "prompts": [
+      "What comes next in the pattern?",
+      "Which loaf has three sides?",
+      "Which container holds more scoops? How do you know?",
+      "Does every friend have one loaf?"
+    ],
+    "drawingPrompt": "Draw a windmill, then draw a cloud above it and one loaf beside it. What shape did your cloud become?"
+  },
+  "standardsAlignments": [
+    {
+      "frameworkId": "head-start-elof",
+      "code": "P-MATH 7",
+      "description": "Identifies and extends a simple repeating yellow-white pattern."
+    },
+    {
+      "frameworkId": "head-start-elof",
+      "code": "P-MATH 8",
+      "description": "Compares how much a tall jar and a short jar hold by counting scoops."
+    },
+    {
+      "frameworkId": "ma-math-2017",
+      "code": "PK.G.1",
+      "description": "Identifies relative positions using words such as beside, under, between and behind."
+    }
+  ],
+  "sourceNotes": [
+    {
+      "title": "Head Start Early Learning Outcomes Framework: Ages Birth to Five",
+      "organization": "HHS Office of Head Start",
+      "url": "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
+      "note": "Preschool patterns, measurement, shapes and spatial language."
+    },
+    {
+      "title": "Massachusetts 2017 Mathematics Curriculum Framework",
+      "organization": "Massachusetts Department of Elementary and Secondary Education",
+      "url": "https://www.doe.mass.edu/frameworks/math/2017-06.pdf",
+      "note": "Pre-K geometry: relative position language."
+    },
+    {
+      "title": "See, Think, Wonder",
+      "organization": "Project Zero, Harvard Graduate School of Education",
+      "url": "https://pz.harvard.edu/resources/see-think-wonder",
+      "note": "Observation, interpretation and curiosity routine used for the cloud moment."
+    }
+  ],
+  "qualityScore": 89,
+  "qualityRubric": "Accuracy & source integrity 4/5 (spoken math checked against the script; standards codes not independently re-verified against source documents); developmental fit 5/5; learning design 5/5 (pattern, capacity, shapes, position words, fair sharing, See-Think-Wonder); story & media craft 3/5 (6:29 against a 6:00 target; minor continuity differences between plates); safety & wellbeing 5/5; accessibility 5/5 (SRT captions and full transcript); cultural & linguistic care 4/5.",
+  "producerQualityReview": {
+    "scores": {
+      "accuracy": 4,
+      "developmentalFit": 5,
+      "learningDesign": 5,
+      "craft": 3,
+      "safety": 5,
+      "accessibility": 5,
+      "culturalCare": 4
+    },
+    "notes": "Producer assessment only, not editorial clearance. Reviewed the contact sheet and sampled frames of the beat animations and transitions, not a full real-time watch or listen. Script lines were hand-edited for length and math accuracy; several plates were regenerated so Mrs. Finch appears as a bird and the pattern, jars and shapes read clearly."
+  },
+  "runtimeLabel": "06:29 (target 6:00)",
+  "directorNote": "Review-only Season 1 Episode 4. Please watch with sound before clearance. Check: runtime 6:29 against the 6:00 target; room, bench and jar details that change between shots; the thumbnail and art are not exact counting references. Awaiting editor review and trust clearances; never auto-publish.",
+  "thumbnailFile": "thumbnails/ep04-cloud-bakery.jpg",
+  "artProvenance": {
+    "model": "google/gemini-nano-banana-3",
+    "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks. Scene: Warm storybook watercolor illustration, cold-press paper texture, zero text: six-year-old Pippa in her ochre knit beanie and sage cardigan stands on Windmill Hill beside scruffy terrier Bramble with his red neckerchief. A tiny songbird, Mrs. Finch (a round golden-yellow finch bird with brown wings and a little blue-and-white checked apron, not a person), perches on a fence post beside them. They gaze at a fluffy honey-golden cloud shaped like a round loaf against a soft apricot sky with the windmill behind. No adults or other people, no real bread in the sky.",
+    "sourceRecord": "factory/series/pippa-and-bramble.json",
+    "generatedAt": "2026-12-30T15:31:44Z",
+    "contentHash": "c77cb890c030d13b0c1ddd1c8c080495bd67d7cafa7a27af8939bf561c5c35ea",
+    "license": "original-storybox",
+    "generationSettings": "16:9 watercolor thumbnail, 1280x720 JPEG; no living-artist reference.",
+    "rightsRecord": "data/editorial-inbox/provenance/ep04-cloud-bakery-scenes.json",
+    "containsChildPhoto": false,
+    "livingArtistImitation": false,
+    "thirdPartyFranchise": false
+  },
+  "sceneProvenance": {
+    "model": "google/gemini-nano-banana-3",
+    "prompt": "Pippa is a cheerful 6-year-old girl with rosy cheeks, messy chestnut hair tucked under a warm ochre-yellow knit beanie, wearing a soft sage-green wool cardigan over a cream linen shirt, navy trousers, brown lace-up boots, and a small leather satchel. Bramble is her loyal small scruffy warm-brown terrier puppy wearing a cozy red cotton neckerchief. Consistent hand-painted cold-press watercolor and soft gouache picture-book art on textured warm cream paper, gentle natural light, calm cozy palette of honey gold, mossy green, slate blue, and terracotta. Strictly wholesome, child-safe, no text, no letters, no logos, no watermarks.",
+    "license": "original-storybox",
+    "generationSettings": "Storybox Factory 16:9 watercolor scene pipeline; model defaults; no living-artist reference.",
+    "rightsRecord": "data/editorial-inbox/provenance/ep04-cloud-bakery-scenes.json",
+    "containsChildPhoto": false,
+    "livingArtistImitation": false,
+    "thirdPartyFranchise": false,
+    "sourceRecord": "https://github.com/kllyjsn/Storyboxstudio/blob/main/data/editorial-inbox/provenance/ep04-cloud-bakery-scenes.json#sha256=ea7b10925ca07183",
+    "generatedAt": "2026-12-30T15:55:33.000Z",
+    "contentHash": "ea7b10925ca071833458aceab8f118babd7b454b713be18b94b34c00d73fd0f0"
+  },
+  "mediaIntegrity": {
+    "videoSha256": "074029d06063d4e4dd8c1e7afd156f3598d58d42a8422d6120249aea34f1b5de",
+    "captionsSha256": "d87dc27c7c3a4fdfe44dd0a57eba17b94bd07ce2104c90a175bc10122f54d5f4"
+  },
+  "youtubeTitle": "The Cloud Bakery on Windmill Hill | Calm Bedtime Story | Pippa & Bramble",
+  "youtubeDescription": "Join Pippa and her playful terrier puppy Bramble as they follow the sweet scent of baking honey bread up Windmill Hill. In this soothing bedtime episode, the friends help gentle Mrs. Finch gather clover blossoms and dandelion honey, explore patterns and shapes in the bakery, and watch golden clouds drift across the afternoon sky.\n\nDesigned for children ages 4 to 5, this peaceful watercolor story weaves gentle early mathematical concepts—patterns, volume, shapes, spatial words, and sharing—into a cozy, rhythmic wind-down adventure that eases your little ones peacefully toward sleep.\n\nCreate your own family bedtime movie at storyboxstudio.com\n\nChapters:\n00:00 The Breeze from Windmill Hill\n01:36 Gathering Meadow Clover & Honey\n03:13 Baking Cloud Loaves Together\n04:48 Golden Hour Walk Home",
+  "chaptersText": "00:00 The Breeze from Windmill Hill\n01:36 Gathering Meadow Clover & Honey\n03:13 Baking Cloud Loaves Together\n04:48 Golden Hour Walk Home",
+  "source": "Storybox Director (Git)",
+  "status": "inbox",
+  "createdAt": "2026-12-30T15:55:33.000Z",
+  "updatedAt": "2026-12-30T15:55:33.000Z"
+}

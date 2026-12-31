@@ -71,7 +71,76 @@
       "title": "The Cloud Bakery on Windmill Hill",
       "mood": "meadow",
       "ending_mood": "lullaby",
-      "premise": "Following the sweet scent of honey bread on a breezy afternoon, Pippa and Bramble climb Windmill Hill to help Mrs. Finch gather dandelion honey and watch the golden clouds drift by.",
+      "learn": {
+        "topic": "math",
+        "ageBand": "4-5",
+        "learningGoal": "Continue a two-part pattern, compare how much two jars hold, name round, triangle and square shapes, use position words, and share one loaf with each of three friends.",
+        "parentGuide": {
+          "whyItMatters": "Noticing what repeats, comparing how much containers hold, describing shapes and places, and giving one item to each friend are everyday beginnings of mathematical reasoning. Explaining how they know matters more than answering quickly.",
+          "talkAbout": [
+            "See: What do you notice in the clouds? Think: What does that shape make you think of? Wonder: What do you wonder about where it will drift?",
+            "Yellow, white, yellow, white: what do you think comes next, and how do you know?",
+            "Which jar do you think holds more? How could we check with scoops?",
+            "Can you tell me where something is using beside, under, or between?"
+          ],
+          "tryTogether": "At the table, lay out a spoon, cup, spoon, cup pattern and let your child continue it. Then pour dry pasta by the scoop into a tall and a short container, count the scoops together, and compare."
+        },
+        "offlineCompanion": {
+          "title": "The Cloud Bakery at Home",
+          "activity": "1. Make a two-colour paper flower path: yellow, white, yellow, white. Ask what comes next.\n2. Shape play dough into a round loaf, a triangle loaf and a square loaf. Count the sides of each.\n3. Set out three paper friends and give one loaf to each. Ask how your child knows everyone has one.",
+          "materials": [
+            "Yellow and white paper",
+            "Play dough",
+            "Three paper friends or soft toys",
+            "A large scoop and two different containers"
+          ],
+          "prompts": [
+            "What comes next in the pattern?",
+            "Which loaf has three sides?",
+            "Which container holds more scoops? How do you know?",
+            "Does every friend have one loaf?"
+          ],
+          "drawingPrompt": "Draw a windmill, then draw a cloud above it and one loaf beside it. What shape did your cloud become?"
+        },
+        "standardsAlignments": [
+          {
+            "frameworkId": "head-start-elof",
+            "code": "P-MATH 7",
+            "description": "Identifies and extends a simple repeating yellow-white pattern."
+          },
+          {
+            "frameworkId": "head-start-elof",
+            "code": "P-MATH 8",
+            "description": "Compares how much a tall jar and a short jar hold by counting scoops."
+          },
+          {
+            "frameworkId": "ma-math-2017",
+            "code": "PK.G.1",
+            "description": "Identifies relative positions using words such as beside, under, between and behind."
+          }
+        ],
+        "sourceNotes": [
+          {
+            "title": "Head Start Early Learning Outcomes Framework: Ages Birth to Five",
+            "organization": "HHS Office of Head Start",
+            "url": "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
+            "note": "Preschool patterns, measurement, shapes and spatial language."
+          },
+          {
+            "title": "Massachusetts 2017 Mathematics Curriculum Framework",
+            "organization": "Massachusetts Department of Elementary and Secondary Education",
+            "url": "https://www.doe.mass.edu/frameworks/math/2017-06.pdf",
+            "note": "Pre-K geometry: relative position language."
+          },
+          {
+            "title": "See, Think, Wonder",
+            "organization": "Project Zero, Harvard Graduate School of Education",
+            "url": "https://pz.harvard.edu/resources/see-think-wonder",
+            "note": "Observation, interpretation and curiosity routine used for the cloud moment."
+          }
+        ]
+      },
+      "premise": "Following the sweet scent of honey bread on a breezy afternoon, Pippa and Bramble climb Windmill Hill to help Mrs. Finch gather dandelion honey and watch the golden clouds drift by. Mrs. Finch is a small round golden-yellow finch with soft brown wings and a blue-and-white checked apron; she speaks only through the narrator, and she alone handles the warm oven. Along the way the friends do gentle early mathematics with a few large, clear objects: they continue a yellow dandelion, white clover, yellow, white pattern; compare a tall jar with a short jar and notice which holds more scoops; shape dough into one round loaf, one triangle loaf and one square loaf; use the words beside, under, between, over and behind to find things; and solve how to share so that each of three friends has one loaf. They look up and See, Think and Wonder about cloud shapes. The pace slows through golden hour and ends quietly with Pippa and Bramble asleep at home.",
       "acts": [
         "The Breeze from Windmill Hill",
         "Gathering Meadow Clover & Honey",
