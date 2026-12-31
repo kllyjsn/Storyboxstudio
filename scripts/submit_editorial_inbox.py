@@ -340,9 +340,40 @@ def main() -> int:
                     "contentHash": scene_hash,
                 }
             else:
+                required_fields = (
+                    "model",
+                    "prompt",
+                    "sourceRecord",
+                    "contentHash",
+                    "license",
+                    "generationSettings",
+                    "rightsRecord",
+                )
+                missing_fields = [
+                    key
+                    for key in required_fields
+                    if not str(scene_record.get(key) or "").strip()
+                ]
+                if missing_fields:
+                    raise ValueError(
+                        f"scene provenance JSON is missing required field(s): {', '.join(missing_fields)}"
+                    )
+                scene_license = str(scene_record.get("license") or "").strip().lower()
+                if scene_license not in ("original-storybox", "licensed", "public-domain"):
+                    raise ValueError(
+                        "scene provenance JSON license must be original-storybox, licensed, or public-domain"
+                    )
+                if (
+                    scene_record.get("containsChildPhoto") is not False
+                    or scene_record.get("livingArtistImitation") is not False
+                    or scene_record.get("thirdPartyFranchise") is not False
+                ):
+                    raise ValueError(
+                        "scene provenance JSON must explicitly set containsChildPhoto, livingArtistImitation, and thirdPartyFranchise to false"
+                    )
                 scene_hash = str(scene_record.get("contentHash") or "").strip().lower()
                 scene_source = str(scene_record.get("sourceRecord") or "").strip()
-                if len(scene_hash) != 64:
+                if len(scene_hash) != 64 or any(c not in "0123456789abcdef" for c in scene_hash):
                     raise ValueError(
                         "scene provenance JSON must include a 64-character sha256 contentHash"
                     )
