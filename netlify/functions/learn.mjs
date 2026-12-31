@@ -70,8 +70,15 @@ export async function handleLearnRequest(req, deps = {}) {
       if (!published) {
         return jsonResponse({ error: "Published Learn media not found." }, 404);
       }
+      const expectedHostedPath = isVideo
+        ? `/api/editorial-inbox?video=${encodeURIComponent(id)}`
+        : `/api/editorial-inbox?captions=${encodeURIComponent(id)}`;
+      const publishedMediaUrl = isVideo ? published.videoUrl : published.captionsUrl;
+      if (publishedMediaUrl !== expectedHostedPath) {
+        return jsonResponse({ error: "Published Learn media not found." }, 404);
+      }
       const baseHeaders = {
-        "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+        "Cache-Control": "public, max-age=0, must-revalidate",
         "X-Content-Type-Options": "nosniff",
       };
       if (!isVideo) {
@@ -106,6 +113,38 @@ export async function handleLearnRequest(req, deps = {}) {
         });
       }
       const range = req.headers.get("range");
+      if (range === null) {
+        if (totalBytes <= MAX_RANGE_BYTES) {
+          const bytes = await getEditorialVideoBytes(id, manifest, 0, totalBytes - 1, { store: deps.store });
+          if (!bytes) {
+            return jsonResponse({ error: "Learn video is incomplete." }, 404);
+          }
+          headers["Content-Length"] = String(bytes.byteLength);
+          return new Response(bytes, { status: 200, headers });
+        }
+        const stream = new ReadableStream({
+          async start(controller) {
+            try {
+              let offset = 0;
+              while (offset < totalBytes) {
+                const end = Math.min(offset + MAX_RANGE_BYTES - 1, totalBytes - 1);
+                const chunk = await getEditorialVideoBytes(id, manifest, offset, end, { store: deps.store });
+                if (!chunk) {
+                  controller.error(new Error("Learn video is incomplete."));
+                  return;
+                }
+                controller.enqueue(chunk);
+                offset = end + 1;
+              }
+              controller.close();
+            } catch (err) {
+              controller.error(err);
+            }
+          },
+        });
+        headers["Content-Length"] = String(totalBytes);
+        return new Response(stream, { status: 200, headers });
+      }
       const bounds = resolveVideoRange(range, totalBytes);
       if (!bounds) {
         return new Response(null, {
@@ -118,10 +157,9 @@ export async function handleLearnRequest(req, deps = {}) {
       if (!bytes) {
         return jsonResponse({ error: "Learn video is incomplete." }, 404);
       }
-      const partial = range !== null || totalBytes > MAX_RANGE_BYTES;
       headers["Content-Length"] = String(bytes.byteLength);
-      if (partial) headers["Content-Range"] = `bytes ${start}-${end}/${totalBytes}`;
-      return new Response(bytes, { status: partial ? 206 : 200, headers });
+      headers["Content-Range"] = `bytes ${start}-${end}/${totalBytes}`;
+      return new Response(bytes, { status: 206, headers });
     }
 
     if (thumbnailId) {
