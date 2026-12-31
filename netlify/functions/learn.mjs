@@ -122,21 +122,25 @@ export async function handleLearnRequest(req, deps = {}) {
           headers["Content-Length"] = String(bytes.byteLength);
           return new Response(bytes, { status: 200, headers });
         }
+        let offset = 0;
         const stream = new ReadableStream({
-          async start(controller) {
+          async pull(controller) {
             try {
-              let offset = 0;
-              while (offset < totalBytes) {
-                const end = Math.min(offset + MAX_RANGE_BYTES - 1, totalBytes - 1);
-                const chunk = await getEditorialVideoBytes(id, manifest, offset, end, { store: deps.store });
-                if (!chunk) {
-                  controller.error(new Error("Learn video is incomplete."));
-                  return;
-                }
-                controller.enqueue(chunk);
-                offset = end + 1;
+              if (offset >= totalBytes) {
+                controller.close();
+                return;
               }
-              controller.close();
+              const end = Math.min(offset + MAX_RANGE_BYTES - 1, totalBytes - 1);
+              const chunk = await getEditorialVideoBytes(id, manifest, offset, end, { store: deps.store });
+              if (!chunk) {
+                controller.error(new Error("Learn video is incomplete."));
+                return;
+              }
+              controller.enqueue(chunk);
+              offset = end + 1;
+              if (offset >= totalBytes) {
+                controller.close();
+              }
             } catch (err) {
               controller.error(err);
             }
