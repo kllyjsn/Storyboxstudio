@@ -77,7 +77,9 @@ def require_factory_admin(operator_email: str) -> str:
 VIDEO_WIDTH = 1920
 VIDEO_HEIGHT = 1080
 VIDEO_FPS = 30
-BRIDGE_DURATION_SEC = 5.0
+_IS_VEO_MODEL = "veo" in VIDEO_MODEL.lower()
+BRIDGE_DURATION_SEC = 8.0 if _IS_VEO_MODEL else 5.0
+VIDEO_RESOLUTION = "1080p" if _IS_VEO_MODEL else "768p"
 TITLE_CARD_SEC = 4.0
 END_CARD_SEC = 8.0
 AUDIO_SAMPLE_RATE = 48000
@@ -85,7 +87,9 @@ AUDIO_SAMPLE_RATE = 48000
 # Planning unit cost estimates (USD) for dry-run budgeting
 EST_COST_SCRIPT_USD = 0.03
 EST_COST_PER_IMAGE_USD = 0.035
-EST_COST_PER_BRIDGE_USD = 0.10  # 5s x $0.02/s Mischief 2
+EST_COST_PER_BRIDGE_USD = (
+    0.40 if "veo-3.1-lite" in VIDEO_MODEL.lower() else (0.80 if _IS_VEO_MODEL else 0.10)
+)
 EST_COST_PER_TTS_BEAT_USD = 0.015
 
 MOOD_PROFILES: dict[str, dict[str, Any]] = {
@@ -547,7 +551,7 @@ def generate_motion_clip(prompt: str, first_png: Path, out_mp4: Path, label: str
                 "model": VIDEO_MODEL,
                 "prompt": prompt,
                 "duration": int(BRIDGE_DURATION_SEC),
-                "resolution": "768p",
+                "resolution": VIDEO_RESOLUTION,
                 "aspect_ratio": "16:9",
                 "generate_audio": False,
                 "frame_images": [
