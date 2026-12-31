@@ -556,7 +556,7 @@ EPISODES = [
             "whyItMatters": "Seeing that the same five acorns can split into 2+3 or 4+1 builds true number sense—the foundation for mental addition and subtraction without rote memorization.",
             "talkAbout": [
                 "Pause on the two-bowl scenes and ask: 'How many are in this bowl? How many in that bowl? How many altogether?'",
-                "Point out that moving one acorn from one bowl to the other changes each group, yet the total stays five.",
+                "Point out that moving acorns from one bowl to the other changes each group, yet the total stays five.",
                 "Encourage your child to touch and count slowly on screen: one, two, three, four, five.",
             ],
             "tryTogether": "After watching, try the 5-Button Bowl Split at the kitchen table and let your child invent their own ways to split five.",
@@ -639,7 +639,7 @@ EPISODES = [
                     "Locked-off completely stationary camera with zero panning, zero zooming, and zero acorns moving or appearing. "
                     "The left wooden bowl stays at exactly four brown acorns and the right wooden bowl stays at exactly one brown acorn while gentle golden sunlight glows softly on the cream mat. No text, no speech."
                 ),
-                "narration": "What if we move one acorn over? Now there are four acorns on the left... and one acorn on the right. Four and one STILL make five!",
+                "narration": "What if we move two acorns over? Now there are four acorns on the left... and one acorn on the right. Four and one STILL make five!",
                 "pauseAfter": 2.2,
             },
             {
