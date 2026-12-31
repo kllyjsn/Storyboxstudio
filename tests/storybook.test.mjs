@@ -4596,3 +4596,143 @@ test("Movie credit packs (Option A: $9/$24/$49), Stripe webhook verification, an
     else process.env.NODE_ENV = prevNodeEnv;
   }
 });
+
+test("Editorial Inbox approves and publishes Blobs-hosted films when media hashes and scene provenance match", async () => {
+  const {
+    EDITORIAL_MEDIA_CHUNK_SIZE,
+    putEditorialVideoChunk,
+    putEditorialVideoManifest,
+    putEditorialCaptions,
+    upsertEditorialInboxItem,
+    updateEditorialInboxItem,
+  } = await import("../netlify/lib/editorial-inbox.mjs");
+
+  const records = new Map();
+  const blobs = new Map();
+  const meta = new Map();
+  const store = {
+    async get(key, opts) {
+      if (records.has(key)) return structuredClone(records.get(key));
+      if (!blobs.has(key)) return null;
+      const bytes = blobs.get(key);
+      if (opts?.type === "arrayBuffer") return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      if (opts?.type === "text") return Buffer.from(bytes).toString("utf8");
+      if (opts?.type === "json") return JSON.parse(Buffer.from(bytes).toString("utf8"));
+      return bytes;
+    },
+    async getMetadata(key) {
+      if (!blobs.has(key)) return null;
+      return { metadata: meta.get(key) || {} };
+    },
+    async set(key, value, opts) {
+      blobs.set(key, Buffer.isBuffer(value) ? value : Buffer.from(value));
+      if (opts?.metadata) meta.set(key, opts.metadata);
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async delete(key) {
+      records.delete(key);
+      blobs.delete(key);
+      meta.delete(key);
+    },
+    async list({ prefix = "" } = {}) {
+      return {
+        blobs: [...records.keys(), ...blobs.keys()]
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key })),
+      };
+    },
+  };
+
+  const sampleVideo = Buffer.from("STORYBOX_HOSTED_LEARN_MATH_MP4");
+  const sampleSrt = "1\n00:00:00,000 --> 00:00:03,000\nOne, two, three, four!\n";
+  const videoSha = createHash("sha256").update(sampleVideo).digest("hex");
+  const captionsSha = createHash("sha256").update(Buffer.from(sampleSrt, "utf8")).digest("hex");
+  const sceneHash = "c".repeat(64);
+
+  const submitted = await upsertEditorialInboxItem(
+    {
+      id: "hosted-math-film",
+      submissionId: "hosted-cut-1",
+      title: "Round, Tall & Beside",
+      ageBand: "2-3",
+      contentType: "story-film",
+      learningGoal: "Compare 4-block vs 2-block wooden cube towers accurately.",
+      qualityRubric: "Frame-audited 4 vs 2 cube blocks and 6 flat square faces.",
+      qualityScore: 98,
+      mediaIntegrity: { videoSha256: videoSha, captionsSha256: captionsSha },
+      sceneProvenance: {
+        model: "google/gemini-nano-banana-3 + google/veo-3.1-fast",
+        prompt: "Original Storybox watercolor cube blocks",
+        sourceRecord: `https://github.com/kllyjsn/Storyboxstudio/blob/main/scripts/build_learn_math_videos.py#sha256=${sceneHash}`,
+        contentHash: sceneHash,
+        license: "original-storybox",
+        generationSettings: "1920x1080, silent Veo 3.1 + English TTS",
+        rightsRecord: "Original Storybox IP",
+        containsChildPhoto: false,
+        livingArtistImitation: false,
+        thirdPartyFranchise: false,
+      },
+    },
+    { store }
+  );
+
+  // Before hosted video/captions are uploaded, approval must fail
+  await assert.rejects(
+    () =>
+      updateEditorialInboxItem(
+        "hosted-math-film",
+        {
+          revisionId: submitted.item.revisionId,
+          status: "approved",
+          trustClearances: { moderation: true, rights: true, provider: true },
+        },
+        { store }
+      ),
+    /reviewable video is required/
+  );
+
+  // Upload matching hosted video & captions into Blobs
+  await putEditorialVideoChunk("hosted-math-film", 0, sampleVideo, { store });
+  await putEditorialVideoManifest(
+    "hosted-math-film",
+    {
+      totalBytes: sampleVideo.length,
+      chunkSize: EDITORIAL_MEDIA_CHUNK_SIZE,
+      chunkCount: 1,
+      contentType: "video/mp4",
+      sha256: videoSha,
+      filename: "hosted-math-film.mp4",
+    },
+    { store }
+  );
+  await putEditorialCaptions("hosted-math-film", Buffer.from(sampleSrt, "utf8"), {
+    store,
+    expectedSha256: captionsSha,
+  });
+
+  const approved = await updateEditorialInboxItem(
+    "hosted-math-film",
+    {
+      revisionId: submitted.item.revisionId,
+      status: "approved",
+      trustClearances: { moderation: true, rights: true, provider: true },
+    },
+    { store }
+  );
+  assert.equal(approved.item.status, "approved");
+  assert.equal(approved.item.videoUrl, "/api/editorial-inbox?video=hosted-math-film");
+  assert.equal(approved.item.captionsUrl, "/api/editorial-inbox?captions=hosted-math-film");
+
+  const published = await updateEditorialInboxItem(
+    "hosted-math-film",
+    {
+      revisionId: submitted.item.revisionId,
+      status: "published",
+      trustClearances: { moderation: true, rights: true, provider: true },
+    },
+    { store }
+  );
+  assert.equal(published.item.status, "published");
+});

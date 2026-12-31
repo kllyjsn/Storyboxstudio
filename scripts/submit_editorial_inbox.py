@@ -340,6 +340,15 @@ def main() -> int:
                     "contentHash": scene_hash,
                 }
             else:
+                scene_hash = str(scene_record.get("contentHash") or "").strip().lower()
+                scene_source = str(scene_record.get("sourceRecord") or "").strip()
+                if len(scene_hash) != 64:
+                    raise ValueError(
+                        "scene provenance JSON must include a 64-character sha256 contentHash"
+                    )
+                require_content_addressed_url(
+                    scene_source, scene_hash, "Scene provenance sourceRecord"
+                )
                 scene_provenance = scene_record
         except (OSError, json.JSONDecodeError) as err:
             print(f"Error: invalid scene provenance file: {err}", file=sys.stderr)
