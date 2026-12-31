@@ -242,8 +242,8 @@ EPISODES = [
             },
         ],
         "characterAnchor": (
-            "Character continuity lock: Pippa is always a small cream lop-eared rabbit wearing a sage-green knit button cardigan "
-            "and bright yellow rain boots; Bramble is always a gentle warm cinnamon-brown bear with round ears and soft ochre scarf."
+            "Character continuity lock: Pippa is always a small cream lop-eared rabbit wearing a sage-green knit button cardigan; "
+            "Bramble is always a gentle warm cinnamon-brown bear with round ears and a soft ochre scarf."
         ),
         "sourceNotes": [
             {
@@ -579,12 +579,21 @@ def generate_scene_image(prompt: str, out_png: Path, width: int = 1920, height: 
     return out_png
 
 
-def generate_veo_clip(first_frame_png: Path, motion_prompt: str, model: str, out_mp4: Path) -> tuple[Path, float]:
+def generate_veo_clip(first_frame_png: Path, motion_prompt: str, model: str, out_mp4: Path) -> tuple[Path, float | None]:
     frame_hash = hashlib.sha256(first_frame_png.read_bytes()).hexdigest()
     sig = content_digest(model, "1080p", "8", "silent", motion_prompt, frame_hash)
     hash_path = out_mp4.with_suffix(".sha256")
+    cost_path = out_mp4.with_suffix(".cost.json")
     if out_mp4.exists() and out_mp4.stat().st_size > 100000 and hash_path.exists() and hash_path.read_text().strip() == sig:
-        return out_mp4, 0.0
+        cached_cost: float | None = None
+        if cost_path.exists():
+            try:
+                raw_cost = json.loads(cost_path.read_text(encoding="utf-8")).get("costUsd")
+                if isinstance(raw_cost, (int, float)):
+                    cached_cost = float(raw_cost)
+            except Exception:
+                cached_cost = None
+        return out_mp4, cached_cost
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
 
     # Encode first frame as compact JPEG data URL for OpenRouter Veo
@@ -633,7 +642,7 @@ def generate_veo_clip(first_frame_png: Path, motion_prompt: str, model: str, out
 
     deadline = time.time() + 600
     video_url = ""
-    clip_cost_usd = 0.0
+    clip_cost_usd: float | None = None
     while time.time() < deadline:
         time.sleep(6)
         st = http_json(polling_url, payload=None, method="GET", timeout=60)
@@ -642,10 +651,9 @@ def generate_veo_clip(first_frame_png: Path, motion_prompt: str, model: str, out
             urls = st.get("unsigned_urls") or []
             if urls and isinstance(urls[0], str):
                 video_url = urls[0]
-                try:
-                    clip_cost_usd = float((st.get("usage") or {}).get("cost") or 0.0)
-                except Exception:
-                    clip_cost_usd = 0.0
+                raw_cost = (st.get("usage") or {}).get("cost")
+                if isinstance(raw_cost, (int, float)):
+                    clip_cost_usd = float(raw_cost)
                 break
             raise RuntimeError(f"Completed Veo job had no unsigned_urls: {st}")
         if status in ("failed", "cancelled", "error"):
@@ -678,6 +686,7 @@ def generate_veo_clip(first_frame_png: Path, motion_prompt: str, model: str, out
     raw_mp4.unlink(missing_ok=True)
     job_cache.unlink(missing_ok=True)
     hash_path.write_text(sig, encoding="utf-8")
+    cost_path.write_text(json.dumps({"sig": sig, "model": model, "costUsd": clip_cost_usd}), encoding="utf-8")
     return out_mp4, clip_cost_usd
 
 
@@ -796,7 +805,7 @@ def build_episode(ep: dict) -> dict:
     print(f"[{ep_id}] All 6 images & 6 English narration tracks ready.", flush=True)
 
     # 2. Generate all 6 Veo 3.1 1080p silent clips in parallel (Fast for scene 1, Lite for scenes 2-6)
-    veo_cost_usd = 0.0
+    clip_costs: list[float | None] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         vid_futs = [
             pool.submit(
@@ -810,7 +819,12 @@ def build_episode(ep: dict) -> dict:
         ]
         for fut in vid_futs:
             _, clip_cost = fut.result()
-            veo_cost_usd += clip_cost
+            clip_costs.append(clip_cost)
+    veo_cost_usd: float | None = (
+        round(sum(c for c in clip_costs if c is not None), 4)
+        if clip_costs and all(c is not None for c in clip_costs)
+        else None
+    )
     print(f"[{ep_id}] All 6 Veo 3.1 1080p clips ready.", flush=True)
 
     # 3. Build timed scene segments (each scene matches max(8.0, narration + pause + 0.6))
@@ -934,7 +948,8 @@ def build_episode(ep: dict) -> dict:
         "runtimeLabel": runtime_label,
         "durationSeconds": round(total_dur, 1),
         "elapsedSeconds": elapsed_sec,
-        "measuredVeoCostUsd": round(veo_cost_usd, 4),
+        "measuredVeoCostUsd": veo_cost_usd,
+        "measuredVeoCostStatus": "measured" if veo_cost_usd is not None else "unknown",
         "transcript": " ".join(transcript_parts),
         "finalVideo": str(final_mp4),
         "captionsFile": str(srt_path),
