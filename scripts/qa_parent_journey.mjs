@@ -223,6 +223,79 @@ async function createQaLearnStore() {
 async function startLocalServer() {
   const recordedMetrics = [];
   const qaLearnStore = await createQaLearnStore();
+  let qaAdminMode = false;
+  const editorialPatchLog = [];
+  const sampleSha = "a".repeat(64);
+  const qaEditorialItems = [
+    {
+      id: "qa-learn-ready",
+      revisionId: "rev-ready-1",
+      title: "Sink or Float QA",
+      contentType: "science-film",
+      ageBand: "2-3",
+      learningGoal: "Predict what floats and what sinks.",
+      qualityRubric: "18/18 frames audited.",
+      topic: "science",
+      transcript: "Does the wooden boat float on top? Yes!",
+      parentGuide: {
+        whyItMatters: "Hands-on prediction builds curiosity.",
+        talkAbout: ["What floated?"],
+        tryTogether: "Test a leaf in a bowl of water.",
+      },
+      offlineCompanion: {
+        title: "Bowl Lab",
+        activity: "Drop four safe household items into a bowl of water.",
+        materials: ["Bowl", "Water", "Spoon", "Leaf"],
+        prompts: ["Which sank?"],
+        drawingPrompt: "Draw a floating leaf.",
+      },
+      standardsAlignments: [
+        { frameworkId: "head-start-elof", code: "IT-C 1", description: "Explores objects." },
+      ],
+      sourceNotes: [
+        {
+          title: "Storybox Original",
+          organization: "Storybox Studio",
+          url: "https://storybox-studio.netlify.app/",
+        },
+      ],
+      videoUrl: "/api/editorial-inbox?video=qa-learn-ready",
+      captionsUrl: "/api/editorial-inbox?captions=qa-learn-ready",
+      mediaIntegrity: { videoSha256: sampleSha, captionsSha256: sampleSha, deliverableSha256: "" },
+      sceneProvenance: {
+        contentHash: sampleSha,
+        sourceRecord: `https://github.com/kllyjsn/Storyboxstudio/blob/main/scripts/build_learn_science_videos.py#qa-${sampleSha.slice(0, 16)}`,
+      },
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: null,
+      status: "inbox",
+    },
+    {
+      id: "qa-non-learn",
+      revisionId: "rev-nonlearn-1",
+      title: "Draft Without Learn Guide",
+      contentType: "science-film",
+      ageBand: "2-3",
+      learningGoal: "Draft learning goal.",
+      qualityRubric: "Draft rubric.",
+      topic: "",
+      transcript: "",
+      parentGuide: null,
+      offlineCompanion: null,
+      standardsAlignments: [],
+      sourceNotes: [],
+      videoUrl: "/api/editorial-inbox?video=qa-non-learn",
+      captionsUrl: "/api/editorial-inbox?captions=qa-non-learn",
+      mediaIntegrity: { videoSha256: sampleSha, captionsSha256: sampleSha, deliverableSha256: "" },
+      sceneProvenance: {
+        contentHash: sampleSha,
+        sourceRecord: `https://github.com/kllyjsn/Storyboxstudio/blob/main/scripts/build_learn_science_videos.py#qa2-${sampleSha.slice(0, 16)}`,
+      },
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: null,
+      status: "inbox",
+    },
+  ];
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
     const sendJson = (status, data) => {
@@ -233,7 +306,9 @@ async function startLocalServer() {
     if (url.pathname === "/api/config") {
       return sendJson(200, {
         demoMode: false,
-        authEnabled: false,
+        voices: [{ id: "Kore", description: "Warm and reassuring" }],
+        accountEnabled: qaAdminMode,
+        authEnabled: qaAdminMode,
         audioEnabled: false,
         illustrationsEnabled: false,
         movieEnabled: false,
@@ -241,7 +316,45 @@ async function startLocalServer() {
       });
     }
     if (url.pathname === "/api/account") {
-      return sendJson(200, { authenticated: false, authEnabled: false });
+      return sendJson(
+        200,
+        qaAdminMode
+          ? {
+              authenticated: true,
+              authEnabled: true,
+              youtubeFactoryAdmin: true,
+              user: { id: "qa-admin", email: "kllyjsn@gmail.com", firstName: "Jason" },
+            }
+          : { authenticated: false, authEnabled: false }
+      );
+    }
+    if ((url.pathname === "/api/stories" || url.pathname === "/api/library") && req.method === "GET") {
+      return sendJson(200, { stories: [] });
+    }
+    if (url.pathname === "/api/youtube-factory" && req.method === "GET") {
+      return sendJson(200, { episodes: [] });
+    }
+    if (url.pathname === "/api/editorial-inbox" && req.method === "GET") {
+      return sendJson(200, {
+        items: qaEditorialItems,
+        counts: { all: qaEditorialItems.length, inbox: qaEditorialItems.length, approved: 0, revisions: 0, published: 0, archived: 0 },
+      });
+    }
+    if (url.pathname === "/api/editorial-inbox" && req.method === "PATCH") {
+      const chunks = [];
+      for await (const chunk of req) chunks.push(chunk);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8") || "{}");
+      editorialPatchLog.push(body);
+      const target = qaEditorialItems.find((item) => item.id === body.id);
+      if (target) {
+        target.status = body.status || target.status;
+        if (body.qualityReview) target.qualityReview = { ...body.qualityReview, passed: true };
+      }
+      return sendJson(200, {
+        item: target,
+        items: qaEditorialItems,
+        counts: { all: qaEditorialItems.length, inbox: 1, approved: 0, revisions: 0, published: 1, archived: 0 },
+      });
     }
     if (url.pathname === "/api/generate-story" && req.method === "POST") {
       return sendJson(200, createSyntheticStory());
@@ -302,6 +415,12 @@ async function startLocalServer() {
         server,
         baseUrl: `http://127.0.0.1:${addr.port}`,
         recordedMetrics,
+        setAdminMode(val) {
+          qaAdminMode = Boolean(val);
+        },
+        getEditorialPatchLog() {
+          return editorialPatchLog;
+        },
       });
     });
   });
@@ -889,14 +1008,115 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
   }
 }
 
+async function runEditorialInboxQa(cdp, baseUrl, getEditorialPatchLog) {
+  console.log("\nRunning Admin Editorial Inbox one-click Approve & publish QA...");
+  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
+  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  try {
+    await cdp.send("Page.enable", {}, sessionId);
+    await cdp.send("Runtime.enable", {}, sessionId);
+    await cdp.send(
+      "Emulation.setDeviceMetricsOverride",
+      { width: 1280, height: 900, deviceScaleFactor: 1, mobile: false },
+      sessionId
+    );
+    await cdp.send("Page.navigate", { url: `${baseUrl}/` }, sessionId);
+    await evalInPage(
+      cdp,
+      sessionId,
+      `new Promise((resolve) => {
+        if (document.readyState === "complete" && location.protocol === "http:") return resolve(true);
+        const timer = setInterval(() => {
+          if (document.readyState === "complete" && location.protocol === "http:") {
+            clearInterval(timer);
+            resolve(true);
+          }
+        }, 50);
+      })`
+    );
+    const check = await evalInPage(
+      cdp,
+      sessionId,
+      `(async () => {
+        for (let i = 0; i < 60; i++) {
+          const btn = document.querySelector('[data-view-link="factory"]');
+          if (btn && !btn.classList.contains("hidden")) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        document.querySelector('[data-view-link="factory"]')?.click();
+        for (let i = 0; i < 60; i++) {
+          if (document.querySelector('[data-editorial-id="qa-learn-ready"]')) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const readyCard = document.querySelector('[data-editorial-id="qa-learn-ready"]');
+        const nonLearnCard = document.querySelector('[data-editorial-id="qa-non-learn"]');
+        if (!readyCard || !nonLearnCard) {
+          return {
+            ok: false,
+            reason:
+              "cards missing (navHidden=" +
+              document.querySelector('[data-view-link="factory"]')?.classList.contains("hidden") +
+              ", status=" +
+              (document.querySelector("#editorial-inbox-status")?.textContent || "") +
+              ")",
+          };
+        }
+        const nonLearnBtn = nonLearnCard.querySelector('[data-editorial-action="approved"]');
+        const nonLearnPublishBtn = nonLearnCard.querySelector('[data-editorial-action="published"]');
+        const readyBtn = readyCard.querySelector('[data-editorial-action="published"]');
+        if (!nonLearnBtn || nonLearnPublishBtn || !readyBtn) {
+          return { ok: false, reason: "button gating mismatch" };
+        }
+        // Clicking Approve & publish without rubric scores must block and open the rubric drawer
+        readyBtn.click();
+        await new Promise((r) => setTimeout(r, 100));
+        const blockedStatus = readyCard.querySelector(".editorial-item-status")?.textContent || "";
+        const studioOpenAfterBlock = Boolean(readyCard.querySelector(".editorial-learn-studio")?.open);
+        // Score all 7 rubric fields (5/5) and click Approve & publish in one click
+        readyCard.querySelectorAll("[data-learn-score]").forEach((sel) => {
+          sel.value = "5";
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        readyBtn.click();
+        await new Promise((r) => setTimeout(r, 250));
+        return {
+          ok: true,
+          nonLearnLabel: nonLearnBtn.textContent.trim(),
+          readyLabel: readyBtn.textContent.trim(),
+          blockedStatus,
+          studioOpenAfterBlock,
+        };
+      })()`
+    );
+    const patches = getEditorialPatchLog();
+    assertCheck(
+      check.ok &&
+        check.nonLearnLabel === "Approve" &&
+        check.readyLabel === "Approve & publish" &&
+        check.blockedStatus.includes("Score the 7-part Storybox quality rubric") &&
+        check.studioOpenAfterBlock &&
+        patches.length === 1 &&
+        patches[0].id === "qa-learn-ready" &&
+        patches[0].status === "published" &&
+        patches[0].qualityReview?.scores?.accuracy === 5,
+      "Editorial Inbox gates incomplete items to Approve, blocks unreviewed Learn publishing, and publishes scored Learn items in one click",
+      `reason=${check.reason || "none"}, nonLearn=${check.nonLearnLabel}, ready=${check.readyLabel}, studioOpened=${check.studioOpenAfterBlock}, patches=${patches.length}`
+    );
+  } finally {
+    await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+  }
+}
+
 async function main() {
   const chromeBin = findChromeBinary();
-  const { server, baseUrl } = await startLocalServer();
+  const { server, baseUrl, setAdminMode, getEditorialPatchLog } = await startLocalServer();
   const { proc, wsUrl, userDataDir } = await launchHeadlessChrome(chromeBin);
   const cdp = await CdpClient.connect(wsUrl);
   try {
     await runParentJourneyAtViewport(cdp, baseUrl, { width: 1280, height: 900 });
     await runParentJourneyAtViewport(cdp, baseUrl, { width: 390, height: 844 });
+    setAdminMode(true);
+    await runEditorialInboxQa(cdp, baseUrl, getEditorialPatchLog);
     console.log("\nALL PARENT GOLDEN-PATH QA CHECKS PASSED.");
   } finally {
     cdp.close();
