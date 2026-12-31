@@ -199,7 +199,8 @@ EPISODES = [
             "sturdy leaves, and a blooming golden flower. Designed for ages 4–5 to build early life-science observation."
         ),
         "learningGoal": (
-            "Sequence the basic life cycle of a flowering plant (seed, roots, sprout, leafy stem, flower) and identify what plants need to grow (water, soil, and sunlight)."
+            "Sequence the basic life cycle of a flowering plant (seed, roots, sprout, leafy stem, flower) "
+            "and identify what plants need to sprout and grow (water, warmth, sunlight, and soil for nutrients and sturdy roots)."
         ),
         "qualityRubric": (
             "Frame-audited start/mid/end of every scene: 1 intact seed in soil in Scene 2, pale roots growing downward + green sprout upward in Scene 3, "
@@ -236,7 +237,7 @@ EPISODES = [
             "activity": (
                 "Tuck a damp folded paper towel inside a clear glass jar and press 2 dry pinto or lima beans gently between the glass "
                 "and the damp towel so you can see them clearly. Place the jar on a bright windowsill, keep the towel damp each day, "
-                "and draw what you notice on Day 1, Day 3, and Day 6 as roots grow down and green sprouts reach up."
+                "and draw what you notice on Day 1, Day 3, and Day 6 as roots grow down and green sprouts reach up with just water and warmth—then move the leafy sprouts into a pot of soil for nutrients and sturdy roots."
             ),
             "materials": ["1 clear glass jar", "2 damp paper towels", "2 dry beans (pinto, lima, or sunflower seeds)", "Paper and crayons for a growth journal"],
             "prompts": [
