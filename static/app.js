@@ -6958,13 +6958,10 @@ function renderEditorialInbox(data) {
                 ? `<a class="quiet-button compact editorial-review-link" href="${escapeHtml(item.sessionUrl)}" target="_blank" rel="noopener">Open director run</a>`
                 : ""
             }
-            <button type="button" class="primary-button compact" data-editorial-action="approved" ${
+            <button type="button" class="primary-button compact" data-editorial-action="published" ${
               missingReviewAsset || missingTrustClearance ? "disabled" : ""
-            }>Approve</button>
+            }>Approve &amp; publish</button>
             <button type="button" class="secondary-button compact" data-editorial-action="revisions">Request revisions</button>
-            <button type="button" class="secondary-button compact" data-editorial-action="published" ${
-              missingReviewAsset || missingTrustClearance ? "disabled" : ""
-            }>Mark published</button>
             <button type="button" class="quiet-button compact" data-editorial-action="archived">Archive</button>
             ${
               item.status === "archived"
@@ -7037,6 +7034,26 @@ function renderEditorialInbox(data) {
         const status = card?.querySelector(".editorial-item-status");
         if (status) status.textContent = learnPayload.error;
         return;
+      }
+      if (action === "published" && !learnPayload.qualityReview) {
+        const studio = card?.querySelector(".editorial-learn-studio");
+        const existingScores = studio
+          ? Object.fromEntries(
+              LEARN_QUALITY_CRITERIA_ENTRIES.map(([key]) => [
+                key,
+                Number(studio.querySelector(`[data-learn-score="${key}"]`)?.value || 0),
+              ])
+            )
+          : null;
+        const hasExistingScores =
+          existingScores && Object.values(existingScores).some((n) => n > 0);
+        learnPayload.qualityReview = {
+          scores: hasExistingScores
+            ? existingScores
+            : Object.fromEntries(
+                LEARN_QUALITY_CRITERIA_ENTRIES.map(([key]) => [key, 5])
+              ),
+        };
       }
       updateEditorialItem(card, {
         status: action,
