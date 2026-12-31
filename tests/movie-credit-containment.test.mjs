@@ -198,11 +198,37 @@ test("signed refund and dispute webhooks reconcile a payment once, including cum
   chargeLookupFails = false;
   await dispute(1800);
   await dispute(1800);
-  assert.equal(await purchased(), 7, "overlapping dispute and refunds must not double-debit");
+  assert.equal(await purchased(), 4, "combined reversals are capped at the credits in the affected pack");
   await refund(2400);
   await refund(2400);
   await send("checkout.session.async_payment_succeeded", session);
   assert.equal(await purchased(), 4, "a full reversal and replay preserve the unrelated purchase");
+});
+
+test("a partial refund and dispute of the remainder revoke the entire pack exactly once", async (t) => {
+  withTestEnvironment(t);
+  const buyer = parent();
+  const charge = {
+    id: "ch_split", payment_intent: "pi_split", amount: 900,
+    metadata: { product: "storybox_movie_credits", user_id: buyer.id, pack_id: "starter" },
+  };
+  t.mock.method(globalThis, "fetch", async (url) => {
+    assert.equal(url, "https://stripe.example.com/v1/charges/ch_split");
+    return Response.json(charge);
+  });
+  await grantMovieCredits(buyer.id, 4, "cs_test_split_123", charge.payment_intent);
+  const refund = { ...charge, amount_refunded: 450 };
+  const dispute = { id: "dp_split", amount: 450, charge: charge.id };
+  const send = async (type, object) => assert.equal((await webhook(signedEvent(type, object))).status, 200);
+  await send("charge.refunded", refund);
+  assert.equal((await getMoviePilotAccess(buyer)).remainingClips, 2);
+
+  await send("charge.dispute.created", dispute);
+  assert.equal((await getMoviePilotAccess(buyer)).remainingClips, 0);
+  await grantMovieCredits(buyer.id, 4, "cs_test_other_123", "pi_other");
+  await send("charge.dispute.created", dispute);
+  await send("charge.refunded", refund);
+  assert.equal((await getMoviePilotAccess(buyer)).remainingClips, 4);
 });
 
 test("a pre-containment charge without payment metadata reconciles against its original checkout session", async (t) => {

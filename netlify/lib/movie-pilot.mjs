@@ -248,19 +248,30 @@ export async function grantMovieCredits(userId, credits, sessionId, paymentInten
   );
 }
 
-export async function reverseMovieCredits({ userId, paymentIntentId, sessionId, credits }) {
-  if (!userId || !paymentIntentId || !Number.isSafeInteger(credits) || credits <= 0) {
+export async function reverseMovieCredits({ userId, paymentIntentId, sessionId, kind, packCredits, credits }) {
+  const counter = kind === "refund" ? "refundedCredits" : kind === "dispute" ? "disputedCredits" : null;
+  if (!userId || !paymentIntentId || !counter || !Number.isSafeInteger(packCredits) ||
+      !Number.isSafeInteger(credits) || credits <= 0 || credits > packCredits) {
     throw new Error("Invalid movie credit reversal.");
   }
   return mutateUserUsageAtomically(
     userId,
     (record) => {
       const previous = record.creditReversals.find((item) => item.paymentIntentId === paymentIntentId);
-      if ((previous?.credits || 0) >= credits) return { write: false };
+      if ((previous?.[counter] || 0) >= credits) return { write: false };
 
+      const next = {
+        paymentIntentId,
+        refundedCredits: previous?.refundedCredits || 0,
+        disputedCredits: previous?.disputedCredits || 0,
+        [counter]: credits,
+      };
+      const alreadyReversed = previous?.credits || 0;
+      // Older records contain only the total; don't debit it again while rebuilding the counters.
+      next.credits = Math.max(alreadyReversed, Math.min(packCredits, next.refundedCredits + next.disputedCredits));
       const granted = record.grantedPaymentIntentIds.includes(paymentIntentId) ||
         (sessionId && record.grantedSessionIds.includes(sessionId));
-      const debit = granted ? credits - (previous?.credits || 0) : 0;
+      const debit = granted ? next.credits - alreadyReversed : 0;
       const purchasedCredits = Math.max(0, record.purchasedCredits - debit);
       return {
         write: true,
@@ -270,7 +281,7 @@ export async function reverseMovieCredits({ userId, paymentIntentId, sessionId, 
           usedPurchasedCredits: Math.min(record.usedPurchasedCredits, purchasedCredits),
           creditReversals: [
             ...record.creditReversals.filter((item) => item.paymentIntentId !== paymentIntentId),
-            { paymentIntentId, credits },
+            next,
           ],
         },
       };

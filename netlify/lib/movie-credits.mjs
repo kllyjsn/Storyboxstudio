@@ -267,6 +267,8 @@ export async function extractCreditReversal(eventType, object) {
     userId,
     paymentIntentId,
     sessionId,
+    kind: isRefund ? "refund" : "dispute",
+    packCredits: pack.credits,
     credits: Math.min(pack.credits, Math.ceil((amount / chargeAmount) * pack.credits)),
   };
 }
