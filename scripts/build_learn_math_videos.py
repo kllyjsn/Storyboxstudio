@@ -726,7 +726,8 @@ EPISODES = [
             "title": "Block & Paperclip Measuring Hunt",
             "activity": (
                 "Choose 6 identical blocks or large paperclips as your measuring units. Line up a kitchen spoon and a child's shoe on a sheet of paper, "
-                "predict which is longer, then lay the identical units end-to-end with zero gaps to count how many units long each item is."
+                "predict which is longer, then lay the identical units end-to-end with zero gaps to count about how many whole units long each item is "
+                "(saying 'a little more than' or rounding to the nearest whole unit if an edge lands in between)."
             ),
             "materials": ["6 identical blocks or large paperclips", "1 wooden spoon", "1 child's shoe", "1 sheet of paper and pencil"],
             "prompts": [
