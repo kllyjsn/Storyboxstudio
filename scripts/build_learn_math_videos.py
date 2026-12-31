@@ -519,7 +519,7 @@ EPISODES = [
         "synopsis": (
             "On a golden autumn meadow mat, Pippa the rabbit and Bramble the bear count five glossy oak acorns "
             "and split them between two wooden bowls to discover number bonds of five (2 + 3 = 5 and 4 + 1 = 5). "
-            "Designed for ages 3–5 to build fluent counting, subitizing, and early addition thinking."
+            "Designed for ages 4–5 to build fluent counting, subitizing, and early addition thinking."
         ),
         "learningGoal": (
             "Count accurately to five and decompose five into different equal-sum pairs (2 and 3; 4 and 1) using concrete objects."
@@ -842,7 +842,7 @@ EPISODES = [
         "hook": "Discover what makes two shares truly equal halves—and why two equal halves always make one whole—at Pippa & Bramble's picnic.",
         "synopsis": (
             "At a sunny meadow picnic table, Pippa the rabbit and Bramble the bear share a round golden berry tart "
-            "and a rectangular baked oat bar. Children ages 5–7 compare unequal pieces against two equal halves "
+            "and a rectangular baked oat bar. Children ages 6–7 compare unequal pieces against two equal halves "
             "on both circles and rectangles, building concrete fraction intuition (two equal halves make one whole)."
         ),
         "learningGoal": (
