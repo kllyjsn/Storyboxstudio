@@ -4646,7 +4646,7 @@ test("Editorial Inbox approves and publishes Blobs-hosted films when media hashe
   };
 
   const sampleVideo = Buffer.from("STORYBOX_HOSTED_LEARN_MATH_MP4");
-  const sampleSrt = "1\n00:00:00,000 --> 00:00:03,000\nOne, two, three, four!\n";
+  const sampleSrt = "1\n00:00:00,000 --> 00:00:03,000\nOne, two, three, four wooden cubes! And one, two wooden cubes!\n";
   const videoSha = createHash("sha256").update(sampleVideo).digest("hex");
   const captionsSha = createHash("sha256").update(Buffer.from(sampleSrt, "utf8")).digest("hex");
   const sceneHash = "c".repeat(64);
