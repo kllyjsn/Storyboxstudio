@@ -4658,9 +4658,40 @@ test("Editorial Inbox approves and publishes Blobs-hosted films when media hashe
       title: "Round, Tall & Beside",
       ageBand: "2-3",
       contentType: "story-film",
+      topic: "math",
       learningGoal: "Compare 4-block vs 2-block wooden cube towers accurately.",
       qualityRubric: "Frame-audited 4 vs 2 cube blocks and 6 flat square faces.",
       qualityScore: 98,
+      transcript: "One, two, three, four wooden cubes! And one, two wooden cubes!",
+      parentGuide: {
+        whyItMatters: "Hands-on block comparisons build early number sense and 3D geometry.",
+        talkAbout: ["Count each wooden cube together slowly."],
+        tryTogether: "Build a 4-block tower beside a 2-block tower.",
+      },
+      offlineCompanion: {
+        title: "Household Shape & Spatial Hunt",
+        activity: "Sort 3 round items and 6 wooden cubes or small boxes into a 4-block and 2-block tower.",
+        materials: ["1 laundry basket", "3 round items", "6 cube or box items"],
+        prompts: ["Which tower is taller?"],
+        drawingPrompt: "Draw a 4-block tower beside a 2-block tower.",
+      },
+      standardsAlignments: [
+        {
+          frameworkId: "head-start-elof",
+          frameworkName: "Head Start ELOF",
+          code: "P-MATH 9-10",
+          description: "Identifies shapes, sorts objects, and compares height.",
+          sourceUrl: "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
+        },
+      ],
+      sourceNotes: [
+        {
+          title: "Lehrplan 21 Mathematics",
+          organization: "D-EDK",
+          url: "https://www.lehrplan21.ch/fachbereiche",
+          note: "Early shape sorting and spatial reasoning reference.",
+        },
+      ],
       mediaIntegrity: { videoSha256: videoSha, captionsSha256: captionsSha },
       sceneProvenance: {
         model: "google/gemini-nano-banana-3 + google/veo-3.1-fast",
@@ -4725,14 +4756,50 @@ test("Editorial Inbox approves and publishes Blobs-hosted films when media hashe
   assert.equal(approved.item.videoUrl, "/api/editorial-inbox?video=hosted-math-film");
   assert.equal(approved.item.captionsUrl, "/api/editorial-inbox?captions=hosted-math-film");
 
+  const passingScores = {
+    accuracy: 5,
+    developmentalFit: 5,
+    learningDesign: 5,
+    craft: 5,
+    safety: 5,
+    accessibility: 5,
+    culturalCare: 5,
+  };
   const published = await updateEditorialInboxItem(
     "hosted-math-film",
     {
       revisionId: submitted.item.revisionId,
       status: "published",
       trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: { scores: passingScores },
     },
     { store }
   );
   assert.equal(published.item.status, "published");
+
+  // Verify families can discover and play the published hosted film via /api/learn
+  const { handleLearnRequest } = await import("../netlify/functions/learn.mjs");
+  const catalogRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn"),
+    { store }
+  );
+  assert.equal(catalogRes.status, 200);
+  const catalogJson = await catalogRes.json();
+  assert.equal(catalogJson.items.length, 1);
+  assert.equal(catalogJson.items[0].videoUrl, "/api/learn?video=hosted-math-film");
+  assert.equal(catalogJson.items[0].captionsUrl, "/api/learn?captions=hosted-math-film");
+
+  const videoRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?video=hosted-math-film"),
+    { store }
+  );
+  assert.equal(videoRes.status, 200);
+  assert.equal(Buffer.from(await videoRes.arrayBuffer()).toString("utf8"), sampleVideo.toString("utf8"));
+
+  const captionsRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?captions=hosted-math-film"),
+    { store }
+  );
+  assert.equal(captionsRes.status, 200);
+  assert.match(await captionsRes.text(), /^WEBVTT\n/);
 });
