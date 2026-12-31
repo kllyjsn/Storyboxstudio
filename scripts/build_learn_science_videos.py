@@ -239,7 +239,13 @@ EPISODES = [
                 "and the damp towel so you can see them clearly. Place the jar on a bright windowsill, keep the towel damp each day, "
                 "and draw what you notice on Day 1, Day 3, and Day 6 as roots grow down and green sprouts reach up with just water and warmth—then move the leafy sprouts into a pot of soil for nutrients and sturdy roots."
             ),
-            "materials": ["1 clear glass jar", "2 damp paper towels", "2 dry beans (pinto, lima, or sunflower seeds)", "Paper and crayons for a growth journal"],
+            "materials": [
+                "1 clear glass jar",
+                "2 damp paper towels",
+                "2 dry beans (pinto, lima, or sunflower seeds)",
+                "1 small flower pot with potting soil (for transplanting once leaves appear)",
+                "Paper and crayons for a growth journal",
+            ],
             "prompts": [
                 "Which part peeked out of our seed first—the tiny pale root going down, or the green sprout going up?",
                 "What does our seed need every day to stay happy and growing?",
