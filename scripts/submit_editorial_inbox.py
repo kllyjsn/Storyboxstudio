@@ -352,7 +352,8 @@ def main() -> int:
                 missing_fields = [
                     key
                     for key in required_fields
-                    if not str(scene_record.get(key) or "").strip()
+                    if not isinstance(scene_record.get(key), str)
+                    or not scene_record.get(key).strip()
                 ]
                 if missing_fields:
                     raise ValueError(
