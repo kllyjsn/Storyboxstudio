@@ -11,3 +11,4 @@ data/*
 !data/editorial-inbox/
 !data/editorial-inbox/**
 factory/output/
+factory/learn-math/

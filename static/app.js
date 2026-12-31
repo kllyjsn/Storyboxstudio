@@ -7811,7 +7811,12 @@ function openLearnDetailModal(item, openerEl = null) {
   let captionsIsVtt = false;
   if (captionsUrl) {
     try {
-      captionsIsVtt = new URL(captionsUrl).pathname.toLowerCase().endsWith(".vtt");
+      const parsedCap = new URL(captionsUrl);
+      captionsIsVtt =
+        parsedCap.pathname.toLowerCase().endsWith(".vtt") ||
+        (parsedCap.origin === window.location.origin &&
+          parsedCap.pathname === "/api/learn" &&
+          parsedCap.searchParams.has("captions"));
     } catch {
       captionsIsVtt = false;
     }

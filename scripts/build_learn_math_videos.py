@@ -1,0 +1,909 @@
+#!/usr/bin/env python3
+"""Produce the first 3 Storybox Learn Math videos (0-12m, 1-2, 2-3) at 1080p Veo 3.1 quality.
+
+Optimizes for cost, speed, and quality:
+- Cost: Veo 3.1 Fast (1080p/8s silent) for Scene 1 hero hook + Veo 3.1 Lite (1080p/8s silent) for Scenes 2-6 (~$2.80/video).
+- Speed: Concurrent image generation, concurrent Veo video polling, concurrent TTS, with SHA-256 disk caching.
+- Quality: Consistent watercolor storybook style, forward-only 1080p animation, clean English narration,
+  warm acoustic music bed (-14 LUFS), interactive developmental pauses, WebVTT captions, and offline companions.
+"""
+
+from __future__ import annotations
+
+import base64
+import concurrent.futures
+import hashlib
+import json
+import math
+import os
+import struct
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.request
+import wave
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+OUT_ROOT = ROOT / "factory" / "learn-math"
+
+OR_BASE = "https://openrouter.ai/api/v1"
+IMAGE_MODEL = os.environ.get("STORYBOX_LEARN_IMAGE_MODEL", "google/gemini-nano-banana-3")
+TTS_MODEL = os.environ.get("STORYBOX_LEARN_TTS_MODEL", "google/gemini-3.8-flash-lite-tts")
+HERO_VIDEO_MODEL = os.environ.get("STORYBOX_LEARN_HERO_VIDEO_MODEL", "google/veo-3.1-fast")
+SCENE_VIDEO_MODEL = os.environ.get("STORYBOX_LEARN_SCENE_VIDEO_MODEL", "google/veo-3.1-lite")
+SAMPLE_RATE = 48000
+
+WATERCOLOR_STYLE = (
+    "Hand-painted classic children's picture-book gouache and watercolor illustration on warm cream cotton paper, "
+    "soft natural morning light, rounded friendly shapes, tactile visible brushstrokes, gentle calm color palette, "
+    "wide 16:9 composition, strictly no text, no letters, no numbers, no watermarks, no borders."
+)
+
+EPISODES = [
+    {
+        "id": "learn-math-01-rhythm-patterns",
+        "title": "Tap, Tap, Glow! — Rhythm, Contrast & First Patterns",
+        "seriesTitle": "Storybox Learn: First Math",
+        "ageBand": "0-12m",
+        "topic": "math",
+        "contentType": "story-film",
+        "hook": "Gentle repeating patterns, high-contrast watercolor shapes, and warm parent-baby turn-taking.",
+        "synopsis": (
+            "Designed for babies from birth to 12 months and their caregivers to watch together slowly. "
+            "A glowing golden moon, deep indigo star, and warm terracotta drum introduce soft ABAB patterns "
+            "(tap-tap-glow, round-round-tall) with unhurried pauses for clapping, smiling, and turn-taking."
+        ),
+        "learningGoal": (
+            "Introduce visual contrast, steady auditory pulse, and simple repeating ABAB patterns "
+            "through calm parent-and-baby co-viewing."
+        ),
+        "qualityRubric": (
+            "Birth-to-12m developmental pacing; high-contrast warm shapes; zero frantic cuts; "
+            "clean English narration with turn-taking pauses; screen-free caregiver companion."
+        ),
+        "voice": "Kore",
+        "voiceInstructions": (
+            "Speak in warm, soothing, crystal-clear American English like a loving parent talking softly to a baby. "
+            "Slow, musical, gentle cadence with clear pronunciation and zero language switching."
+        ),
+        "musicRootHz": 261.63,  # C4 warm lullaby
+        "standardsAlignments": [
+            {
+                "frameworkId": "ma-infant-toddler",
+                "frameworkName": "Massachusetts Early Learning Guidelines for Infants and Toddlers",
+                "code": "Cognitive: Patterns & Rhythm",
+                "description": "Attends to high-contrast objects, repeating sounds, and predictable caregiver turn-taking.",
+                "sourceUrl": "https://www.mass.gov/info-details/massachusetts-early-learning-guidelines-for-infants-and-toddlers",
+            },
+            {
+                "frameworkId": "head-start-elof",
+                "frameworkName": "Head Start Early Learning Outcomes Framework: Ages Birth to Five",
+                "code": "IT-C 8",
+                "description": "Shows interest in repeating visual and auditory sequences during shared sensory play.",
+                "sourceUrl": "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
+            },
+        ],
+        "parentGuide": {
+            "summary": "Watch slowly together with baby in your lap. Tap baby's palm or sway gently on each 'tap, tap, glow' beat.",
+            "discussionPrompts": [
+                "Tap baby's foot or palm twice on 'tap, tap' and pause with a big smile on 'glow.'",
+                "Point to the bright golden circle and deep indigo star and name them softly.",
+                "Wait quietly during each pause so baby has time to kick, coo, or look back at you.",
+            ],
+            "ageNotes": "Best enjoyed in short 1-minute co-viewing moments when baby is calm and alert.",
+            "offlineBridge": "Try the Kitchen Rhythm & Contrast Cards game on the floor mat right after watching.",
+        },
+        "offlineCompanion": {
+            "title": "Kitchen Rhythm & Contrast Cards",
+            "durationLabel": "5–10 minutes · Screen-free",
+            "materials": ["1 wooden spoon", "1 soft scarf", "2 sheets of paper + dark marker"],
+            "steps": [
+                "Draw one big bold circle on one page and one bold star on the other.",
+                "Hold the circle 10 inches from baby's eyes and slowly glide it left to right.",
+                "Tap the wooden spoon twice on the floor (tap, tap) and wave the scarf gently (whoosh!).",
+                "Repeat tap-tap-whoosh three times, then pause and wait for baby's smile or wiggle.",
+            ],
+            "mathConnection": "Builds early temporal pattern recognition (ABAB rhythm) and visual tracking.",
+            "safetyNote": "Always supervise baby with household objects; keep small items out of reach.",
+        },
+        "scenes": [
+            {
+                "imagePrompt": (
+                    "A bold, glowing warm golden full moon floating softly beside a deep indigo night-sky cushion "
+                    "on a cozy cream nursery blanket, high-contrast simple round shape, gentle firefly sparkles. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Slow, serene forward camera glide toward the warm glowing golden moon as soft watercolor light pulses gently "
+                    "and tiny golden motes drift peacefully. Calm, soothing motion, no text, no speech."
+                ),
+                "narration": "Hello, little one. Look at the warm golden moon... glowing bright and round.",
+                "pauseAfter": 1.6,
+            },
+            {
+                "imagePrompt": (
+                    "A simple high-contrast terracotta wooden baby drum sitting on a soft cream woven rug beside a bright golden lantern, "
+                    "clean uncluttered composition, warm morning sunlight. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Gentle rhythmic bounce of warm light across the terracotta drum twice, followed by the golden lantern softly brightening. "
+                    "Slow peaceful motion, no text, no speech."
+                ),
+                "narration": "Listen to our pattern. Tap... tap... glow! Let's try that softly together. Tap... tap... glow.",
+                "pauseAfter": 2.0,
+            },
+            {
+                "imagePrompt": (
+                    "Three large simple high-contrast watercolor shapes arranged in a calm horizontal row on cream paper: "
+                    "a deep navy circle, a bright golden star, and another deep navy circle, playful nursery mobile style. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Gentle swaying breeze moves the navy circle, golden star, and navy circle in a slow peaceful pendulum rhythm. "
+                    "Uncluttered calm motion, no text, no speech."
+                ),
+                "narration": "Circle... star... circle! What comes next in our gentle pattern? A shining golden star.",
+                "pauseAfter": 2.0,
+            },
+            {
+                "imagePrompt": (
+                    "A friendly wooden turtle rattle with bold cream and forest-green shell rings resting next to a soft ochre sun pillow "
+                    "on a sunlit wooden nursery floor, uncluttered simple shapes. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "The wooden turtle rocks gently side to side in a steady slow rhythm while soft sunbeams shimmer on the cream floor. "
+                    "Peaceful motion, no text, no speech."
+                ),
+                "narration": "Rock left... rock right... smile! Now it's your turn to wiggle and play.",
+                "pauseAfter": 2.2,
+            },
+            {
+                "imagePrompt": (
+                    "A calm twilight nursery window showing two bold white clouds drifting slowly past a warm crescent moon "
+                    "in a deep slate-blue sky, high contrast and deeply soothing. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "The two soft watercolor clouds drift slowly forward across the deep slate-blue sky as the crescent moon glows warmly. "
+                    "Ultra-calm motion, no text, no speech."
+                ),
+                "narration": "Cloud... moon... cloud... moon. Everything has a peaceful rhythm.",
+                "pauseAfter": 1.8,
+            },
+            {
+                "imagePrompt": (
+                    "A cozy cream quilt with a golden glowing lantern and a deep indigo star plush resting peacefully side by side, "
+                    "warm sleepy bedtime glow, uncluttered composition. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Slow gentle pull-back as the warm golden lantern softly dims to a cozy amber bedtime glow. "
+                    "Peaceful lullaby motion, no text, no speech."
+                ),
+                "narration": "Tap... tap... glow. Wonderful listening, little friend. Now let's play a rhythm game together.",
+                "pauseAfter": 1.4,
+            },
+        ],
+    },
+    {
+        "id": "learn-math-02-two-boots-three-apples",
+        "title": "Two Boots, Three Apples — More, Less & One-to-One Matching",
+        "seriesTitle": "Storybox Learn: First Math",
+        "ageBand": "1-2",
+        "topic": "math",
+        "contentType": "story-film",
+        "hook": "Everyday counting with Pippa & Bramble—two boots, three orchard apples, and matching one-to-one.",
+        "synopsis": (
+            "Pippa the curious cream rabbit and Bramble the gentle brown bear get ready for a sunny orchard walk. "
+            "Toddlers ages 1–2 match one yellow boot to each foot (one, two!), count three crisp red apples into a woven basket, "
+            "and compare which basket has more and which has less."
+        ),
+        "learningGoal": (
+            "Practice one-to-one correspondence (one boot per foot), small-set counting to three, "
+            "and concrete comparison of more versus less."
+        ),
+        "qualityRubric": (
+            "Age 1–2 concrete everyday objects; clear unhurried counting to 3; warm look-and-point pauses; "
+            "consistent watercolor characters; zero flashy overstimulation."
+        ),
+        "voice": "Charon",
+        "voiceInstructions": (
+            "Speak in warm, friendly, crystal-clear American English like a calm preschool storyteller. "
+            "Unhurried pacing, joyful emphasis on counting numbers one, two, three, and zero language switching."
+        ),
+        "musicRootHz": 293.66,  # D4 bright folk
+        "standardsAlignments": [
+            {
+                "frameworkId": "ma-infant-toddler",
+                "frameworkName": "Massachusetts Early Learning Guidelines for Infants and Toddlers",
+                "code": "Cognitive: Quantity & Matching",
+                "description": "Matches objects one-to-one and begins using early quantity words like one, two, three, and more.",
+                "sourceUrl": "https://www.mass.gov/info-details/massachusetts-early-learning-guidelines-for-infants-and-toddlers",
+            },
+            {
+                "frameworkId": "naeyc-dap",
+                "frameworkName": "NAEYC Developmentally Appropriate Practice",
+                "code": "Toddler Math Play",
+                "description": "Connects counting and quantity comparisons to real everyday routines like putting on boots and sharing fruit.",
+                "sourceUrl": "https://www.naeyc.org/resources/position-statements/dap/principles",
+            },
+        ],
+        "parentGuide": {
+            "summary": "Point to the screen together as Pippa matches her boots and counts apples. Pause to let your toddler hold up fingers.",
+            "discussionPrompts": [
+                "Hold up one boot at home: 'One boot for this foot... and one boot for the other foot. Two boots!'",
+                "During the orchard scene, ask: 'Which basket has MORE apples? Can you point to it?'",
+                "Count three real snacks together right after watching, touching each one as you say 'one, two, three.'",
+            ],
+            "ageNotes": "Toddlers learn quantity best by touching real objects alongside counting words.",
+            "offlineBridge": "Try the Table Setting & Apple Match game at snack time.",
+        },
+        "offlineCompanion": {
+            "title": "Table Setting & Apple Match",
+            "durationLabel": "10 minutes · Screen-free",
+            "materials": ["2 pairs of shoes or socks", "3 apples or wooden blocks", "2 small bowls"],
+            "steps": [
+                "Line up two shoes by the door and ask your toddler to match one shoe to each foot: 'One... two!'",
+                "Place three apples on the table and touch each one slowly while counting 'One, two, three apples.'",
+                "Put 3 apples in one bowl and 1 apple in the other. Ask: 'Which bowl has MORE? Which has LESS?'",
+                "At snack time, match one spoon to each bowl for real-life one-to-one matching.",
+            ],
+            "mathConnection": "Builds one-to-one correspondence, cardinality up to 3, and visual comparison of more vs. less.",
+            "safetyNote": "Use whole fruit or toddler-safe blocks; supervise closely during play.",
+        },
+        "scenes": [
+            {
+                "imagePrompt": (
+                    "Pippa, a gentle cream-furred rabbit wearing a cozy sage-green cardigan, sitting on a sunny wooden porch step "
+                    "next to two bright yellow rain boots lined up neatly side by side, morning garden light. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Pippa wiggles her feet happily and reaches gently toward the first bright yellow boot as dappled morning sunlight "
+                    "sways softly across the wooden porch. Smooth storybook motion, no text, no speech."
+                ),
+                "narration": "Good morning! Pippa the rabbit is ready for an orchard walk. Look by the door—one yellow boot... and two yellow boots!",
+                "pauseAfter": 1.8,
+            },
+            {
+                "imagePrompt": (
+                    "Pippa the cream rabbit in her sage cardigan standing proudly in both yellow rain boots on the garden path "
+                    "beside Bramble, a friendly warm brown bear in an ochre scarf carrying two empty woven baskets. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Pippa taps her left boot then her right boot playfully while Bramble nods warmly holding the woven baskets, "
+                    "leaves fluttering gently in the morning breeze. Smooth storybook motion, no text, no speech."
+                ),
+                "narration": "One boot for the left foot, one boot for the right foot. Every foot has a match! Two boots ready to walk.",
+                "pauseAfter": 1.8,
+            },
+            {
+                "imagePrompt": (
+                    "A sunlit meadow apple tree with low leafy branches holding three big glossy red apples clearly separated and easy to count, "
+                    "Pippa the rabbit and Bramble the bear looking up with joyful smiles. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "A soft breeze sways the green apple leaves as the three bright red apples gleam gently in golden sunlight "
+                    "while Pippa points up toward them. Calm storybook motion, no text, no speech."
+                ),
+                "narration": "Look up in the apple tree! Let's count the red apples together slowly. One... two... three red apples!",
+                "pauseAfter": 2.2,
+            },
+            {
+                "imagePrompt": (
+                    "Close-up warm picnic blanket in the sunlit orchard with two woven baskets side by side: "
+                    "the left basket holds three plump red apples, and the right basket holds just one single red apple. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Gentle camera glide across the sunlit blanket showing the basket with three apples beside the basket with one apple, "
+                    "soft meadow grass swaying behind them. Clear calm motion, no text, no speech."
+                ),
+                "narration": "Ooh, look closely at the two baskets. This basket has three apples. That basket has one apple. Which basket has MORE?",
+                "pauseAfter": 2.4,
+            },
+            {
+                "imagePrompt": (
+                    "Bramble the brown bear gently placing one red apple from the fuller basket into the smaller basket on the picnic blanket "
+                    "so both baskets now hold two red apples each, Pippa clapping happily. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Bramble sets the red apple softly into the basket as Pippa claps her paws with a warm smile, "
+                    "golden sunlight glowing over the meadow. Smooth gentle motion, no text, no speech."
+                ),
+                "narration": "This one had more, and that one had less! Now Bramble shares one apple—look, two for Pippa, and two for Bramble. The same!",
+                "pauseAfter": 1.8,
+            },
+            {
+                "imagePrompt": (
+                    "Pippa the rabbit and Bramble the bear walking happily together along the sunlit meadow path carrying their baskets "
+                    "toward a cozy cottage in warm afternoon light, peaceful ending. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Pippa and Bramble stroll gently forward down the flower-lined path as warm golden light softens across the meadow. "
+                    "Peaceful storybook motion, no text, no speech."
+                ),
+                "narration": "Two boots, three apples, and two matching baskets. Great counting! Can you count three things in your room?",
+                "pauseAfter": 1.5,
+            },
+        ],
+    },
+    {
+        "id": "learn-math-03-round-tall-beside",
+        "title": "Round, Tall & Beside — Shapes, Sorting & Spatial Words",
+        "seriesTitle": "Storybox Learn: First Math",
+        "ageBand": "2-3",
+        "topic": "math",
+        "contentType": "story-film",
+        "hook": "Explore round, square, taller, inside, and beside as Pippa & Bramble build a cozy garden nook.",
+        "synopsis": (
+            "In a sunlit garden clearing, Pippa the rabbit and Bramble the bear sort round river pebbles, "
+            "square wooden blocks, and tall pine cones. Children ages 2–3 explore shape sorting, height comparison "
+            "(taller vs. shorter), and everyday spatial words—inside, beside, and above."
+        ),
+        "learningGoal": (
+            "Recognize and sort basic 2D/3D shapes (round, square), compare height (taller/shorter), "
+            "and use spatial relationship words (inside, beside, above)."
+        ),
+        "qualityRubric": (
+            "Age 2–3 clear visual sorting and spatial vocabulary; interactive look-and-find pauses; "
+            "consistent watercolor characters; zero frantic pacing; offline household game."
+        ),
+        "voice": "Charon",
+        "voiceInstructions": (
+            "Speak in warm, engaging, crystal-clear American English like a patient Montessori guide and storyteller. "
+            "Clear emphasis on shape and spatial words (round, square, inside, beside, taller), zero language switching."
+        ),
+        "musicRootHz": 329.63,  # E4 gentle garden waltz
+        "standardsAlignments": [
+            {
+                "frameworkId": "head-start-elof",
+                "frameworkName": "Head Start Early Learning Outcomes Framework: Ages Birth to Five",
+                "code": "P-MATH 9–10",
+                "description": "Identifies shapes, sorts objects by attributes, and understands positional words such as inside, beside, and above.",
+                "sourceUrl": "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
+            },
+            {
+                "frameworkId": "lehrplan-21",
+                "frameworkName": "Lehrplan 21 Mathematics",
+                "code": "MA.2.A.1 (Form und Raum)",
+                "description": "Explores everyday objects by form, size, and spatial position through hands-on play.",
+                "sourceUrl": "https://www.lehrplan21.ch/fachbereiche",
+            },
+        ],
+        "parentGuide": {
+            "summary": "Pause whenever Pippa asks 'Where should it go?' so your child can point and say the spatial word out loud.",
+            "discussionPrompts": [
+                "Ask your child to trace a circle in the air with their finger when they see the round river pebbles.",
+                "Point to the two block towers and ask: 'Which tower is TALLER? Which one is SHORTER?'",
+                "Practice 'inside' and 'beside' with a favorite stuffed animal and a laundry basket.",
+            ],
+            "ageNotes": "Ages 2–3 love being the helper—let them call out where each block or cushion belongs.",
+            "offlineBridge": "Play the Household Shape & Spatial Hunt right in your living room.",
+        },
+        "offlineCompanion": {
+            "title": "Household Shape & Spatial Hunt",
+            "durationLabel": "10–15 minutes · Screen-free",
+            "materials": ["1 laundry basket or box", "3 round items (cups, lids, balls)", "3 square/box items (blocks, books)"],
+            "steps": [
+                "Place the laundry basket in the middle of the rug and mix the round and square objects nearby.",
+                "Invite your child to sort: 'Put all the ROUND things INSIDE the basket, and all the SQUARE things BESIDE the basket!'",
+                "Stack two small towers of books or blocks and ask: 'Which tower is TALLER? Can we make it even taller?'",
+                "Finish with a quick spatial Simon Says: 'Put your hands ABOVE your head! Sit BESIDE the pillow!'",
+            ],
+            "mathConnection": "Develops geometric attribute sorting, height comparison, and spatial vocabulary (inside, beside, above).",
+            "safetyNote": "Use lightweight household items with smooth edges for safe toddler stacking.",
+        },
+        "scenes": [
+            {
+                "imagePrompt": (
+                    "A sunlit garden meadow clearing where Pippa the cream rabbit in her sage cardigan and Bramble the brown bear "
+                    "sit around a woven mat covered with smooth round river pebbles and square wooden blocks, warm morning light. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Pippa picks up a smooth round pebble and rolls it gently on the mat while Bramble holds up a square wooden block, "
+                    "dappled sunlight swaying through garden leaves. Smooth storybook motion, no text, no speech."
+                ),
+                "narration": "Welcome to the garden clearing! Pippa and Bramble are building a cozy nook. Look at all the shapes—round pebbles and square blocks!",
+                "pauseAfter": 1.8,
+            },
+            {
+                "imagePrompt": (
+                    "Close-up of the woven garden mat neatly sorted into two clear groups: "
+                    "a wooden bowl filled with smooth round river pebbles on the left, and a neat row of square wooden blocks on the right. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Gentle slow pan from the bowl of smooth round pebbles to the neat line of square wooden blocks as morning light glows softly. "
+                    "Calm storybook motion, no text, no speech."
+                ),
+                "narration": "Let's sort them by shape! Smooth round pebbles go together... and square blocks with four straight sides go together.",
+                "pauseAfter": 2.0,
+            },
+            {
+                "imagePrompt": (
+                    "Pippa the rabbit carefully placing a warm glowing glass lantern INSIDE a cozy woven picnic basket "
+                    "while Bramble sets a soft patterned cushion BESIDE an old oak tree. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Pippa lowers the warm lantern softly inside the basket while Bramble pats the cozy cushion beside the oak tree trunk. "
+                    "Smooth peaceful motion, no text, no speech."
+                ),
+                "narration": "Where does the lantern go? INSIDE the basket! And where does the soft cushion go? Right BESIDE the big oak tree.",
+                "pauseAfter": 2.0,
+            },
+            {
+                "imagePrompt": (
+                    "Two wooden block towers standing side by side on the garden mat: "
+                    "Bramble's tower on the left is five blocks tall, and Pippa's tower on the right is two blocks short, clear visual contrast. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Gentle upward camera tilt comparing the tall five-block tower next to the short two-block tower while Pippa looks up in wonder. "
+                    "Clear calm motion, no text, no speech."
+                ),
+                "narration": "Look at our two towers! Bramble stacked five blocks, and Pippa stacked two. Can you point to the tower that is TALLER?",
+                "pauseAfter": 2.4,
+            },
+            {
+                "imagePrompt": (
+                    "A bright yellow butterfly fluttering calmly ABOVE the oak tree branch while Pippa and Bramble look upward smiling, "
+                    "their cozy garden nook with basket, cushion, and sorted shapes arranged neatly below. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "The yellow watercolor butterfly glides gently above the leafy oak branch as Pippa and Bramble wave upward joyfully. "
+                    "Smooth gentle motion, no text, no speech."
+                ),
+                "narration": "Yes, Bramble's tower is taller! And look way up—a yellow butterfly fluttering ABOVE the oak tree!",
+                "pauseAfter": 1.8,
+            },
+            {
+                "imagePrompt": (
+                    "Pippa the rabbit and Bramble the bear sitting happily together on the cushion beside the oak tree, "
+                    "with the round pebbles, square blocks, and warm glowing lantern nestled inside their cozy garden nook at golden hour. " + WATERCOLOR_STYLE
+                ),
+                "motionPrompt": (
+                    "Slow peaceful pull-back showing the whole cozy garden nook glowing softly in warm afternoon sunlight. "
+                    "Calm storybook motion, no text, no speech."
+                ),
+                "narration": "Round and square, taller and shorter, inside, beside, and above! Now let's hunt for shapes right in your home.",
+                "pauseAfter": 1.5,
+            },
+        ],
+    },
+]
+
+
+def content_digest(*parts: str) -> str:
+    h = hashlib.sha256()
+    for p in parts:
+        h.update(str(p).encode("utf-8"))
+        h.update(b"\x00")
+    return h.hexdigest()
+
+
+def or_headers(content_type: str = "application/json") -> dict[str, str]:
+    key = os.environ["OPENROUTER_API_KEY"].strip()
+    return {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": content_type,
+        "HTTP-Referer": "https://storybox-studio.netlify.app",
+        "X-Title": "Storybox Learn Math Producer",
+    }
+
+
+def http_json(url: str, payload: dict | None = None, method: str = "POST", timeout: int = 120) -> dict:
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, headers=or_headers(), method=method)
+    for attempt in range(4):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            body = e.read().decode("utf-8", "replace")[:300]
+            if e.code in (429, 500, 502, 503, 504) and attempt < 3:
+                time.sleep(2 ** (attempt + 1))
+                continue
+            raise RuntimeError(f"HTTP {e.code} from {url}: {body}") from e
+        except Exception:
+            if attempt < 3:
+                time.sleep(2 ** (attempt + 1))
+                continue
+            raise
+    raise RuntimeError(f"Failed request to {url}")
+
+
+def generate_scene_image(prompt: str, out_png: Path, width: int = 1920, height: int = 1080) -> Path:
+    sig = content_digest(IMAGE_MODEL, f"{width}x{height}", prompt)
+    hash_path = out_png.with_suffix(".sha256")
+    if out_png.exists() and out_png.stat().st_size > 10000 and hash_path.exists() and hash_path.read_text().strip() == sig:
+        return out_png
+    out_png.parent.mkdir(parents=True, exist_ok=True)
+    data = http_json(
+        f"{OR_BASE}/images",
+        {
+            "model": IMAGE_MODEL,
+            "prompt": prompt,
+            "aspect_ratio": "16:9",
+            "response_format": "b64_json",
+        },
+        timeout=150,
+    )
+    raw_bytes = base64.b64decode(data["data"][0]["b64_json"])
+    raw_path = out_png.with_suffix(".raw.bin")
+    raw_path.write_bytes(raw_bytes)
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", str(raw_path),
+            "-vf", f"scale={width}:{height}:force_original_aspect_ratio=increase,crop={width}:{height}",
+            str(out_png),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    raw_path.unlink(missing_ok=True)
+    hash_path.write_text(sig, encoding="utf-8")
+    return out_png
+
+
+def generate_veo_clip(first_frame_png: Path, motion_prompt: str, model: str, out_mp4: Path) -> Path:
+    frame_hash = hashlib.sha256(first_frame_png.read_bytes()).hexdigest()
+    sig = content_digest(model, "1080p", "8", "silent", motion_prompt, frame_hash)
+    hash_path = out_mp4.with_suffix(".sha256")
+    if out_mp4.exists() and out_mp4.stat().st_size > 100000 and hash_path.exists() and hash_path.read_text().strip() == sig:
+        return out_mp4
+    out_mp4.parent.mkdir(parents=True, exist_ok=True)
+
+    # Encode first frame as compact JPEG data URL for OpenRouter Veo
+    jpg_tmp = out_mp4.with_suffix(".frame.jpg")
+    subprocess.run(
+        ["ffmpeg", "-y", "-i", str(first_frame_png), "-q:v", "3", str(jpg_tmp)],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    b64_frame = base64.b64encode(jpg_tmp.read_bytes()).decode("ascii")
+    jpg_tmp.unlink(missing_ok=True)
+
+    job_cache = out_mp4.with_suffix(".job.json")
+    polling_url = ""
+    if job_cache.exists():
+        try:
+            cached = json.loads(job_cache.read_text(encoding="utf-8"))
+            if cached.get("sig") == sig and cached.get("polling_url"):
+                polling_url = str(cached["polling_url"])
+        except Exception:
+            polling_url = ""
+
+    if not polling_url:
+        job = http_json(
+            f"{OR_BASE}/videos",
+            {
+                "model": model,
+                "prompt": motion_prompt,
+                "aspect_ratio": "16:9",
+                "resolution": "1080p",
+                "duration": 8,
+                "generate_audio": False,
+                "frame_images": [
+                    {"type": "image_url", "frame_type": "first_frame", "image_url": {"url": f"data:image/jpeg;base64,{b64_frame}"}}
+                ],
+            },
+            timeout=120,
+        )
+        polling_url = job.get("polling_url") or (f"{OR_BASE}/videos/{job['id']}" if job.get("id") else "")
+        if not polling_url:
+            raise RuntimeError(f"Veo job did not return polling_url: {job}")
+        if polling_url.startswith("/"):
+            polling_url = f"https://openrouter.ai{polling_url}"
+        job_cache.write_text(json.dumps({"sig": sig, "polling_url": polling_url}), encoding="utf-8")
+
+    deadline = time.time() + 600
+    video_url = ""
+    while time.time() < deadline:
+        time.sleep(6)
+        st = http_json(polling_url, payload=None, method="GET", timeout=60)
+        status = str(st.get("status") or "").lower()
+        if status == "completed":
+            urls = st.get("unsigned_urls") or []
+            if urls and isinstance(urls[0], str):
+                video_url = urls[0]
+                break
+            raise RuntimeError(f"Completed Veo job had no unsigned_urls: {st}")
+        if status in ("failed", "cancelled", "error"):
+            job_cache.unlink(missing_ok=True)
+            raise RuntimeError(f"Veo job {status}: {st.get('error')}")
+    if not video_url:
+        raise RuntimeError(f"Veo job timed out: {polling_url}")
+
+    if video_url.startswith("/"):
+        video_url = f"https://openrouter.ai{video_url}"
+    dl_headers = {"User-Agent": "Storybox-Learn-Factory/1.0"}
+    if "openrouter.ai" in video_url:
+        dl_headers["Authorization"] = f"Bearer {os.environ['OPENROUTER_API_KEY'].strip()}"
+    dl_req = urllib.request.Request(video_url, headers=dl_headers, method="GET")
+    raw_mp4 = out_mp4.with_suffix(".raw.mp4")
+    with urllib.request.urlopen(dl_req, timeout=180) as resp:
+        raw_mp4.write_bytes(resp.read())
+    # Normalize to exact 1920x1080 @ 30fps, silent video track
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", str(raw_mp4),
+            "-an", "-vf", "scale=1920:1080:force_original_aspect_ratio=increase,crop=1920:1080,fps=30,format=yuv420p",
+            "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+            str(out_mp4),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    raw_mp4.unlink(missing_ok=True)
+    job_cache.unlink(missing_ok=True)
+    hash_path.write_text(sig, encoding="utf-8")
+    return out_mp4
+
+
+def synthesize_tts(text: str, voice: str, instructions: str, out_wav: Path) -> float:
+    sig = content_digest(TTS_MODEL, voice, instructions, text)
+    hash_path = out_wav.with_suffix(".sha256")
+    if not (out_wav.exists() and out_wav.stat().st_size > 4000 and hash_path.exists() and hash_path.read_text().strip() == sig):
+        out_wav.parent.mkdir(parents=True, exist_ok=True)
+        req = urllib.request.Request(
+            f"{OR_BASE}/audio/speech",
+            data=json.dumps({
+                "model": TTS_MODEL,
+                "input": text,
+                "voice": voice,
+                "response_format": "wav",
+                "instructions": instructions,
+            }).encode("utf-8"),
+            headers=or_headers(),
+            method="POST",
+        )
+        for attempt in range(4):
+            try:
+                with urllib.request.urlopen(req, timeout=90) as resp:
+                    raw_wav = out_wav.with_suffix(".raw.wav")
+                    raw_wav.write_bytes(resp.read())
+                break
+            except Exception:
+                if attempt < 3:
+                    time.sleep(2 ** (attempt + 1))
+                    continue
+                raise
+        subprocess.run(
+            ["ffmpeg", "-y", "-i", str(raw_wav), "-ar", str(SAMPLE_RATE), "-ac", "2", "-c:a", "pcm_s16le", str(out_wav)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        raw_wav.unlink(missing_ok=True)
+        hash_path.write_text(sig, encoding="utf-8")
+    with wave.open(str(out_wav), "rb") as wf:
+        return wf.getnframes() / float(wf.getframerate())
+
+
+def generate_music_bed(duration_sec: float, root_hz: float, out_wav: Path) -> Path:
+    """Gentle pentatonic chime + warm sine pad bed for calm children's learning."""
+    n_samples = int(duration_sec * SAMPLE_RATE)
+    pentatonic = [1.0, 9/8, 5/4, 3/2, 5/3, 2.0]
+    buf = bytearray(n_samples * 4)
+    note_len = 2.4
+    for i in range(n_samples):
+        t = i / SAMPLE_RATE
+        # Warm soft pad
+        pad = 0.032 * math.sin(2 * math.pi * root_hz * 0.5 * t) + 0.022 * math.sin(2 * math.pi * root_hz * 0.75 * t)
+        # Gentle plucked kalimba/bell note every 2.4s
+        idx = int(t / note_len)
+        local_t = t - idx * note_len
+        freq = root_hz * pentatonic[(idx * 2 + (idx // 3)) % len(pentatonic)]
+        env = math.exp(-local_t * 2.2) * min(1.0, local_t / 0.02)
+        bell = 0.055 * env * (math.sin(2 * math.pi * freq * local_t) + 0.25 * math.sin(2 * math.pi * freq * 2 * local_t))
+        # Fade in/out
+        fade = min(1.0, t / 1.5, max(0.0, (duration_sec - t) / 2.0))
+        val = max(-0.95, min(0.95, (pad + bell) * fade))
+        s = int(val * 32767)
+        struct.pack_into("<hh", buf, i * 4, s, s)
+    with wave.open(str(out_wav), "wb") as wf:
+        wf.setnchannels(2)
+        wf.setsampwidth(2)
+        wf.setframerate(SAMPLE_RATE)
+        wf.writeframes(buf)
+    return out_wav
+
+
+def format_vtt_ts(sec: float) -> str:
+    ms = int(round(max(0.0, sec) * 1000))
+    h = ms // 3600000
+    m = (ms % 3600000) // 60000
+    s = (ms % 60000) // 1000
+    rem = ms % 1000
+    return f"{h:02d}:{m:02d}:{s:02d}.{rem:03d}"
+
+
+def build_episode(ep: dict) -> dict:
+    ep_id = ep["id"]
+    ep_dir = OUT_ROOT / ep_id
+    ep_dir.mkdir(parents=True, exist_ok=True)
+    scenes = ep["scenes"]
+    print(f"[{ep_id}] Starting build ({len(scenes)} scenes)...", flush=True)
+
+    # 1. Paint all 6 scenes in parallel + synthesize all 6 TTS lines in parallel
+    img_paths = [ep_dir / f"scene_{i+1:02d}.png" for i in range(len(scenes))]
+    wav_paths = [ep_dir / f"narration_{i+1:02d}.wav" for i in range(len(scenes))]
+    clip_paths = [ep_dir / f"clip_{i+1:02d}.mp4" for i in range(len(scenes))]
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        img_futs = [
+            pool.submit(generate_scene_image, sc["imagePrompt"], img_paths[i])
+            for i, sc in enumerate(scenes)
+        ]
+        tts_futs = [
+            pool.submit(synthesize_tts, sc["narration"], ep["voice"], ep["voiceInstructions"], wav_paths[i])
+            for i, sc in enumerate(scenes)
+        ]
+        for fut in img_futs:
+            fut.result()
+        tts_durations = [fut.result() for fut in tts_futs]
+    print(f"[{ep_id}] All 6 images & 6 English narration tracks ready.", flush=True)
+
+    # 2. Generate all 6 Veo 3.1 1080p silent clips in parallel (Fast for scene 1, Lite for scenes 2-6)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+        vid_futs = [
+            pool.submit(
+                generate_veo_clip,
+                img_paths[i],
+                sc["motionPrompt"],
+                HERO_VIDEO_MODEL if i == 0 else SCENE_VIDEO_MODEL,
+                clip_paths[i],
+            )
+            for i, sc in enumerate(scenes)
+        ]
+        for fut in vid_futs:
+            fut.result()
+    print(f"[{ep_id}] All 6 Veo 3.1 1080p clips ready.", flush=True)
+
+    # 3. Build timed scene segments (each scene matches max(8.0, narration + pause + 0.6))
+    #    If narration + pause > 8.0s, smoothly slow the 8s Veo clip slightly (<=1.35x) so it never loops or freezes!
+    seg_paths = []
+    vtt_cues = ["WEBVTT", ""]
+    transcript_parts = []
+    audio_inputs = []
+    audio_filter_parts = []
+    cursor = 0.0
+    fade_d = 0.45
+
+    for i, sc in enumerate(scenes):
+        narr_dur = tts_durations[i]
+        target_dur = max(8.0, round(narr_dur + sc.get("pauseAfter", 1.5) + 0.5, 2))
+        seg_mp4 = ep_dir / f"seg_{i+1:02d}.mp4"
+        pts_factor = target_dur / 8.0
+        subprocess.run(
+            [
+                "ffmpeg", "-y", "-i", str(clip_paths[i]),
+                "-an",
+                "-vf", f"setpts={pts_factor:.4f}*PTS,fps=30,format=yuv420p",
+                "-t", f"{target_dur:.2f}",
+                "-c:v", "libx264", "-preset", "medium", "-crf", "18",
+                str(seg_mp4),
+            ],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
+        seg_paths.append((seg_mp4, target_dur))
+        start_time = cursor + (0.35 if i == 0 else 0.25)
+        cue_end = start_time + narr_dur
+        vtt_cues.append(f"{format_vtt_ts(start_time)} --> {format_vtt_ts(cue_end)}")
+        vtt_cues.append(sc["narration"])
+        vtt_cues.append("")
+        transcript_parts.append(sc["narration"])
+        audio_inputs.append(wav_paths[i])
+        delay_ms = int(round(start_time * 1000))
+        audio_filter_parts.append(f"[{i+1}:a]adelay={delay_ms}|{delay_ms}[a{i}]")
+        cursor += target_dur - (fade_d if i < len(scenes) - 1 else 0.0)
+
+    total_dur = cursor
+    # 4. Assemble crossfaded 1080p video track
+    xfade_video = ep_dir / "video_only.mp4"
+    v_cmd = ["ffmpeg", "-y"]
+    for sp, _ in seg_paths:
+        v_cmd.extend(["-i", str(sp)])
+    xfade_filters = []
+    offset = 0.0
+    prev = "[0:v]"
+    for i in range(1, len(seg_paths)):
+        offset += seg_paths[i - 1][1] - fade_d
+        out_label = f"[v{i}]" if i < len(seg_paths) - 1 else "[vout]"
+        xfade_filters.append(f"{prev}[{i}:v]xfade=transition=fade:duration={fade_d:.2f}:offset={offset:.2f}{out_label}")
+        prev = out_label
+    v_cmd.extend([
+        "-filter_complex", ";".join(xfade_filters),
+        "-map", "[vout]",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "19", "-pix_fmt", "yuv420p",
+        str(xfade_video),
+    ])
+    subprocess.run(v_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # 5. Generate warm acoustic music bed & mix with narration at -14 LUFS
+    music_wav = ep_dir / "music_bed.wav"
+    generate_music_bed(total_dur + 1.0, ep["musicRootHz"], music_wav)
+    final_mp4 = ep_dir / f"{ep_id}_1080p.mp4"
+
+    mix_cmd = ["ffmpeg", "-y", "-i", str(xfade_video)]
+    for aw in audio_inputs:
+        mix_cmd.extend(["-i", str(aw)])
+    mix_cmd.extend(["-i", str(music_wav)])
+    music_idx = len(audio_inputs) + 1
+    narration_labels = "".join(f"[a{i}]" for i in range(len(audio_inputs)))
+    af = (
+        ";".join(audio_filter_parts)
+        + f";{narration_labels}amix=inputs={len(audio_inputs)}:duration=longest:normalize=0[narr]"
+        + f";[{music_idx}:a]volume=0.35[mus]"
+        + ";[narr][mus]amix=inputs=2:duration=longest:normalize=0,loudnorm=I=-14:TP=-1.5:LRA=9[aout]"
+    )
+    mix_cmd.extend([
+        "-filter_complex", af,
+        "-map", "0:v", "-map", "[aout]",
+        "-c:v", "copy", "-c:a", "aac", "-ar", str(SAMPLE_RATE), "-b:a", "192k",
+        "-movflags", "+faststart", "-shortest",
+        str(final_mp4),
+    ])
+    subprocess.run(mix_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+    # 6. Write WebVTT captions + 1280x720 JPEG thumbnail
+    vtt_path = ep_dir / "captions.vtt"
+    vtt_path.write_text("\n".join(vtt_cues), encoding="utf-8")
+
+    thumb_path = ep_dir / "thumbnail.jpg"
+    subprocess.run(
+        [
+            "ffmpeg", "-y", "-i", str(img_paths[0]),
+            "-vf", "scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720",
+            "-q:v", "3", str(thumb_path),
+        ],
+        check=True,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+    mins = int(total_dur // 60)
+    secs = int(round(total_dur % 60))
+    runtime_label = f"{mins}:{secs:02d}"
+    video_sha = hashlib.sha256(final_mp4.read_bytes()).hexdigest()
+    captions_sha = hashlib.sha256(vtt_path.read_bytes()).hexdigest()
+    thumb_sha = hashlib.sha256(thumb_path.read_bytes()).hexdigest()
+
+    meta = {
+        **ep,
+        "runtimeLabel": runtime_label,
+        "durationSeconds": round(total_dur, 1),
+        "transcript": " ".join(transcript_parts),
+        "finalVideo": str(final_mp4),
+        "captionsFile": str(vtt_path),
+        "thumbnailFile": str(thumb_path),
+        "videoSha256": video_sha,
+        "captionsSha256": captions_sha,
+        "thumbnailSha256": thumb_sha,
+        "models": {
+            "image": IMAGE_MODEL,
+            "heroVideo": HERO_VIDEO_MODEL,
+            "sceneVideo": SCENE_VIDEO_MODEL,
+            "tts": TTS_MODEL,
+        },
+    }
+    (ep_dir / "metadata.json").write_text(json.dumps(meta, indent=2), encoding="utf-8")
+    print(f"[{ep_id}] COMPLETE: {final_mp4.name} ({final_mp4.stat().st_size // 1024} KB, {runtime_label})", flush=True)
+    return meta
+
+
+def main() -> int:
+    selected = set(sys.argv[1:])
+    targets = [e for e in EPISODES if not selected or e["id"] in selected]
+    results = []
+    # Run episodes sequentially (each episode fans out 6-8 concurrent OpenRouter calls)
+    for ep in targets:
+        results.append(build_episode(ep))
+    print("\nSUMMARY:")
+    for r in results:
+        print(f" - {r['id']}: {r['runtimeLabel']} | {Path(r['finalVideo']).stat().st_size // 1024} KB | {r['finalVideo']}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

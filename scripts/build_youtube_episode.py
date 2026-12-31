@@ -46,7 +46,7 @@ OR_BASE = os.environ.get("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1").
 SCRIPT_MODEL = os.environ.get("STORYBOX_FACTORY_SCRIPT_MODEL", "google/gemini-3.8-flash")
 IMAGE_MODEL = os.environ.get("STORYBOX_FACTORY_IMAGE_MODEL", "google/gemini-nano-banana-3")
 TTS_MODEL = os.environ.get("STORYBOX_FACTORY_TTS_MODEL", "google/gemini-3.8-flash-lite-tts")
-VIDEO_MODEL = os.environ.get("STORYBOX_FACTORY_VIDEO_MODEL", "tbc/mischief-2")
+VIDEO_MODEL = os.environ.get("STORYBOX_FACTORY_VIDEO_MODEL", "google/veo-3.1-fast")
 FACTORY_ADMIN_EMAIL = "kllyjsn@gmail.com"
 
 

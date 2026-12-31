@@ -3443,6 +3443,137 @@ test("Storybox Learn enforces quality review, Take it offline companion, privacy
   assert.equal(thumbRes.status, 200);
   assert.equal(thumbRes.headers.get("content-type"), "image/png");
 
+  // Public Learn video & captions streaming (only for published items; auto-converts SRT to WebVTT)
+  const {
+    EDITORIAL_MEDIA_CHUNK_SIZE,
+    putEditorialVideoChunk,
+    putEditorialVideoManifest,
+    putEditorialCaptions,
+  } = await import("../netlify/lib/editorial-inbox.mjs");
+  const rawStore = {
+    blobs: new Map(),
+    meta: new Map(),
+    async get(key, opts) {
+      if (records.has(key)) return structuredClone(records.get(key));
+      if (!this.blobs.has(key)) return null;
+      const bytes = this.blobs.get(key);
+      if (opts?.type === "arrayBuffer") return bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength);
+      return bytes;
+    },
+    async getMetadata(key) {
+      if (!this.blobs.has(key)) return null;
+      return { metadata: this.meta.get(key) || {} };
+    },
+    async set(key, value, opts) {
+      this.blobs.set(key, Buffer.isBuffer(value) ? Buffer.from(value) : Buffer.from(value));
+      if (opts?.metadata) this.meta.set(key, structuredClone(opts.metadata));
+    },
+    async setJSON(key, value) {
+      records.set(key, structuredClone(value));
+    },
+    async list({ prefix = "" } = {}) {
+      return {
+        blobs: [...records.keys()]
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key })),
+      };
+    },
+  };
+  const sampleVideo = Buffer.from("0123456789abcdefSTORYBOX_LEARN_MP4");
+  const sampleSrt = "1\n00:00:00,000 --> 00:00:03,250\nTap, tap, glow!\n";
+  const sampleVideoSha = createHash("sha256").update(sampleVideo).digest("hex");
+  const sampleSrtSha = createHash("sha256").update(Buffer.from(sampleSrt, "utf8")).digest("hex");
+  await putEditorialVideoChunk("math-pattern-boat", 0, sampleVideo, { store: rawStore });
+  await putEditorialVideoManifest(
+    "math-pattern-boat",
+    {
+      totalBytes: sampleVideo.length,
+      chunkSize: EDITORIAL_MEDIA_CHUNK_SIZE,
+      chunkCount: 1,
+      contentType: "video/mp4",
+      sha256: sampleVideoSha,
+      filename: "math-pattern-boat.mp4",
+    },
+    { store: rawStore }
+  );
+  await putEditorialCaptions("math-pattern-boat", Buffer.from(sampleSrt, "utf8"), { store: rawStore });
+  const hostedSubmission = await upsertEditorialInboxItem(
+    {
+      ...submitted.item,
+      videoUrl: `https://example.test/math-${sampleVideoSha.slice(0, 16)}.mp4`,
+      captionsUrl: `https://example.test/math-${sampleSrtSha.slice(0, 16)}.srt`,
+      hostedVideo: true,
+      hostedCaptions: true,
+      videoFileName: "math-pattern-boat.mp4",
+      captionsFileName: "math-pattern-boat.srt",
+      mediaIntegrity: {
+        videoSha256: sampleVideoSha,
+        captionsSha256: sampleSrtSha,
+        videoBytes: sampleVideo.length,
+        durationSeconds: 58,
+      },
+    },
+    { store: rawStore }
+  );
+  // Draft item must NOT serve public video or captions before publish
+  const unpubVideoRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?video=math-pattern-boat"),
+    { store: rawStore }
+  );
+  assert.equal(unpubVideoRes.status, 404);
+  const unpubCapRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?captions=math-pattern-boat"),
+    { store: rawStore }
+  );
+  assert.equal(unpubCapRes.status, 404);
+
+  // Re-publish and verify rewritten public URLs, Range streaming, HEAD, and WebVTT captions
+  await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: hostedSubmission.item.revisionId,
+      status: "published",
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: { scores: passingScores },
+    },
+    { store: rawStore }
+  );
+  const pubCatalogRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn"),
+    { store: rawStore }
+  );
+  const pubCatalogJson = await pubCatalogRes.json();
+  assert.equal(pubCatalogJson.items[0].videoUrl, "/api/learn?video=math-pattern-boat");
+  assert.equal(pubCatalogJson.items[0].captionsUrl, "/api/learn?captions=math-pattern-boat");
+
+  const pubVideoRangeRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?video=math-pattern-boat", {
+      headers: { range: "bytes=0-15" },
+    }),
+    { store: rawStore }
+  );
+  assert.equal(pubVideoRangeRes.status, 206);
+  assert.equal(pubVideoRangeRes.headers.get("content-type"), "video/mp4");
+  assert.equal(pubVideoRangeRes.headers.get("content-range"), `bytes 0-15/${sampleVideo.length}`);
+  assert.equal(Buffer.from(await pubVideoRangeRes.arrayBuffer()).toString("utf8"), "0123456789abcdef");
+
+  const pubVideoHeadRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?video=math-pattern-boat", { method: "HEAD" }),
+    { store: rawStore }
+  );
+  assert.equal(pubVideoHeadRes.status, 200);
+  assert.equal(pubVideoHeadRes.headers.get("content-length"), String(sampleVideo.length));
+
+  const pubCapRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?captions=math-pattern-boat"),
+    { store: rawStore }
+  );
+  assert.equal(pubCapRes.status, 200);
+  assert.match(pubCapRes.headers.get("content-type") || "", /text\/vtt/);
+  const pubCapText = await pubCapRes.text();
+  assert.match(pubCapText, /^WEBVTT\n\n/);
+  assert.match(pubCapText, /00:00:00\.000 --> 00:00:03\.250/);
+
   assert.throws(
     () => validateLearnPublication({ ...afterRevert.items[0], offlineCompanion: null }, { passed: true }),
     /Take it offline/

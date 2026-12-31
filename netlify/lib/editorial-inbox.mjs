@@ -689,7 +689,8 @@ export async function getEditorialCaptions(id, { store } = {}) {
   });
 }
 
-function getEditorialCaptionsMetadata(id, store) {
+async function getEditorialCaptionsMetadata(id, store) {
+  if (typeof store?.getMetadata !== "function") return null;
   return store.getMetadata(captionsKey(id), { consistency: "strong" });
 }
 
