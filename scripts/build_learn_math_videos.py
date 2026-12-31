@@ -841,20 +841,28 @@ def build_episode(
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         img_futs = []
+        painted_indices: list[int] = []
         for i, sc in enumerate(scenes):
             scene_num = i + 1
-            should_paint = (
-                (refresh_scenes is None or scene_num in refresh_scenes)
-                and not (keep_existing_images and img_paths[i].exists() and img_paths[i].stat().st_size > 10000)
-            )
+            prompt_text = f"Scene {scene_num} of {len(scenes)}. {anchor} {sc['imagePrompt']}".strip() if anchor else sc["imagePrompt"]
+            expected_sig = content_digest(IMAGE_MODEL, "1920x1080", prompt_text)
+            exists = img_paths[i].exists() and img_paths[i].stat().st_size > 10000
+            selected_for_refresh = refresh_scenes is None or scene_num in refresh_scenes
+            if images_only:
+                should_paint = selected_for_refresh and not (keep_existing_images and exists)
+            else:
+                # Full builds always require every scene image before queueing paid Veo jobs.
+                should_paint = (not exists) or (selected_for_refresh and not keep_existing_images)
             if should_paint:
-                img_futs.append(
-                    pool.submit(
-                        generate_scene_image,
-                        f"Scene {scene_num} of {len(scenes)}. {anchor} {sc['imagePrompt']}".strip() if anchor else sc["imagePrompt"],
-                        img_paths[i],
+                painted_indices.append(scene_num)
+                img_futs.append(pool.submit(generate_scene_image, prompt_text, img_paths[i]))
+            elif exists:
+                hash_path = img_paths[i].with_suffix(".sha256")
+                if not hash_path.exists() or hash_path.read_text(encoding="utf-8").strip() != expected_sig:
+                    print(
+                        f"[{ep_id}] WARNING: reusing existing {img_paths[i].name} whose prompt hash differs from current script.",
+                        flush=True,
                     )
-                )
         tts_futs = (
             []
             if images_only
@@ -867,8 +875,12 @@ def build_episode(
             fut.result()
         tts_durations = [fut.result() for fut in tts_futs]
     if images_only:
-        print(f"[{ep_id}] Images ready for visual inspection.", flush=True)
-        return {"id": ep_id, "images": [str(p) for p in img_paths]}
+        present = [str(p) for p in img_paths if p.exists() and p.stat().st_size > 10000]
+        print(f"[{ep_id}] Painted scene(s) {painted_indices or 'none'}; {len(present)}/{len(scenes)} images present for visual inspection.", flush=True)
+        return {"id": ep_id, "paintedScenes": painted_indices, "images": present}
+    missing_imgs = [p.name for p in img_paths if not (p.exists() and p.stat().st_size > 10000)]
+    if missing_imgs:
+        raise RuntimeError(f"[{ep_id}] Refusing to queue Veo clips with missing scene images: {missing_imgs}")
     print(f"[{ep_id}] All 6 images & 6 English narration tracks ready.", flush=True)
 
     # 2. Generate all 6 Veo 3.1 1080p silent clips in parallel (Fast for scene 1, Lite for scenes 2-6)
