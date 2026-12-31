@@ -555,9 +555,16 @@ export function validateEditorialApproval(item, status, trustClearances = {}) {
     if (!item.captionsUrl) {
       throw new Error("Captions are required before approving this film.");
     }
+    const mediaId = encodeURIComponent(item.id || "");
+    const hostedVideoBound =
+      Boolean(mediaId && item.mediaIntegrity?.videoSha256) &&
+      item.videoUrl === `/api/editorial-inbox?video=${mediaId}`;
+    const hostedCaptionsBound =
+      Boolean(mediaId && item.mediaIntegrity?.captionsSha256) &&
+      item.captionsUrl === `/api/editorial-inbox?captions=${mediaId}`;
     if (
-      !urlBindsHash(item.videoUrl, item.mediaIntegrity?.videoSha256) ||
-      !urlBindsHash(item.captionsUrl, item.mediaIntegrity?.captionsSha256)
+      (!hostedVideoBound && !urlBindsHash(item.videoUrl, item.mediaIntegrity?.videoSha256)) ||
+      (!hostedCaptionsBound && !urlBindsHash(item.captionsUrl, item.mediaIntegrity?.captionsSha256))
     ) {
       throw new Error(
         "Content-addressed video and caption hashes are required before approval."
@@ -1213,9 +1220,10 @@ export async function updateEditorialInboxItem(
   const safeId = sanitizeEditorialId(id);
   if (!safeId) throw new Error("A valid editorial item id is required.");
   const store = getEditorialStore(overrideStore);
-  const item = await resolveEditorialItem(store, safeId, { gitInboxDir, gitItems });
-  if (!item) return null;
-  if (await isDeletedRevision(store, safeId, item.revisionId)) return null;
+  const rawItem = await resolveEditorialItem(store, safeId, { gitInboxDir, gitItems });
+  if (!rawItem) return null;
+  if (await isDeletedRevision(store, safeId, rawItem.revisionId)) return null;
+  const item = await resolveHostedEditorialMedia(rawItem, store);
   if (!patch?.revisionId || patch.revisionId !== item.revisionId) {
     const error = new Error(
       "A newer Director revision arrived. Refresh the inbox and review that version."
