@@ -3321,10 +3321,26 @@ $("#illustrate-button").addEventListener("click", async () => {
     );
     const characterReferences = await collectStoryCharacterReferences(story);
     const currentRefSignature = characterReferences.map((r) => `${r.name}:${r.image_data_url.length}`).join("|");
+    const isIllustrationTokenFresh = (token) => {
+      if (typeof token !== "string" || !token.includes(".")) return false;
+      try {
+        const [payloadB64] = token.split(".", 2);
+        const normalized = payloadB64.replace(/-/g, "+").replace(/_/g, "/");
+        const padded = normalized + "=".repeat((4 - (normalized.length % 4)) % 4);
+        const parsed = JSON.parse(atob(padded));
+        const ageSeconds = Math.floor(Date.now() / 1000) - Number(parsed?.iat || 0);
+        return Number.isFinite(ageSeconds) && ageSeconds >= -60 && ageSeconds < 60 * 60 * 24 * 29;
+      } catch {
+        return false;
+      }
+    };
+    const needsMovieToken = Boolean(
+      state.config.moviePilotEnabled && (state.moviePilot?.eligible || state.moviePilot?.canPurchaseCredits)
+    );
     const needsRefresh = (record) =>
       !record?.blob ||
       (characterReferences.length > 0 && record.referenceSignature !== currentRefSignature) ||
-      (state.config.moviePilotEnabled && state.moviePilot?.eligible && !record.illustrationToken);
+      (needsMovieToken && !isIllustrationTokenFresh(record.illustrationToken));
     const reanchorBook = needsRefresh(existingRecords[0]);
     const shouldPaintSpread = (record, index) => (reanchorBook && index > 0) || needsRefresh(record);
     let painted = existingRecords.filter((record, index) => !shouldPaintSpread(record, index)).length;
@@ -3909,8 +3925,14 @@ function renderMovieCreditPacks() {
   const packs = Array.isArray(state.moviePilot?.packs) ? state.moviePilot.packs : [];
   if (!packs.length) {
     grid.innerHTML = "";
+    delete grid.dataset.renderedPacks;
     return;
   }
+  const signature = packs.map((p) => `${p.id}:${p.priceCents}:${p.credits}`).join("|");
+  if (grid.dataset.renderedPacks === signature && grid.children.length === packs.length) {
+    return;
+  }
+  grid.dataset.renderedPacks = signature;
   grid.innerHTML = "";
   packs.forEach((pack) => {
     const card = document.createElement("article");
@@ -3962,7 +3984,16 @@ function openMovieCreditsDrawer() {
 }
 
 function closeMovieCreditsDrawer() {
-  $("#movie-credits-drawer")?.classList.add("hidden");
+  const drawer = $("#movie-credits-drawer");
+  if (!drawer) return;
+  const active = document.activeElement;
+  const hadFocus = Boolean(active && drawer.contains(active));
+  drawer.classList.add("hidden");
+  if (hadFocus) {
+    const buyBtn = $("#buy-movie-credits-button");
+    const target = buyBtn && !buyBtn.classList.contains("hidden") ? buyBtn : $("#create-movie-button");
+    target?.focus?.();
+  }
 }
 
 async function startMovieCreditsCheckout(packId, buttonEl) {
