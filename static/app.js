@@ -8712,7 +8712,7 @@ function renderCharacterStage() {
     note.textContent =
       selectedCount > 0
         ? `${selectedCount} selected for your next story · ${STARTER_CHARACTERS.length} ready on stage`
-        : `${STARTER_CHARACTERS.length} watercolor characters ready`;
+        : `${STARTER_CHARACTERS.length} starter characters ready`;
   }
   stage.innerHTML = "";
   STARTER_CHARACTERS.forEach((character) => {
@@ -8723,11 +8723,19 @@ function renderCharacterStage() {
     const portraitWrap = document.createElement("div");
     portraitWrap.className = "stage-actor-portrait";
     portraitWrap.title = `Customize ${character.name}`;
-    const img = document.createElement("img");
-    img.src = character.portraitUrl;
-    img.alt = `${character.name} watercolor portrait`;
-    img.loading = "lazy";
-    portraitWrap.append(img);
+    if (character.portraitUrl) {
+      const img = document.createElement("img");
+      img.src = character.portraitUrl;
+      img.alt = `${character.name} watercolor portrait`;
+      img.loading = "lazy";
+      portraitWrap.append(img);
+    } else {
+      const monogram = document.createElement("span");
+      monogram.className = "character-card-monogram";
+      monogram.setAttribute("aria-hidden", "true");
+      monogram.textContent = character.name.slice(0, 2).toUpperCase();
+      portraitWrap.append(monogram);
+    }
     if (selected) {
       const badge = document.createElement("span");
       badge.className = "stage-actor-badge";
@@ -8738,7 +8746,7 @@ function renderCharacterStage() {
       loadCharacterIntoForm(character, { asNewCopy: true });
       setStatus(
         $("#character-form-status"),
-        `Loaded ${character.name}'s watercolor portrait and look into the builder. Tweak anything and click Save my version, or click Paint watercolor portrait for a custom look.`
+        `Loaded ${character.name}'s look into the builder. Tweak anything and click Save my version, or click Paint watercolor portrait for a custom look.`
       );
     });
 
@@ -8782,7 +8790,7 @@ function renderCharacterStage() {
       loadCharacterIntoForm(character, { asNewCopy: true });
       setStatus(
         $("#character-form-status"),
-        `Loaded ${character.name}'s watercolor portrait and look into the builder. Make them yours and click Save my version.`
+        `Loaded ${character.name}'s look into the builder. Make them yours and click Save my version.`
       );
     });
 
@@ -8881,6 +8889,13 @@ async function renderCharactersGallery() {
 
     const art = document.createElement("div");
     art.className = "character-card-art";
+    const showMonogram = () => {
+      const monogram = document.createElement("div");
+      monogram.className = "character-card-monogram";
+      monogram.setAttribute("aria-hidden", "true");
+      monogram.textContent = (character.name || "?").slice(0, 2).toUpperCase();
+      art.replaceChildren(monogram);
+    };
     const portraitBlob = portraits[idx];
     if (portraitBlob) {
       const img = document.createElement("img");
@@ -8891,15 +8906,12 @@ async function renderCharactersGallery() {
       art.append(img);
     } else if (character.portraitUrl) {
       const img = document.createElement("img");
-      img.src = character.portraitUrl;
       img.alt = `${character.name} watercolor portrait`;
+      img.addEventListener("error", showMonogram, { once: true });
       art.append(img);
+      img.src = character.portraitUrl;
     } else {
-      const monogram = document.createElement("div");
-      monogram.className = "character-card-monogram";
-      monogram.setAttribute("aria-hidden", "true");
-      monogram.textContent = (character.name || "?").slice(0, 2).toUpperCase();
-      art.append(monogram);
+      showMonogram();
     }
 
     const body = document.createElement("div");

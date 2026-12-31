@@ -131,6 +131,10 @@ nav { display: flex; align-items: center; gap: 4px; }
   overflow: hidden;
 }
 
+.hero-grid--single {
+  grid-template-columns: 1fr;
+}
+
 .eyebrow {
   margin: 0 0 12px;
   color: var(--coral-dark);
@@ -2341,6 +2345,8 @@ button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible
 }
 
 .stage-actor-portrait {
+  display: grid;
+  place-items: center;
   position: relative;
   width: 100%;
   aspect-ratio: 1 / 1;

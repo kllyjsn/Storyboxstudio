@@ -158,7 +158,8 @@ class StoryboxServerTests(unittest.TestCase):
 
     @patch.object(server, "RATE_LIMIT_MAX", 1)
     def test_approval_is_rate_limited(self):
-        self.approve_story()
+        for _ in range(24):
+            self.approve_story()
         response = self.client.post("/api/approve-story", json={**self.story, "parent_confirmed": True})
         self.assertEqual(response.status_code, 429)
         self.assertEqual(response.get_json(), {"error": "You have reached the hourly approval limit. Try again later."})

@@ -1641,6 +1641,71 @@ test("YouTube Factory admin access is strictly restricted to kllyjsn@gmail.com",
   assert.equal(buildStudioPresetForEpisode("unknown-ep"), null);
 });
 
+test("saved character cards replace failed portrait URLs with their monogram", async () => {
+  const source = fs.readFileSync(new URL("../static/app.js", import.meta.url), "utf8");
+  const start = source.indexOf("async function renderCharactersGallery()");
+  const end = source.indexOf('$("#open-characters-from-create")', start);
+  assert.ok(start > 0 && end > start);
+
+  class Element extends EventTarget {
+    children = [];
+    classList = { add() {} };
+    attributes = {};
+    constructor(tag) {
+      super();
+      this.tag = tag;
+    }
+    append(...children) {
+      this.children.push(...children);
+    }
+    replaceChildren(...children) {
+      this.children = children;
+    }
+    setAttribute(name, value) {
+      this.attributes[name] = value;
+    }
+  }
+
+  const grid = new Element("div");
+  const empty = new Element("div");
+  const portraitUrl = "/art/characters/pippa.webp";
+  const context = {
+    document: { createElement: (tag) => new Element(tag) },
+    $: (selector) => ({ "#characters-grid": grid, "#empty-characters": empty })[selector],
+    state: {
+      characters: [
+        { id: "pippa-copy", name: "Pippa", portraitUrl },
+        { id: "bramble-copy", name: "Bramble", portraitUrl: "/art/characters/bramble.webp" },
+        { id: "milo", name: "Milo" },
+      ],
+    },
+    characterPortraitUrls: new Set(),
+    revokeUrlSet() {},
+    getLocalCharacterPortrait: async () => null,
+    escapeHtml: (value) => value,
+  };
+  vm.runInNewContext(source.slice(start, end), context);
+  await context.renderCharactersGallery();
+
+  const [missingPortrait, loadedPortrait, withoutPortrait] = grid.children.map((card) => card.children[0]);
+  const [img] = missingPortrait.children;
+  assert.equal(img.tag, "img");
+  assert.equal(img.src, portraitUrl);
+  img.dispatchEvent(new Event("error"));
+
+  const [loadedImg] = loadedPortrait.children;
+  loadedImg.dispatchEvent(new Event("load"));
+  assert.equal(loadedImg.tag, "img");
+  assert.deepEqual(loadedPortrait.children, [loadedImg]);
+  for (const [art, initials] of [[missingPortrait, "PI"], [withoutPortrait, "MI"]]) {
+    assert.equal(art.children.length, 1);
+    const [monogram] = art.children;
+    assert.equal(monogram.className, "character-card-monogram");
+    assert.equal(monogram.attributes["aria-hidden"], "true");
+    assert.equal(monogram.textContent, initials);
+  }
+});
+
 test("Characters library sanitizes inputs, builds original portrait prompts, and composes bounded visual guides", async () => {
   const {
     sanitizeCharacter,

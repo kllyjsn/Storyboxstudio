@@ -8,6 +8,8 @@ __pycache__/
 node_modules/
 data/*
 !data/.gitkeep
+!data/synthetic_fixtures/
+/proof-output/
 !data/editorial-inbox/
 !data/editorial-inbox/**
 factory/output/
