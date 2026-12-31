@@ -1,10 +1,20 @@
 #!/usr/bin/env node
 import { spawn } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { handleLearnRequest } from "../netlify/functions/learn.mjs";
+import {
+  EDITORIAL_MEDIA_CHUNK_SIZE,
+  putEditorialCaptions,
+  putEditorialVideoChunk,
+  putEditorialVideoManifest,
+  updateEditorialInboxItem,
+  upsertEditorialInboxItem,
+} from "../netlify/lib/editorial-inbox.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(__dirname, "..");
@@ -63,8 +73,156 @@ function createSyntheticStory() {
   };
 }
 
-function startLocalServer() {
+async function createQaLearnStore() {
+  const blobs = new Map();
+  const store = {
+    async get(key, opts) {
+      const entry = blobs.get(key);
+      if (!entry) return null;
+      if (opts?.type === "json") return JSON.parse(Buffer.from(entry.data).toString("utf8"));
+      if (opts?.type === "arrayBuffer") {
+        const buf = Buffer.from(entry.data);
+        return buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength);
+      }
+      return Buffer.from(entry.data).toString("utf8");
+    },
+    async set(key, value, opts) {
+      const data = typeof value === "string" ? Buffer.from(value, "utf8") : Buffer.from(value);
+      blobs.set(key, { data, metadata: opts?.metadata || {} });
+    },
+    async setJSON(key, value, opts) {
+      blobs.set(key, { data: Buffer.from(JSON.stringify(value), "utf8"), metadata: opts?.metadata || {} });
+    },
+    async getMetadata(key) {
+      const entry = blobs.get(key);
+      return entry ? { metadata: entry.metadata } : null;
+    },
+    async delete(key) {
+      blobs.delete(key);
+    },
+    async list({ prefix = "" } = {}) {
+      return {
+        blobs: Array.from(blobs.keys())
+          .filter((key) => key.startsWith(prefix))
+          .map((key) => ({ key })),
+      };
+    },
+  };
+
+  const sampleMp4Path = path.resolve(STATIC_DIR, "art/storybox-preview-60s.mp4");
+  const mp4Bytes = fs.readFileSync(sampleMp4Path);
+  const videoSha256 = crypto.createHash("sha256").update(mp4Bytes).digest("hex");
+  const chunkSize = EDITORIAL_MEDIA_CHUNK_SIZE;
+  const chunkCount = Math.ceil(mp4Bytes.length / chunkSize);
+  for (let i = 0; i < chunkCount; i++) {
+    const slice = mp4Bytes.subarray(i * chunkSize, (i + 1) * chunkSize);
+    await putEditorialVideoChunk("learn-math-qa", i, slice, { store });
+  }
+  await putEditorialVideoManifest(
+    "learn-math-qa",
+    {
+      contentType: "video/mp4",
+      totalBytes: mp4Bytes.length,
+      chunkSize,
+      chunkCount,
+      sha256: videoSha256,
+      filename: "learn-math-qa.mp4",
+    },
+    { store }
+  );
+  const srtText =
+    "1\n00:00:00,000 --> 00:00:03,200\nTap, tap, glow! Look at the golden moon.\n\n" +
+    "2\n00:00:03,400 --> 00:00:06,600\nOne tap, two taps, and a warm golden glow.\n";
+  const srtBytes = Buffer.from(srtText, "utf8");
+  const captionsSha256 = crypto.createHash("sha256").update(srtBytes).digest("hex");
+  await putEditorialCaptions("learn-math-qa", srtBytes, { store, expectedSha256: captionsSha256 });
+  const sub = await upsertEditorialInboxItem(
+    {
+      id: "learn-math-qa",
+      title: "Tap, Tap, Glow! — Rhythm, Contrast & First Patterns",
+      seriesTitle: "Storybox Learn: First Math",
+      ageBand: "0-12m",
+      topic: "math",
+      contentType: "story-film",
+      runtimeLabel: "1:17",
+      hook: "Gentle repeating AAB patterns and high-contrast watercolor shapes.",
+      synopsis: "Calm infant pattern co-viewing with tap-tap-glow rhythm and parent turn-taking.",
+      learningGoal: "Introduce visual contrast and repeating AAB patterns (tap, tap, glow).",
+      qualityRubric: "Birth-to-12m developmental pacing, high contrast, clean English narration, and screen-free companion.",
+      videoUrl: `https://storybox-studio.netlify.app/hosted/${videoSha256.slice(0, 16)}.mp4`,
+      captionsUrl: `https://storybox-studio.netlify.app/hosted/${captionsSha256.slice(0, 16)}.srt`,
+      mediaIntegrity: { videoSha256, captionsSha256 },
+      sceneProvenance: {
+        model: "google/veo-3.1-fast",
+        prompt: "Original watercolor infant math rhythm scenes.",
+        sourceRecord: `https://storybox-studio.netlify.app/hosted/scene-${videoSha256.slice(0, 16)}.json`,
+        contentHash: videoSha256,
+        license: "original-storybox",
+        generationSettings: "16:9 watercolor 1080p silent Veo 3.1 + English narration.",
+        rightsRecord: "factory/learn-math/learn-math-01-rhythm-patterns/rights.json",
+        containsChildPhoto: false,
+        livingArtistImitation: false,
+        thirdPartyFranchise: false,
+      },
+      transcript: "Tap, tap, glow! Look at the golden moon. One tap, two taps, and a warm golden glow.",
+      parentGuide: {
+        whyItMatters: "Slow visual contrast and steady repeating AAB rhythms support early auditory tracking.",
+        talkAbout: ["Tap twice on tap-tap and pause with a smile on glow."],
+        tryTogether: "Try Kitchen Rhythm & Contrast Cards on the floor mat.",
+      },
+      offlineCompanion: {
+        title: "Kitchen Rhythm & Contrast Cards",
+        activity: "Tap a wooden spoon twice and wave a soft scarf in an AAB rhythm.",
+        materials: ["1 wooden spoon", "1 soft scarf"],
+        prompts: ["Tap, tap, whoosh!"],
+        drawingPrompt: "Draw a bold circle and star.",
+      },
+      standardsAlignments: [
+        {
+          frameworkId: "head-start-elof",
+          frameworkName: "Head Start Early Learning Outcomes Framework",
+          code: "IT-C 8",
+          description: "Attends to repeating visual and auditory sequences.",
+          sourceUrl: "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
+        },
+      ],
+      sourceNotes: [
+        {
+          title: "Head Start Early Learning Outcomes Framework",
+          organization: "HHS Office of Head Start",
+          url: "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
+          note: "Developmental progression reference.",
+        },
+      ],
+    },
+    { store }
+  );
+  await updateEditorialInboxItem(
+    "learn-math-qa",
+    {
+      revisionId: sub.item.revisionId,
+      status: "published",
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: {
+        scores: {
+          accuracy: 5,
+          developmentalFit: 5,
+          learningDesign: 5,
+          craft: 5,
+          safety: 5,
+          accessibility: 5,
+          culturalCare: 5,
+        },
+      },
+    },
+    { store }
+  );
+  return store;
+}
+
+async function startLocalServer() {
   const recordedMetrics = [];
+  const qaLearnStore = await createQaLearnStore();
   const server = http.createServer(async (req, res) => {
     const url = new URL(req.url || "/", "http://127.0.0.1");
     const sendJson = (status, data) => {
@@ -107,62 +265,21 @@ function startLocalServer() {
       return sendJson(200, { ok: true });
     }
     if (url.pathname === "/api/learn") {
-      if (url.searchParams.get("video") === "learn-math-qa") {
-        const videoFile = path.resolve(STATIC_DIR, "art/storybox-preview-60s.mp4");
-        const stat = fs.statSync(videoFile);
-        res.writeHead(200, {
-          "Content-Type": "video/mp4",
-          "Content-Length": String(stat.size),
-          "Accept-Ranges": "bytes",
-        });
-        fs.createReadStream(videoFile).pipe(res);
-        return;
-      }
-      if (url.searchParams.get("captions") === "learn-math-qa") {
-        const vttFile = path.resolve(STATIC_DIR, "art/storybox-preview-60s.vtt");
-        const vtt = fs.readFileSync(vttFile);
-        res.writeHead(200, {
-          "Content-Type": "text/vtt; charset=utf-8",
-          "Content-Length": String(vtt.byteLength),
-        });
-        res.end(vtt);
-        return;
-      }
-      return sendJson(200, {
-        items: [
-          {
-            id: "learn-math-qa",
-            title: "Tap, Tap, Glow! — Rhythm, Contrast & First Patterns",
-            ageBand: "0-12m",
-            topic: "math",
-            contentType: "story-film",
-            runtimeLabel: "1:17",
-            learningGoal: "Introduce visual contrast and repeating AAB patterns.",
-            videoUrl: "/api/learn?video=learn-math-qa",
-            captionsUrl: "/api/learn?captions=learn-math-qa",
-            transcript: "Tap, tap, glow!",
-            parentGuide: {
-              whyItMatters: "Slow visual contrast supports early pattern perception.",
-              talkAbout: ["Tap twice and pause on glow."],
-              tryTogether: "Try Kitchen Rhythm & Contrast Cards.",
-            },
-            offlineCompanion: {
-              title: "Kitchen Rhythm & Contrast Cards",
-              activity: "Tap a wooden spoon twice and wave a scarf.",
-              materials: ["1 wooden spoon", "1 soft scarf"],
-              prompts: ["Tap, tap, whoosh!"],
-              drawingPrompt: "Draw a large circle and star.",
-            },
-            standardsAlignments: [],
-            sourceNotes: [],
-          },
-        ],
-        topics: [{ id: "math", label: "Math" }],
-        ageBands: [{ id: "0-12m", label: "0–12 months" }],
-        mathPaths: [],
-        qualityCriteria: [],
-        standardsDisclaimer: "Not affiliated with or endorsed by referenced frameworks.",
+      const headers = new Headers();
+      if (req.headers.range) headers.set("range", String(req.headers.range));
+      const webReq = new Request(`http://127.0.0.1${url.pathname}${url.search}`, {
+        method: req.method || "GET",
+        headers,
       });
+      const webRes = await handleLearnRequest(webReq, { store: qaLearnStore, gitItems: [] });
+      const outHeaders = {};
+      webRes.headers.forEach((value, key) => {
+        outHeaders[key] = value;
+      });
+      res.writeHead(webRes.status, outHeaders);
+      const buf = Buffer.from(await webRes.arrayBuffer());
+      res.end(buf);
+      return;
     }
 
     const rel = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
@@ -751,7 +868,7 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
           height: video.videoHeight || 0,
           played,
           capSrc,
-          capVtt: /^WEBVTT\\b/.test(capText.trim()),
+          capVtt: /^WEBVTT\\b/.test(capText.trim()) && capText.includes("Tap, tap, glow!"),
           overflow,
         };
       })()`
@@ -765,7 +882,7 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
         learnPlaybackCheck.capVtt &&
         learnPlaybackCheck.overflow <= 1,
       `Learn modal plays hosted 1080p video inline with WebVTT captions and zero overflow at ${viewport.width}px`,
-      `${learnPlaybackCheck.width}x${learnPlaybackCheck.height}, played=${learnPlaybackCheck.played}, vtt=${learnPlaybackCheck.capVtt}, overflow=${learnPlaybackCheck.overflow}px`
+      `${learnPlaybackCheck.reason || `${learnPlaybackCheck.width}x${learnPlaybackCheck.height}`}, played=${learnPlaybackCheck.played}, vtt=${learnPlaybackCheck.capVtt}, overflow=${learnPlaybackCheck.overflow}px`
     );
   } finally {
     await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
