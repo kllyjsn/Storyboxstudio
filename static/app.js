@@ -7054,7 +7054,7 @@ function renderEditorialInbox(data) {
       );
       const learnPayload = includeLearn
         ? collectEditorialLearnReviewPayload(card, {
-            force: action === "published" && hasStudioScores,
+            force: (action === "published" || action === "approved") && hasStudioScores,
           })
         : {};
       if (learnPayload.error) {
@@ -7062,27 +7062,50 @@ function renderEditorialInbox(data) {
         if (status) status.textContent = learnPayload.error;
         return;
       }
-      if (action === "published") {
-        const alreadyPassed = card?.dataset.editorialQualityPassed === "true";
-        const submittedScores = learnPayload.qualityReview?.scores;
-        const submittedPassed = Boolean(
-          submittedScores &&
-            LEARN_QUALITY_CRITERIA_ENTRIES.every(
-              ([key]) => Number(submittedScores[key] || 0) >= 4
-            )
+      const submittedScores = learnPayload.qualityReview?.scores;
+      const submittedValues = submittedScores
+        ? LEARN_QUALITY_CRITERIA_ENTRIES.map(([key]) => Number(submittedScores[key] || 0))
+        : [];
+      const submittedPassed = Boolean(
+        submittedScores &&
+          submittedValues.every((n) => n >= 4) &&
+          submittedValues.reduce((sum, n) => sum + n, 0) >= 32
+      );
+      const alreadyPassed = card?.dataset.editorialQualityPassed === "true";
+      const effectiveQualityPassed = submittedScores ? submittedPassed : alreadyPassed;
+      let targetStatus = action;
+      if (action === "approved" && effectiveQualityPassed && learnPayload.editorialOverrides) {
+        const ov = learnPayload.editorialOverrides;
+        const completedLearn = Boolean(
+          ov.topic &&
+            ov.transcript &&
+            ov.parentGuide &&
+            ov.offlineCompanion &&
+            Array.isArray(ov.standardsAlignments) &&
+            ov.standardsAlignments.length > 0 &&
+            Array.isArray(ov.sourceNotes) &&
+            ov.sourceNotes.length > 0
         );
-        if (!alreadyPassed && !submittedPassed) {
-          if (studio) studio.open = true;
-          const status = card?.querySelector(".editorial-item-status");
-          if (status) {
-            status.textContent =
-              "Score the 7-part Storybox quality rubric (4–5) in Storybox Learn studio below before publishing.";
-          }
-          return;
+        if (completedLearn) targetStatus = "published";
+      }
+      if (targetStatus === "published" && !effectiveQualityPassed) {
+        if (studio) {
+          studio.open = true;
+          const firstNeededScore =
+            [...studio.querySelectorAll("[data-learn-score]")].find(
+              (sel) => Number(sel.value || 0) < 4
+            ) || studio.querySelector("[data-learn-score]");
+          firstNeededScore?.focus();
         }
+        const status = card?.querySelector(".editorial-item-status");
+        if (status) {
+          status.textContent =
+            "Score all 7 Storybox quality rubric criteria (4–5 each, at least 32/35 total) in Storybox Learn studio below before publishing.";
+        }
+        return;
       }
       updateEditorialItem(card, {
-        status: action,
+        status: targetStatus,
         editorNote: note,
         trustClearances,
         ...learnPayload,

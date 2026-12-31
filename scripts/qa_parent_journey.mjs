@@ -1067,12 +1067,20 @@ async function runEditorialInboxQa(cdp, baseUrl, getEditorialPatchLog) {
         if (!nonLearnBtn || nonLearnPublishBtn || !readyBtn) {
           return { ok: false, reason: "button gating mismatch" };
         }
-        // Clicking Approve & publish without rubric scores must block and open the rubric drawer
+        // Clicking Approve & publish without rubric scores must block, open the rubric drawer, and focus the first score
         readyBtn.click();
         await new Promise((r) => setTimeout(r, 100));
         const blockedStatus = readyCard.querySelector(".editorial-item-status")?.textContent || "";
         const studioOpenAfterBlock = Boolean(readyCard.querySelector(".editorial-learn-studio")?.open);
-        // Score all 7 rubric fields (5/5) and click Approve & publish in one click
+        const focusedScoreOnBlock = Boolean(document.activeElement?.matches?.("[data-learn-score]"));
+        // Scoring 28/35 (all 4s, below 32/35 bar) must also stay blocked
+        readyCard.querySelectorAll("[data-learn-score]").forEach((sel) => {
+          sel.value = "4";
+          sel.dispatchEvent(new Event("change", { bubbles: true }));
+        });
+        readyBtn.click();
+        await new Promise((r) => setTimeout(r, 100));
+        // Score all 7 rubric fields (5/5 = 35/35) and click Approve & publish in one click
         readyCard.querySelectorAll("[data-learn-score]").forEach((sel) => {
           sel.value = "5";
           sel.dispatchEvent(new Event("change", { bubbles: true }));
@@ -1085,6 +1093,7 @@ async function runEditorialInboxQa(cdp, baseUrl, getEditorialPatchLog) {
           readyLabel: readyBtn.textContent.trim(),
           blockedStatus,
           studioOpenAfterBlock,
+          focusedScoreOnBlock,
         };
       })()`
     );
@@ -1093,8 +1102,9 @@ async function runEditorialInboxQa(cdp, baseUrl, getEditorialPatchLog) {
       check.ok &&
         check.nonLearnLabel === "Approve" &&
         check.readyLabel === "Approve & publish" &&
-        check.blockedStatus.includes("Score the 7-part Storybox quality rubric") &&
+        check.blockedStatus.includes("32/35") &&
         check.studioOpenAfterBlock &&
+        check.focusedScoreOnBlock &&
         patches.length === 1 &&
         patches[0].id === "qa-learn-ready" &&
         patches[0].status === "published" &&
