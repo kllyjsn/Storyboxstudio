@@ -420,28 +420,28 @@ EPISODES = [
         "offlineCompanion": {
             "title": "Household Shape & Spatial Hunt",
             "activity": (
-                "Place a laundry basket in the middle of the rug with 3 round items and 3 square items nearby. "
-                "Invite your child to put all ROUND things INSIDE the basket and SQUARE things BESIDE it, stack a taller and shorter tower, "
+                "Place a laundry basket in the middle of the rug with 3 round items and 3 cube or box-shaped items nearby. "
+                "Invite your child to put all ROUND things INSIDE the basket and CUBE or BOX things BESIDE it, count a 4-block taller tower and 2-block shorter tower, "
                 "and finish with spatial Simon Says (above your head, beside the pillow)."
             ),
-            "materials": ["1 laundry basket or box", "3 round items (cups, lids, balls)", "3 square/box items (blocks, books)"],
+            "materials": ["1 laundry basket or box", "3 round items (cups, lids, balls)", "3 cube or box items (wooden blocks, small boxes)"],
             "prompts": [
-                "Does this belong with the round things or the square things?",
+                "Does this belong with the round things or the cube/box things? Can you feel the six flat faces on a wooden cube?",
                 "Can you put your plush toy BESIDE the basket? Now INSIDE the basket!",
             ],
-            "drawingPrompt": "Draw one tall tower beside one short tower, and draw a round sun above both.",
+            "drawingPrompt": "Draw one 4-block tall tower beside one 2-block short tower, and draw a round sun above both.",
         },
         "scenes": [
             {
                 "imagePrompt": (
                     "A sunlit garden meadow clearing where Pippa the cream rabbit in her sage cardigan and Bramble the brown bear "
-                    "sit around a woven mat covered with smooth round river pebbles and square wooden blocks, warm morning light. " + WATERCOLOR_STYLE
+                    "sit around a woven mat covered with smooth round river pebbles and wooden cube blocks, warm morning light. " + WATERCOLOR_STYLE
                 ),
                 "motionPrompt": (
-                    "Pippa picks up a smooth round pebble and rolls it gently on the mat while Bramble holds up a square wooden block, "
+                    "Pippa picks up a smooth round pebble and rolls it gently on the mat while Bramble holds up a wooden cube block, "
                     "dappled sunlight swaying through garden leaves. Smooth storybook motion, no text, no speech."
                 ),
-                "narration": "Welcome to the garden clearing! Pippa and Bramble are building a cozy nook. Look at all the shapes—round pebbles and square blocks!",
+                "narration": "Welcome to the garden clearing! Pippa and Bramble are building a cozy nook. Look at all the shapes—round pebbles and wooden cube blocks!",
                 "pauseAfter": 1.8,
             },
             {
@@ -450,7 +450,7 @@ EPISODES = [
                     "a wooden bowl filled with smooth round river pebbles on the left, and a neat row of natural wooden cube blocks on the right. " + WATERCOLOR_STYLE
                 ),
                 "motionPrompt": (
-                    "Gentle slow pan from the bowl of smooth round pebbles to the neat line of square wooden blocks as morning light glows softly. "
+                    "Gentle slow pan from the bowl of smooth round pebbles to the neat line of wooden cube blocks as morning light glows softly. "
                     "Calm storybook motion, no text, no speech."
                 ),
                 "narration": "Let's sort them by shape! Smooth round pebbles go together... and wooden cube blocks—each with six flat square faces—go together.",
