@@ -7818,7 +7818,7 @@ function openLearnDetailModal(item, openerEl = null) {
   let canPlayInlineVideo = false;
   if (videoUrl) {
     try {
-      canPlayInlineVideo = new URL(videoUrl).origin === window.location.origin;
+      canPlayInlineVideo = new URL(videoUrl, window.location.origin).origin === window.location.origin;
     } catch {
       canPlayInlineVideo = false;
     }
@@ -7826,7 +7826,7 @@ function openLearnDetailModal(item, openerEl = null) {
   let captionsIsVtt = false;
   if (captionsUrl) {
     try {
-      const parsedCap = new URL(captionsUrl);
+      const parsedCap = new URL(captionsUrl, window.location.origin);
       captionsIsVtt =
         parsedCap.pathname.toLowerCase().endsWith(".vtt") ||
         (parsedCap.origin === window.location.origin &&

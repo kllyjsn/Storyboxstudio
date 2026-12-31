@@ -106,6 +106,64 @@ function startLocalServer() {
       recordedMetrics.push(body);
       return sendJson(200, { ok: true });
     }
+    if (url.pathname === "/api/learn") {
+      if (url.searchParams.get("video") === "learn-math-qa") {
+        const videoFile = path.resolve(STATIC_DIR, "art/storybox-preview-60s.mp4");
+        const stat = fs.statSync(videoFile);
+        res.writeHead(200, {
+          "Content-Type": "video/mp4",
+          "Content-Length": String(stat.size),
+          "Accept-Ranges": "bytes",
+        });
+        fs.createReadStream(videoFile).pipe(res);
+        return;
+      }
+      if (url.searchParams.get("captions") === "learn-math-qa") {
+        const vttFile = path.resolve(STATIC_DIR, "art/storybox-preview-60s.vtt");
+        const vtt = fs.readFileSync(vttFile);
+        res.writeHead(200, {
+          "Content-Type": "text/vtt; charset=utf-8",
+          "Content-Length": String(vtt.byteLength),
+        });
+        res.end(vtt);
+        return;
+      }
+      return sendJson(200, {
+        items: [
+          {
+            id: "learn-math-qa",
+            title: "Tap, Tap, Glow! — Rhythm, Contrast & First Patterns",
+            ageBand: "0-12m",
+            topic: "math",
+            contentType: "story-film",
+            runtimeLabel: "1:17",
+            learningGoal: "Introduce visual contrast and repeating AAB patterns.",
+            videoUrl: "/api/learn?video=learn-math-qa",
+            captionsUrl: "/api/learn?captions=learn-math-qa",
+            transcript: "Tap, tap, glow!",
+            parentGuide: {
+              whyItMatters: "Slow visual contrast supports early pattern perception.",
+              talkAbout: ["Tap twice and pause on glow."],
+              tryTogether: "Try Kitchen Rhythm & Contrast Cards.",
+            },
+            offlineCompanion: {
+              title: "Kitchen Rhythm & Contrast Cards",
+              activity: "Tap a wooden spoon twice and wave a scarf.",
+              materials: ["1 wooden spoon", "1 soft scarf"],
+              prompts: ["Tap, tap, whoosh!"],
+              drawingPrompt: "Draw a large circle and star.",
+            },
+            standardsAlignments: [],
+            sourceNotes: [],
+          },
+        ],
+        topics: [{ id: "math", label: "Math" }],
+        ageBands: [{ id: "0-12m", label: "0–12 months" }],
+        mathPaths: [],
+        qualityCriteria: [],
+        standardsDisclaimer: "Not affiliated with or endorsed by referenced frameworks.",
+      });
+    }
 
     const rel = url.pathname === "/" ? "index.html" : url.pathname.replace(/^\/+/, "");
     const target = path.resolve(STATIC_DIR, rel);
@@ -650,6 +708,64 @@ async function runParentJourneyAtViewport(cdp, baseUrl, viewport) {
         notificationCheck.overflowAfterCredits <= 1,
       `Movie credit packs drawer renders Option A packs ($9/$24/$49) with zero overflow at ${viewport.width}px`,
       `packs=${notificationCheck.creditPackCount}, overflow=${notificationCheck.overflowAfterCredits}px`
+    );
+
+    const learnPlaybackCheck = await evalInPage(
+      cdp,
+      sessionId,
+      `(async () => {
+        document.querySelector('[data-view-link="learn"]')?.click();
+        for (let i = 0; i < 40; i++) {
+          if (document.querySelector('[data-learn-open="learn-math-qa"]')) break;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        const openBtn = document.querySelector('[data-learn-open="learn-math-qa"]');
+        if (!openBtn) return { ok: false, reason: "learn card missing" };
+        openBtn.click();
+        await new Promise((r) => setTimeout(r, 150));
+        const video = document.querySelector('#learn-detail-modal video');
+        const track = document.querySelector('#learn-detail-modal track[kind="captions"]');
+        if (!video) return { ok: false, reason: "learn video element missing" };
+        if (video.readyState < 1) {
+          await new Promise((resolve) => {
+            const done = () => resolve();
+            video.addEventListener("loadedmetadata", done, { once: true });
+            setTimeout(done, 4000);
+          });
+        }
+        video.muted = true;
+        let played = false;
+        try {
+          await video.play();
+          played = !video.paused;
+          video.pause();
+        } catch {}
+        const capSrc = track?.getAttribute("src") || "";
+        const capText = capSrc ? await fetch(capSrc).then((r) => (r.ok ? r.text() : "")) : "";
+        const overflow = document.documentElement.scrollWidth - window.innerWidth;
+        document.querySelector("#learn-detail-close")?.click();
+        return {
+          ok: true,
+          src: video.querySelector("source")?.getAttribute("src") || video.currentSrc || "",
+          width: video.videoWidth || 0,
+          height: video.videoHeight || 0,
+          played,
+          capSrc,
+          capVtt: /^WEBVTT\\b/.test(capText.trim()),
+          overflow,
+        };
+      })()`
+    );
+    assertCheck(
+      learnPlaybackCheck.ok &&
+        learnPlaybackCheck.src.includes("/api/learn?video=learn-math-qa") &&
+        learnPlaybackCheck.width === 1920 &&
+        learnPlaybackCheck.height === 1080 &&
+        learnPlaybackCheck.played &&
+        learnPlaybackCheck.capVtt &&
+        learnPlaybackCheck.overflow <= 1,
+      `Learn modal plays hosted 1080p video inline with WebVTT captions and zero overflow at ${viewport.width}px`,
+      `${learnPlaybackCheck.width}x${learnPlaybackCheck.height}, played=${learnPlaybackCheck.played}, vtt=${learnPlaybackCheck.capVtt}, overflow=${learnPlaybackCheck.overflow}px`
     );
   } finally {
     await cdp.send("Target.closeTarget", { targetId }).catch(() => {});

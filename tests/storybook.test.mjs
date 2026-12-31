@@ -3557,6 +3557,14 @@ test("Storybox Learn enforces quality review, Take it offline companion, privacy
   assert.equal(pubVideoRangeRes.headers.get("content-range"), `bytes 0-15/${sampleVideo.length}`);
   assert.equal(Buffer.from(await pubVideoRangeRes.arrayBuffer()).toString("utf8"), "0123456789abcdef");
 
+  const pubVideoFullRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?video=math-pattern-boat"),
+    { store: rawStore }
+  );
+  assert.equal(pubVideoFullRes.status, 200);
+  assert.equal(pubVideoFullRes.headers.get("cache-control"), "public, max-age=0, must-revalidate");
+  assert.equal(Buffer.from(await pubVideoFullRes.arrayBuffer()).toString("utf8"), sampleVideo.toString("utf8"));
+
   const pubVideoHeadRes = await handleLearnRequest(
     new Request("https://storybox-studio.netlify.app/api/learn?video=math-pattern-boat", { method: "HEAD" }),
     { store: rawStore }
@@ -3569,10 +3577,44 @@ test("Storybox Learn enforces quality review, Take it offline companion, privacy
     { store: rawStore }
   );
   assert.equal(pubCapRes.status, 200);
+  assert.equal(pubCapRes.headers.get("cache-control"), "public, max-age=0, must-revalidate");
   assert.match(pubCapRes.headers.get("content-type") || "", /text\/vtt/);
   const pubCapText = await pubCapRes.text();
   assert.match(pubCapText, /^WEBVTT\n\n/);
   assert.match(pubCapText, /00:00:00\.000 --> 00:00:03\.250/);
+
+  // Published revision with a DIFFERENT hash must not expose an earlier revision's hosted upload
+  const externalVideoSha = "a".repeat(64);
+  const externalCapSha = "b".repeat(64);
+  const extSub = await upsertEditorialInboxItem(
+    {
+      ...submitted.item,
+      videoUrl: `https://example.test/external-${externalVideoSha.slice(0, 16)}.mp4`,
+      captionsUrl: `https://example.test/external-${externalCapSha.slice(0, 16)}.srt`,
+      mediaIntegrity: { videoSha256: externalVideoSha, captionsSha256: externalCapSha },
+    },
+    { store: rawStore }
+  );
+  await updateEditorialInboxItem(
+    "math-pattern-boat",
+    {
+      revisionId: extSub.item.revisionId,
+      status: "published",
+      trustClearances: { moderation: true, rights: true, provider: true },
+      qualityReview: { scores: passingScores },
+    },
+    { store: rawStore }
+  );
+  const staleHostedVideoRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?video=math-pattern-boat"),
+    { store: rawStore }
+  );
+  assert.equal(staleHostedVideoRes.status, 404);
+  const staleHostedCapRes = await handleLearnRequest(
+    new Request("https://storybox-studio.netlify.app/api/learn?captions=math-pattern-boat"),
+    { store: rawStore }
+  );
+  assert.equal(staleHostedCapRes.status, 404);
 
   assert.throws(
     () => validateLearnPublication({ ...afterRevert.items[0], offlineCompanion: null }, { passed: true }),
