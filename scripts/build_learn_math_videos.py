@@ -2,7 +2,8 @@
 """Produce the first 3 Storybox Learn Math videos (0-12m, 1-2, 2-3) at 1080p Veo 3.1 quality.
 
 Optimizes for cost, speed, and quality:
-- Cost: Veo 3.1 Fast (1080p/8s silent) for Scene 1 hero hook + Veo 3.1 Lite (1080p/8s silent) for Scenes 2-6 (~$2.80/video).
+- Cost: Veo 3.1 Fast (1080p/8s silent) for Scene 1 hero hook + Veo 3.1 Lite (1080p/8s silent) for Scenes 2-6
+  (estimated ~$2.80/video at OpenRouter's published $0.80 Fast + $0.40 Lite rates; actual provider spend & elapsed time recorded in metadata.json).
 - Speed: Concurrent image generation, concurrent Veo video polling, concurrent TTS, with SHA-256 disk caching.
 - Quality: Consistent watercolor storybook style, forward-only 1080p animation, clean English narration,
   warm acoustic music bed (-14 LUFS), interactive developmental pauses, WebVTT captions, and offline companions.
@@ -52,11 +53,11 @@ EPISODES = [
         "hook": "Gentle repeating patterns, high-contrast watercolor shapes, and warm parent-baby turn-taking.",
         "synopsis": (
             "Designed for babies from birth to 12 months and their caregivers to watch together slowly. "
-            "A glowing golden moon, deep indigo star, and warm terracotta drum introduce soft ABAB patterns "
+            "A glowing golden moon, deep indigo star, and warm terracotta drum introduce soft AAB patterns "
             "(tap-tap-glow, round-round-tall) with unhurried pauses for clapping, smiling, and turn-taking."
         ),
         "learningGoal": (
-            "Introduce visual contrast, steady auditory pulse, and simple repeating ABAB patterns "
+            "Introduce visual contrast, steady auditory pulse, and simple repeating AAB patterns (tap, tap, glow) "
             "through calm parent-and-baby co-viewing."
         ),
         "qualityRubric": (
@@ -85,27 +86,41 @@ EPISODES = [
                 "sourceUrl": "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
             },
         ],
+        "characterAnchor": (
+            "Consistent nursery palette: warm cream cotton blanket, deep indigo night-sky tones, golden amber lantern glow, "
+            "and soft terracotta wood. High-contrast simple rounded shapes, zero characters or text."
+        ),
+        "sourceNotes": [
+            {
+                "title": "Head Start Early Learning Outcomes Framework (Birth to Five)",
+                "organization": "HHS Office of Head Start",
+                "url": "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
+                "note": "Developmental progression reference for infant early pattern and rhythm perception.",
+            },
+        ],
         "parentGuide": {
-            "summary": "Watch slowly together with baby in your lap. Tap baby's palm or sway gently on each 'tap, tap, glow' beat.",
-            "discussionPrompts": [
+            "whyItMatters": "Slow visual contrast and steady repeating AAB rhythms (tap, tap, glow) support early auditory tracking, attention, and joyful parent-baby turn-taking.",
+            "talkAbout": [
                 "Tap baby's foot or palm twice on 'tap, tap' and pause with a big smile on 'glow.'",
                 "Point to the bright golden circle and deep indigo star and name them softly.",
                 "Wait quietly during each pause so baby has time to kick, coo, or look back at you.",
             ],
-            "ageNotes": "Best enjoyed in short 1-minute co-viewing moments when baby is calm and alert.",
-            "offlineBridge": "Try the Kitchen Rhythm & Contrast Cards game on the floor mat right after watching.",
+            "tryTogether": "Watch slowly together with baby in your lap, then try the Kitchen Rhythm & Contrast Cards game on the floor mat.",
         },
         "offlineCompanion": {
             "title": "Kitchen Rhythm & Contrast Cards",
-            "durationLabel": "5–10 minutes · Screen-free",
+            "activity": (
+                "Draw one big bold circle on one sheet and one bold star on another. Hold the circle 10 inches from baby's eyes "
+                "and glide slowly left to right. Tap a wooden spoon twice on the floor (tap, tap) and wave a soft scarf (whoosh!) "
+                "three times in an AAB rhythm, pausing for baby's smile or wiggle."
+            ),
             "materials": ["1 wooden spoon", "1 soft scarf", "2 sheets of paper + dark marker"],
-            "steps": [
-                "Draw one big bold circle on one page and one bold star on the other.",
-                "Hold the circle 10 inches from baby's eyes and slowly glide it left to right.",
-                "Tap the wooden spoon twice on the floor (tap, tap) and wave the scarf gently (whoosh!).",
-                "Repeat tap-tap-whoosh three times, then pause and wait for baby's smile or wiggle.",
+            "prompts": [
+                "Tap, tap... whoosh! Watch baby's eyes track the scarf.",
+                "Pause for 3 seconds and notice baby's kick, coo, or smile.",
             ],
-            "mathConnection": "Builds early temporal pattern recognition (ABAB rhythm) and visual tracking.",
+            "drawingPrompt": "Draw two bold high-contrast shapes (a large circle and a large star) to hold up during tummy time.",
+            "mathConnection": "Builds early temporal pattern recognition (AAB rhythm) and visual tracking.",
             "safetyNote": "Always supervise baby with household objects; keep small items out of reach.",
         },
         "scenes": [
@@ -226,28 +241,39 @@ EPISODES = [
                 "sourceUrl": "https://www.naeyc.org/resources/position-statements/dap/principles",
             },
         ],
+        "characterAnchor": (
+            "Character continuity lock: Pippa is always a small cream lop-eared rabbit wearing a sage-green knit button cardigan "
+            "and bright yellow rain boots; Bramble is always a gentle warm cinnamon-brown bear with round ears and soft ochre scarf."
+        ),
+        "sourceNotes": [
+            {
+                "title": "Massachusetts Early Learning Guidelines for Infants and Toddlers",
+                "organization": "Massachusetts Department of Early Education and Care",
+                "url": "https://www.mass.gov/info-details/massachusetts-early-learning-guidelines-for-infants-and-toddlers",
+                "note": "Toddler one-to-one matching and early quantity language reference.",
+            },
+        ],
         "parentGuide": {
-            "summary": "Point to the screen together as Pippa matches her boots and counts apples. Pause to let your toddler hold up fingers.",
-            "discussionPrompts": [
+            "whyItMatters": "Toddlers learn quantity best by matching real objects one-to-one (one boot per foot) and touching items as they count one, two, three.",
+            "talkAbout": [
                 "Hold up one boot at home: 'One boot for this foot... and one boot for the other foot. Two boots!'",
                 "During the orchard scene, ask: 'Which basket has MORE apples? Can you point to it?'",
                 "Count three real snacks together right after watching, touching each one as you say 'one, two, three.'",
             ],
-            "ageNotes": "Toddlers learn quantity best by touching real objects alongside counting words.",
-            "offlineBridge": "Try the Table Setting & Apple Match game at snack time.",
+            "tryTogether": "Point together as Pippa matches her boots and counts apples, then try Table Setting & Apple Match at snack time.",
         },
         "offlineCompanion": {
             "title": "Table Setting & Apple Match",
-            "durationLabel": "10 minutes · Screen-free",
+            "activity": (
+                "Line up two shoes by the door and match one shoe to each foot ('One... two!'). Place three apples on the table "
+                "and touch each one slowly while counting 'One, two, three.' Then put 3 apples in one bowl and 1 in the other and ask which has MORE and which has LESS."
+            ),
             "materials": ["2 pairs of shoes or socks", "3 apples or wooden blocks", "2 small bowls"],
-            "steps": [
-                "Line up two shoes by the door and ask your toddler to match one shoe to each foot: 'One... two!'",
-                "Place three apples on the table and touch each one slowly while counting 'One, two, three apples.'",
-                "Put 3 apples in one bowl and 1 apple in the other. Ask: 'Which bowl has MORE? Which has LESS?'",
-                "At snack time, match one spoon to each bowl for real-life one-to-one matching.",
+            "prompts": [
+                "One boot for this foot, one boot for that foot — how many boots?",
+                "Which bowl has MORE apples? Let's touch and count together: one, two, three!",
             ],
-            "mathConnection": "Builds one-to-one correspondence, cardinality up to 3, and visual comparison of more vs. less.",
-            "safetyNote": "Use whole fruit or toddler-safe blocks; supervise closely during play.",
+            "drawingPrompt": "Trace your toddler's two feet or draw three big red apples together on paper.",
         },
         "scenes": [
             {
@@ -367,28 +393,40 @@ EPISODES = [
                 "sourceUrl": "https://www.lehrplan21.ch/fachbereiche",
             },
         ],
+        "characterAnchor": (
+            "Character continuity lock: Pippa is always a small cream rabbit wearing a sage-green knit button cardigan; "
+            "Bramble is always a gentle warm cinnamon-brown bear with round ears and soft dark eyes."
+        ),
+        "sourceNotes": [
+            {
+                "title": "Lehrplan 21 — Mathematik (Form und Raum)",
+                "organization": "Deutschschweizer Erziehungsdirektoren-Konferenz (D-EDK)",
+                "url": "https://www.lehrplan21.ch/fachbereiche",
+                "note": "Early shape sorting, height comparison, and spatial vocabulary reference.",
+            },
+        ],
         "parentGuide": {
-            "summary": "Pause whenever Pippa asks 'Where should it go?' so your child can point and say the spatial word out loud.",
-            "discussionPrompts": [
+            "whyItMatters": "Sorting shapes by feel, comparing taller vs. shorter towers, and acting out spatial words (inside, beside, above) build early geometry and spatial reasoning.",
+            "talkAbout": [
                 "Ask your child to trace a circle in the air with their finger when they see the round river pebbles.",
                 "Point to the two block towers and ask: 'Which tower is TALLER? Which one is SHORTER?'",
                 "Practice 'inside' and 'beside' with a favorite stuffed animal and a laundry basket.",
             ],
-            "ageNotes": "Ages 2–3 love being the helper—let them call out where each block or cushion belongs.",
-            "offlineBridge": "Play the Household Shape & Spatial Hunt right in your living room.",
+            "tryTogether": "Pause whenever Pippa asks 'Where should it go?' so your child can point, then play the Household Shape & Spatial Hunt.",
         },
         "offlineCompanion": {
             "title": "Household Shape & Spatial Hunt",
-            "durationLabel": "10–15 minutes · Screen-free",
+            "activity": (
+                "Place a laundry basket in the middle of the rug with 3 round items and 3 square items nearby. "
+                "Invite your child to put all ROUND things INSIDE the basket and SQUARE things BESIDE it, stack a taller and shorter tower, "
+                "and finish with spatial Simon Says (above your head, beside the pillow)."
+            ),
             "materials": ["1 laundry basket or box", "3 round items (cups, lids, balls)", "3 square/box items (blocks, books)"],
-            "steps": [
-                "Place the laundry basket in the middle of the rug and mix the round and square objects nearby.",
-                "Invite your child to sort: 'Put all the ROUND things INSIDE the basket, and all the SQUARE things BESIDE the basket!'",
-                "Stack two small towers of books or blocks and ask: 'Which tower is TALLER? Can we make it even taller?'",
-                "Finish with a quick spatial Simon Says: 'Put your hands ABOVE your head! Sit BESIDE the pillow!'",
+            "prompts": [
+                "Does this belong with the round things or the square things?",
+                "Can you put your plush toy BESIDE the basket? Now INSIDE the basket!",
             ],
-            "mathConnection": "Develops geometric attribute sorting, height comparison, and spatial vocabulary (inside, beside, above).",
-            "safetyNote": "Use lightweight household items with smooth edges for safe toddler stacking.",
+            "drawingPrompt": "Draw one tall tower beside one short tower, and draw a round sun above both.",
         },
         "scenes": [
             {
@@ -541,12 +579,12 @@ def generate_scene_image(prompt: str, out_png: Path, width: int = 1920, height: 
     return out_png
 
 
-def generate_veo_clip(first_frame_png: Path, motion_prompt: str, model: str, out_mp4: Path) -> Path:
+def generate_veo_clip(first_frame_png: Path, motion_prompt: str, model: str, out_mp4: Path) -> tuple[Path, float]:
     frame_hash = hashlib.sha256(first_frame_png.read_bytes()).hexdigest()
     sig = content_digest(model, "1080p", "8", "silent", motion_prompt, frame_hash)
     hash_path = out_mp4.with_suffix(".sha256")
     if out_mp4.exists() and out_mp4.stat().st_size > 100000 and hash_path.exists() and hash_path.read_text().strip() == sig:
-        return out_mp4
+        return out_mp4, 0.0
     out_mp4.parent.mkdir(parents=True, exist_ok=True)
 
     # Encode first frame as compact JPEG data URL for OpenRouter Veo
@@ -595,6 +633,7 @@ def generate_veo_clip(first_frame_png: Path, motion_prompt: str, model: str, out
 
     deadline = time.time() + 600
     video_url = ""
+    clip_cost_usd = 0.0
     while time.time() < deadline:
         time.sleep(6)
         st = http_json(polling_url, payload=None, method="GET", timeout=60)
@@ -603,6 +642,10 @@ def generate_veo_clip(first_frame_png: Path, motion_prompt: str, model: str, out
             urls = st.get("unsigned_urls") or []
             if urls and isinstance(urls[0], str):
                 video_url = urls[0]
+                try:
+                    clip_cost_usd = float((st.get("usage") or {}).get("cost") or 0.0)
+                except Exception:
+                    clip_cost_usd = 0.0
                 break
             raise RuntimeError(f"Completed Veo job had no unsigned_urls: {st}")
         if status in ("failed", "cancelled", "error"):
@@ -635,7 +678,7 @@ def generate_veo_clip(first_frame_png: Path, motion_prompt: str, model: str, out
     raw_mp4.unlink(missing_ok=True)
     job_cache.unlink(missing_ok=True)
     hash_path.write_text(sig, encoding="utf-8")
-    return out_mp4
+    return out_mp4, clip_cost_usd
 
 
 def synthesize_tts(text: str, voice: str, instructions: str, out_wav: Path) -> float:
@@ -716,21 +759,31 @@ def format_vtt_ts(sec: float) -> str:
     return f"{h:02d}:{m:02d}:{s:02d}.{rem:03d}"
 
 
+def format_srt_ts(seconds: float) -> str:
+    return format_vtt_ts(seconds).replace(".", ",")
+
+
 def build_episode(ep: dict) -> dict:
+    build_started = time.time()
     ep_id = ep["id"]
     ep_dir = OUT_ROOT / ep_id
     ep_dir.mkdir(parents=True, exist_ok=True)
     scenes = ep["scenes"]
+    anchor = ep.get("characterAnchor", "").strip()
     print(f"[{ep_id}] Starting build ({len(scenes)} scenes)...", flush=True)
 
-    # 1. Paint all 6 scenes in parallel + synthesize all 6 TTS lines in parallel
+    # 1. Paint all 6 scenes in parallel (with character anchor) + synthesize all 6 TTS lines in parallel
     img_paths = [ep_dir / f"scene_{i+1:02d}.png" for i in range(len(scenes))]
     wav_paths = [ep_dir / f"narration_{i+1:02d}.wav" for i in range(len(scenes))]
     clip_paths = [ep_dir / f"clip_{i+1:02d}.mp4" for i in range(len(scenes))]
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
         img_futs = [
-            pool.submit(generate_scene_image, sc["imagePrompt"], img_paths[i])
+            pool.submit(
+                generate_scene_image,
+                f"{anchor} {sc['imagePrompt']}".strip() if anchor else sc["imagePrompt"],
+                img_paths[i],
+            )
             for i, sc in enumerate(scenes)
         ]
         tts_futs = [
@@ -743,6 +796,7 @@ def build_episode(ep: dict) -> dict:
     print(f"[{ep_id}] All 6 images & 6 English narration tracks ready.", flush=True)
 
     # 2. Generate all 6 Veo 3.1 1080p silent clips in parallel (Fast for scene 1, Lite for scenes 2-6)
+    veo_cost_usd = 0.0
     with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
         vid_futs = [
             pool.submit(
@@ -755,13 +809,15 @@ def build_episode(ep: dict) -> dict:
             for i, sc in enumerate(scenes)
         ]
         for fut in vid_futs:
-            fut.result()
+            _, clip_cost = fut.result()
+            veo_cost_usd += clip_cost
     print(f"[{ep_id}] All 6 Veo 3.1 1080p clips ready.", flush=True)
 
     # 3. Build timed scene segments (each scene matches max(8.0, narration + pause + 0.6))
     #    If narration + pause > 8.0s, smoothly slow the 8s Veo clip slightly (<=1.35x) so it never loops or freezes!
     seg_paths = []
     vtt_cues = ["WEBVTT", ""]
+    srt_cues = []
     transcript_parts = []
     audio_inputs = []
     audio_filter_parts = []
@@ -792,6 +848,7 @@ def build_episode(ep: dict) -> dict:
         vtt_cues.append(f"{format_vtt_ts(start_time)} --> {format_vtt_ts(cue_end)}")
         vtt_cues.append(sc["narration"])
         vtt_cues.append("")
+        srt_cues.append(f"{i+1}\n{format_srt_ts(start_time)} --> {format_srt_ts(cue_end)}\n{sc['narration']}\n")
         transcript_parts.append(sc["narration"])
         audio_inputs.append(wav_paths[i])
         delay_ms = int(round(start_time * 1000))
@@ -846,9 +903,11 @@ def build_episode(ep: dict) -> dict:
     ])
     subprocess.run(mix_cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
-    # 6. Write WebVTT captions + 1280x720 JPEG thumbnail
+    # 6. Write SRT (for Editorial Inbox upload) + WebVTT captions + 1280x720 JPEG thumbnail
     vtt_path = ep_dir / "captions.vtt"
     vtt_path.write_text("\n".join(vtt_cues), encoding="utf-8")
+    srt_path = ep_dir / "captions.srt"
+    srt_path.write_text("\n".join(srt_cues), encoding="utf-8")
 
     thumb_path = ep_dir / "thumbnail.jpg"
     subprocess.run(
@@ -866,16 +925,20 @@ def build_episode(ep: dict) -> dict:
     secs = int(round(total_dur % 60))
     runtime_label = f"{mins}:{secs:02d}"
     video_sha = hashlib.sha256(final_mp4.read_bytes()).hexdigest()
-    captions_sha = hashlib.sha256(vtt_path.read_bytes()).hexdigest()
+    captions_sha = hashlib.sha256(srt_path.read_bytes()).hexdigest()
     thumb_sha = hashlib.sha256(thumb_path.read_bytes()).hexdigest()
+    elapsed_sec = round(time.time() - build_started, 1)
 
     meta = {
         **ep,
         "runtimeLabel": runtime_label,
         "durationSeconds": round(total_dur, 1),
+        "elapsedSeconds": elapsed_sec,
+        "measuredVeoCostUsd": round(veo_cost_usd, 4),
         "transcript": " ".join(transcript_parts),
         "finalVideo": str(final_mp4),
-        "captionsFile": str(vtt_path),
+        "captionsFile": str(srt_path),
+        "captionsVttFile": str(vtt_path),
         "thumbnailFile": str(thumb_path),
         "videoSha256": video_sha,
         "captionsSha256": captions_sha,
