@@ -1371,7 +1371,8 @@ test("issueMovieJobToken binds userId, pollingUrl, and TTL securely", () => {
   assert.equal(ok?.jobId, "gen-vid-123");
   assert.equal(ok?.pollingUrl, pollingUrl);
   assert.equal(verifyMovieJobToken(token, "user-2", 1100), null);
-  assert.equal(verifyMovieJobToken(token, "user-1", 1000 + 3600), null);
+  assert.equal(verifyMovieJobToken(token, "user-1", 1000 + 3600)?.jobId, "gen-vid-123");
+  assert.equal(verifyMovieJobToken(token, "user-1", 1000 + 60 * 60 * 24 + 60), null);
   assert.equal(verifyMovieJobToken(`${token}tampered`, "user-1", 1100), null);
 
   const ssrfToken = issueMovieJobToken({
@@ -4351,6 +4352,47 @@ test("Movie credit packs (Option A: $9/$24/$49), Stripe webhook verification, an
     const ref1 = await refundMoviePilotClip(buyer, "job-credit-refund-1");
     assert.equal(ref1.refunded, true);
     assert.equal(ref1.remainingClips, 12);
+
+    // Past free pilot usage must NOT consume newly purchased credits if invite is removed
+    const prevInvited = process.env.MOVIE_PILOT_INVITED_EMAILS;
+    const formerPilot = {
+      id: `user-former-pilot-${Date.now()}`,
+      email: "former-pilot@example.com",
+      emailVerified: true,
+    };
+    process.env.MOVIE_PILOT_INVITED_EMAILS = formerPilot.email;
+    try {
+      const freeUse1 = await reserveMoviePilotClip(formerPilot);
+      const freeUse2 = await reserveMoviePilotClip(formerPilot);
+      assert.equal(freeUse1.allowed, true);
+      assert.equal(freeUse2.allowed, true);
+      delete process.env.MOVIE_PILOT_INVITED_EMAILS;
+      await grantMovieCredits(formerPilot.id, 4, `cs_test_former_${Date.now()}`);
+      const formerAccess = await getMoviePilotAccess(formerPilot);
+      assert.equal(formerAccess.invited, false);
+      assert.equal(formerAccess.remainingClips, 4);
+    } finally {
+      if (prevInvited === undefined) delete process.env.MOVIE_PILOT_INVITED_EMAILS;
+      else process.env.MOVIE_PILOT_INVITED_EMAILS = prevInvited;
+    }
+
+    // Old paid sessions must never be forgotten after >100 purchases
+    const heavyBuyerId = `user-heavy-buyer-${Date.now()}`;
+    const firstSessionId = `cs_test_heavy_0_${Date.now()}`;
+    await grantMovieCredits(heavyBuyerId, 4, firstSessionId);
+    for (let i = 1; i <= 105; i += 1) {
+      await grantMovieCredits(heavyBuyerId, 4, `cs_test_heavy_${i}_${Date.now()}`);
+    }
+    const replayFirst = await grantMovieCredits(heavyBuyerId, 4, firstSessionId);
+    assert.equal(replayFirst.granted, false);
+    assert.equal(replayFirst.duplicate, true);
+
+    // Checkout must be disabled when STRIPE_WEBHOOK_SECRET is missing
+    delete process.env.STRIPE_WEBHOOK_SECRET;
+    const withoutWebhook = await getMoviePilotAccess(buyer);
+    assert.equal(withoutWebhook.creditsEnabled, false);
+    assert.equal(withoutWebhook.canPurchaseCredits, false);
+    process.env.STRIPE_WEBHOOK_SECRET = secret;
 
     // Checkout and confirm endpoints reject unauthenticated callers
     const unauthCheckout = await checkoutHandler(

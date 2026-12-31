@@ -58,7 +58,7 @@ export function getStripeWebhookSecret() {
 }
 
 export function stripeCreditsEnabled() {
-  return Boolean(getStripeSecretKey());
+  return Boolean(getStripeSecretKey() && getStripeWebhookSecret());
 }
 
 function getStripeApiBaseUrl() {
