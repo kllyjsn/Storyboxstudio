@@ -23,6 +23,7 @@ export const MOVIE_PILOT_MAX_CLIPS_PER_USER =
 
 const MOVIE_USAGE_STORE = "storybox-movie-pilot-usage";
 const MOVIE_JOB_TOKEN_TTL_SECONDS = 60 * 60 * 24;
+const MOVIE_RESERVATION_BUCKETS = new Set(["free", "paid", "unlimited"]);
 const ILLUSTRATION_TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30;
 const MAX_MOVIE_BODY_BYTES = 8 * 1024 * 1024;
 const MAX_FRAME_IMAGE_BYTES = 6 * 1024 * 1024;
@@ -110,7 +111,12 @@ function normalizeUsageRecord(raw) {
   const grantedSessionIds = Array.isArray(raw?.grantedSessionIds)
     ? raw.grantedSessionIds.filter((id) => typeof id === "string" && id)
     : [];
-  return { usedClips, purchasedCredits, usedPurchasedCredits, refundedJobIds, grantedSessionIds };
+  const grantedPaymentIntentIds = Array.isArray(raw?.grantedPaymentIntentIds) ? raw.grantedPaymentIntentIds : [];
+  const creditReversals = Array.isArray(raw?.creditReversals) ? raw.creditReversals : [];
+  return {
+    usedClips, purchasedCredits, usedPurchasedCredits, refundedJobIds, grantedSessionIds,
+    grantedPaymentIntentIds, creditReversals,
+  };
 }
 
 function computeRemainingFreeClips(user, record) {
@@ -195,7 +201,7 @@ async function readUserUsageRecord(userId) {
   }
 }
 
-export async function grantMovieCredits(userId, credits, sessionId) {
+export async function grantMovieCredits(userId, credits, sessionId, paymentIntentId = "") {
   const amount = Number.isInteger(credits) && credits > 0 ? credits : 0;
   const cleanSessionId = typeof sessionId === "string" ? sessionId.trim() : "";
   if (!userId || amount <= 0 || !cleanSessionId) {
@@ -204,17 +210,21 @@ export async function grantMovieCredits(userId, credits, sessionId) {
   return mutateUserUsageAtomically(
     userId,
     (record) => {
-      if (record.grantedSessionIds.includes(cleanSessionId)) {
+      const reversal = record.creditReversals.find((item) => item.paymentIntentId === paymentIntentId);
+      const creditedCredits = Math.max(0, amount - (reversal?.credits || 0));
+      if (record.grantedSessionIds.includes(cleanSessionId) ||
+          (paymentIntentId && record.grantedPaymentIntentIds.includes(paymentIntentId))) {
         return {
           write: false,
           result: {
             granted: false,
             duplicate: true,
+            creditedCredits,
             purchasedCredits: record.purchasedCredits,
           },
         };
       }
-      const nextPurchased = record.purchasedCredits + amount;
+      const nextPurchased = record.purchasedCredits + creditedCredits;
       const nextGranted = [...record.grantedSessionIds, cleanSessionId];
       return {
         write: true,
@@ -222,11 +232,57 @@ export async function grantMovieCredits(userId, credits, sessionId) {
           ...record,
           purchasedCredits: nextPurchased,
           grantedSessionIds: nextGranted,
+          grantedPaymentIntentIds: paymentIntentId
+            ? [...record.grantedPaymentIntentIds, paymentIntentId]
+            : record.grantedPaymentIntentIds,
         },
         result: {
-          granted: true,
+          granted: creditedCredits > 0,
           duplicate: false,
+          creditedCredits,
           purchasedCredits: nextPurchased,
+        },
+      };
+    },
+    { requireDurableStore: true }
+  );
+}
+
+export async function reverseMovieCredits({ userId, paymentIntentId, sessionId, kind, packCredits, credits }) {
+  const counter = kind === "refund" ? "refundedCredits" : kind === "dispute" ? "disputedCredits" : null;
+  if (!userId || !paymentIntentId || !counter || !Number.isSafeInteger(packCredits) ||
+      !Number.isSafeInteger(credits) || credits <= 0 || credits > packCredits) {
+    throw new Error("Invalid movie credit reversal.");
+  }
+  return mutateUserUsageAtomically(
+    userId,
+    (record) => {
+      const previous = record.creditReversals.find((item) => item.paymentIntentId === paymentIntentId);
+      if ((previous?.[counter] || 0) >= credits) return { write: false };
+
+      const next = {
+        paymentIntentId,
+        refundedCredits: previous?.refundedCredits || 0,
+        disputedCredits: previous?.disputedCredits || 0,
+        [counter]: credits,
+      };
+      const alreadyReversed = previous?.credits || 0;
+      // Older records contain only the total; don't debit it again while rebuilding the counters.
+      next.credits = Math.max(alreadyReversed, Math.min(packCredits, next.refundedCredits + next.disputedCredits));
+      const granted = record.grantedPaymentIntentIds.includes(paymentIntentId) ||
+        (sessionId && record.grantedSessionIds.includes(sessionId));
+      const debit = granted ? next.credits - alreadyReversed : 0;
+      const purchasedCredits = Math.max(0, record.purchasedCredits - debit);
+      return {
+        write: true,
+        nextRecord: {
+          ...record,
+          purchasedCredits,
+          usedPurchasedCredits: Math.min(record.usedPurchasedCredits, purchasedCredits),
+          creditReversals: [
+            ...record.creditReversals.filter((item) => item.paymentIntentId !== paymentIntentId),
+            next,
+          ],
         },
       };
     },
@@ -304,7 +360,7 @@ export async function getMoviePilotAccess(user) {
 
 export async function reserveMoviePilotClip(user) {
   if (isUnlimitedMovieUser(user)) {
-    return { allowed: true, invited: true, unlimited: true, remainingClips: null };
+    return { allowed: true, invited: true, unlimited: true, bucket: "unlimited", remainingClips: null };
   }
   if (!user?.id) {
     return { allowed: false, invited: false, unlimited: false, remainingClips: 0 };
@@ -330,18 +386,20 @@ export async function reserveMoviePilotClip(user) {
         allowed: true,
         invited,
         unlimited: false,
+        bucket: remainingFree > 0 ? "free" : "paid",
         remainingClips: computeRemainingClips(user, nextRecord),
       },
     };
   });
 }
 
-export async function refundMoviePilotClip(user, jobId = null) {
-  if (!user?.id || isUnlimitedMovieUser(user)) {
+export async function refundMoviePilotClip(user, jobId = null, bucket = null) {
+  if (!user?.id || bucket === "unlimited") {
     return { refunded: false, remainingClips: null };
   }
   return mutateUserUsageAtomically(user.id, (record) => {
-    if (jobId && record.refundedJobIds.includes(jobId)) {
+    const counter = bucket === "free" ? "usedClips" : bucket === "paid" ? "usedPurchasedCredits" : null;
+    if (!counter || record[counter] <= 0 || (jobId && record.refundedJobIds.includes(jobId))) {
       return {
         write: false,
         result: {
@@ -350,28 +408,16 @@ export async function refundMoviePilotClip(user, jobId = null) {
         },
       };
     }
-    let refunded = false;
-    let nextRecord = record;
-    if (record.usedPurchasedCredits > 0) {
-      refunded = true;
-      nextRecord = {
-        ...record,
-        usedPurchasedCredits: record.usedPurchasedCredits - 1,
-        refundedJobIds: jobId ? [...record.refundedJobIds, jobId].slice(-50) : record.refundedJobIds,
-      };
-    } else if (record.usedClips > 0) {
-      refunded = true;
-      nextRecord = {
-        ...record,
-        usedClips: record.usedClips - 1,
-        refundedJobIds: jobId ? [...record.refundedJobIds, jobId].slice(-50) : record.refundedJobIds,
-      };
-    }
+    const nextRecord = {
+      ...record,
+      [counter]: record[counter] - 1,
+      refundedJobIds: jobId ? [...record.refundedJobIds, jobId].slice(-50) : record.refundedJobIds,
+    };
     return {
-      write: refunded,
+      write: true,
       nextRecord,
       result: {
-        refunded,
+        refunded: true,
         remainingClips: computeRemainingClips(user, nextRecord),
       },
     };
@@ -642,9 +688,9 @@ export function isAllowedOpenRouterVideoUrl(urlString) {
   }
 }
 
-export function issueMovieJobToken({ userId, jobId, pollingUrl, issuedAt = Math.floor(Date.now() / 1000) }) {
+export function issueMovieJobToken({ userId, jobId, pollingUrl, bucket, issuedAt = Math.floor(Date.now() / 1000) }) {
   const payload = Buffer.from(
-    JSON.stringify({ u: userId, j: jobId, p: pollingUrl, iat: issuedAt }),
+    JSON.stringify({ u: userId, j: jobId, p: pollingUrl, b: bucket, iat: issuedAt }),
     "utf8"
   ).toString("base64url");
   const sig = crypto
@@ -678,7 +724,8 @@ export function verifyMovieJobToken(token, expectedUserId, nowSeconds = Math.flo
     if (!isAllowedOpenRouterVideoUrl(parsed.p)) {
       return null;
     }
-    return { userId: parsed.u, jobId: parsed.j, pollingUrl: parsed.p, issuedAt: parsed.iat };
+    if (parsed.b !== undefined && !MOVIE_RESERVATION_BUCKETS.has(parsed.b)) return null;
+    return { userId: parsed.u, jobId: parsed.j, pollingUrl: parsed.p, issuedAt: parsed.iat, bucket: parsed.b ?? null };
   } catch {
     return null;
   }

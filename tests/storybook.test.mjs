@@ -1289,10 +1289,10 @@ test("movie pilot enforces invite-only allowlist, atomic quota, single refund pe
     assert.equal(parallel.filter((r) => !r.allowed).length, 1);
 
     // Idempotent refund per jobId: calling refund twice for the same failed job only refunds once
-    const firstRefund = await refundMoviePilotClip(invitedUser, "job-fail-1");
+    const firstRefund = await refundMoviePilotClip(invitedUser, "job-fail-1", "free");
     assert.equal(firstRefund.refunded, true);
     assert.equal(firstRefund.remainingClips, 1);
-    const secondRefund = await refundMoviePilotClip(invitedUser, "job-fail-1");
+    const secondRefund = await refundMoviePilotClip(invitedUser, "job-fail-1", "free");
     assert.equal(secondRefund.refunded, false);
     assert.equal(secondRefund.remainingClips, 1);
   } finally {
@@ -1369,11 +1369,13 @@ test("issueMovieJobToken binds userId, pollingUrl, and TTL securely", () => {
     userId: "user-1",
     jobId: "gen-vid-123",
     pollingUrl,
+    bucket: "free",
     issuedAt: 1000,
   });
   const ok = verifyMovieJobToken(token, "user-1", 1100);
   assert.equal(ok?.jobId, "gen-vid-123");
   assert.equal(ok?.pollingUrl, pollingUrl);
+  assert.equal(ok?.bucket, "free");
   assert.equal(verifyMovieJobToken(token, "user-2", 1100), null);
   assert.equal(verifyMovieJobToken(token, "user-1", 1000 + 3600)?.jobId, "gen-vid-123");
   assert.equal(verifyMovieJobToken(token, "user-1", 1000 + 60 * 60 * 24 + 60), null);
@@ -4478,8 +4480,8 @@ test("Movie credit packs (Option A: $9/$24/$49), Stripe webhook verification, an
     const before = await getMoviePilotAccess(buyer);
     assert.equal(before.invited, false);
     assert.equal(before.eligible, false);
-    assert.equal(before.canPurchaseCredits, true);
-    assert.equal(before.packs.length, 3);
+    assert.equal(before.canPurchaseCredits, false);
+    assert.equal(before.packs.length, 0);
     assert.equal(before.remainingClips, 0);
 
     // Grant via signed webhook
@@ -4526,7 +4528,7 @@ test("Movie credit packs (Option A: $9/$24/$49), Stripe webhook verification, an
     const res1 = await reserveMoviePilotClip(buyer);
     assert.equal(res1.allowed, true);
     assert.equal(res1.remainingClips, 11);
-    const ref1 = await refundMoviePilotClip(buyer, "job-credit-refund-1");
+    const ref1 = await refundMoviePilotClip(buyer, "job-credit-refund-1", res1.bucket);
     assert.equal(ref1.refunded, true);
     assert.equal(ref1.remainingClips, 12);
 
@@ -4571,15 +4573,15 @@ test("Movie credit packs (Option A: $9/$24/$49), Stripe webhook verification, an
     assert.equal(withoutWebhook.canPurchaseCredits, false);
     process.env.STRIPE_WEBHOOK_SECRET = secret;
 
-    // Checkout and confirm endpoints reject unauthenticated callers
+    // Checkout stays unavailable; in-flight confirmations still require authentication.
     const unauthCheckout = await checkoutHandler(
       new Request("https://storybox-studio.netlify.app/api/movie-credits-checkout", {
         method: "POST",
         headers: { origin: "https://storybox-studio.netlify.app", "content-type": "application/json" },
-        body: JSON.stringify({ pack_id: "starter" }),
+        body: JSON.stringify({ pack_id: "starter", parent_guardian_18_plus: true }),
       })
     );
-    assert.equal(unauthCheckout.status, 401);
+    assert.equal(unauthCheckout.status, 503);
 
     const unauthConfirm = await confirmHandler(
       new Request("https://storybox-studio.netlify.app/api/movie-credits-confirm", {

@@ -1,9 +1,10 @@
 import {
+  extractCreditReversal,
   extractPaidCreditGrant,
   getStripeWebhookSecret,
   verifyStripeWebhookSignature,
 } from "../lib/movie-credits.mjs";
-import { grantMovieCredits } from "../lib/movie-pilot.mjs";
+import { grantMovieCredits, reverseMovieCredits } from "../lib/movie-pilot.mjs";
 import { jsonResponse } from "../lib/storybox.mjs";
 
 export default async (req) => {
@@ -34,7 +35,14 @@ export default async (req) => {
   ) {
     const grant = extractPaidCreditGrant(event?.data?.object);
     if (grant) {
-      await grantMovieCredits(grant.userId, grant.credits, grant.sessionId);
+      await grantMovieCredits(grant.userId, grant.credits, grant.sessionId, grant.paymentIntentId);
+    }
+  } else if (event?.type === "charge.refunded" || event?.type === "charge.dispute.created") {
+    try {
+      const reversal = await extractCreditReversal(event.type, event.data?.object);
+      if (reversal) await reverseMovieCredits(reversal);
+    } catch {
+      return jsonResponse({ error: "Could not reconcile movie credits. Please retry." }, 502);
     }
   }
 

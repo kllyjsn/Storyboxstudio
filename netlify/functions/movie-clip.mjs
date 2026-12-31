@@ -65,7 +65,7 @@ export default async (req) => {
         );
       }
       if (result.status === "failed") {
-        const refund = await refundMoviePilotClip(auth.user, verified.jobId);
+        const refund = await refundMoviePilotClip(auth.user, verified.jobId, verified.bucket);
         return withRefreshedSession(
           jsonResponse(
             {
@@ -182,7 +182,7 @@ export default async (req) => {
     return withRefreshedSession(
       jsonResponse(
         {
-          error: "You don’t have enough movie credits left. Buy a movie credit pack to animate more scenes.",
+          error: "You don’t have enough movie credits left to animate more scenes.",
           remaining_clips: 0,
         },
         402
@@ -210,6 +210,7 @@ export default async (req) => {
       userId: auth.user.id,
       jobId: job.jobId,
       pollingUrl: job.pollingUrl,
+      bucket: reservation.bucket,
     });
     return withRefreshedSession(
       jsonResponse(
@@ -227,7 +228,7 @@ export default async (req) => {
       auth
     );
   } catch (err) {
-    await refundMoviePilotClip(auth.user);
+    await refundMoviePilotClip(auth.user, null, reservation.bucket);
     return withRefreshedSession(
       jsonResponse({ error: err?.message || "Could not start movie clip generation." }, 502),
       auth

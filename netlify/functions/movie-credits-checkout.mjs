@@ -2,6 +2,13 @@ import { isSameOrigin, requireUser, withRefreshedSession } from "../lib/auth.mjs
 import { createMovieCreditsCheckoutSession, stripeCreditsEnabled } from "../lib/movie-credits.mjs";
 import { getOpenRouterKey, jsonResponse } from "../lib/storybox.mjs";
 
+export function validateMovieCreditsCheckoutAffirmation(body) {
+  if (!body || typeof body !== "object" || Array.isArray(body) || body.parent_guardian_18_plus !== true) {
+    return jsonResponse({ error: "Confirm you are 18 or older and the parent or legal guardian before checkout." }, 400);
+  }
+  return null;
+}
+
 export default async (req) => {
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method not allowed." }, 405);
@@ -23,11 +30,13 @@ export default async (req) => {
   } catch {
     return withRefreshedSession(jsonResponse({ error: "Invalid checkout request." }, 400), auth);
   }
+  const affirmationError = validateMovieCreditsCheckoutAffirmation(body);
+  if (affirmationError) return withRefreshedSession(affirmationError, auth);
 
   try {
     const origin = new URL(req.url).origin;
     const session = await createMovieCreditsCheckoutSession({
-      packId: body?.pack_id,
+      packId: body.pack_id,
       user: auth.user,
       origin,
     });

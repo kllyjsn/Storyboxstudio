@@ -1745,7 +1745,6 @@ async function renderMoviePilotStudio(story = state.currentStory) {
   const signinLink = $("#movie-signin-link");
   const createBtn = $("#create-movie-button");
   const buyCreditsBtn = $("#buy-movie-credits-button");
-  const creditsDrawer = $("#movie-credits-drawer");
   const approveBtn = $("#approve-movie-button");
   const watchBtn = $("#watch-movie-button");
   const downloadBtn = $("#download-movie-button");
@@ -1763,7 +1762,13 @@ async function renderMoviePilotStudio(story = state.currentStory) {
           Date.now() - Number(item.savedAt || 0) < 30 * 60 * 1000
       )
   );
-  const canBuyCredits = Boolean(state.account && pilot?.canPurchaseCredits && !pilot?.unlimited);
+  const canBuyCredits = canBuyMovieCredits();
+  if (buyCreditsBtn) {
+    buyCreditsBtn.classList.toggle("hidden", !canBuyCredits);
+    buyCreditsBtn.textContent =
+      (pilot?.remainingClips || 0) > 0 ? "Buy more credits" : "Buy movie credits";
+  }
+  renderMovieCreditPacks();
   const hasMovieAccess = Boolean(
     pilot?.invited ||
       pilot?.unlimited ||
@@ -1792,17 +1797,6 @@ async function renderMoviePilotStudio(story = state.currentStory) {
     badge.textContent = "0 movie credits left";
   } else {
     badge.textContent = "Movie credits";
-  }
-
-  if (buyCreditsBtn) {
-    buyCreditsBtn.classList.toggle("hidden", !canBuyCredits);
-    buyCreditsBtn.textContent =
-      (pilot?.remainingClips || 0) > 0 ? "Buy more credits" : "Buy movie credits";
-  }
-  if (creditsDrawer && !canBuyCredits) {
-    creditsDrawer.classList.add("hidden");
-  } else if (canBuyCredits) {
-    renderMovieCreditPacks();
   }
 
   const needsSignIn = !state.account && state.config.accountEnabled;
@@ -3783,11 +3777,12 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
     (typeof state.moviePilot?.remainingClips !== "number" || toRun.length > state.moviePilot.remainingClips)
   ) {
     const have = Math.max(0, Number(state.moviePilot?.remainingClips || 0));
+    const canBuyCredits = canBuyMovieCredits();
     setStatus(
       $("#movie-status"),
-      `This ${toRun.length}-chapter short film needs ${toRun.length} movie credit${toRun.length === 1 ? "" : "s"}, and you have ${have}. Choose a one-time credit pack below — credits never expire.`
+      `This ${toRun.length}-chapter short film needs ${toRun.length} movie credit${toRun.length === 1 ? "" : "s"}, and you have ${have}.${canBuyCredits ? " Choose a one-time credit pack below." : ""}`
     );
-    if (state.moviePilot?.canPurchaseCredits) {
+    if (canBuyCredits) {
       openMovieCreditsDrawer();
     }
     return;
@@ -3919,15 +3914,22 @@ async function runMovieClipBatch(story, targetIndices = null, { directorNotes = 
   }
 }
 
+function canBuyMovieCredits() {
+  const pilot = state.moviePilot;
+  return Boolean(state.account && pilot?.creditsEnabled && pilot.canPurchaseCredits &&
+    !pilot.unlimited && Array.isArray(pilot.packs) && pilot.packs.length > 0);
+}
+
 function renderMovieCreditPacks() {
   const grid = $("#movie-credits-grid");
   if (!grid) return;
-  const packs = Array.isArray(state.moviePilot?.packs) ? state.moviePilot.packs : [];
-  if (!packs.length) {
+  if (!canBuyMovieCredits()) {
+    closeMovieCreditsDrawer();
     grid.innerHTML = "";
     delete grid.dataset.renderedPacks;
     return;
   }
+  const packs = state.moviePilot.packs;
   const signature = packs.map((p) => `${p.id}:${p.priceCents}:${p.credits}`).join("|");
   if (grid.dataset.renderedPacks === signature && grid.children.length === packs.length) {
     return;
@@ -3936,7 +3938,7 @@ function renderMovieCreditPacks() {
   grid.innerHTML = "";
   packs.forEach((pack) => {
     const card = document.createElement("article");
-    card.className = `movie-credit-pack${pack.id === "family" ? " popular" : ""}`;
+    card.className = "movie-credit-pack";
     card.dataset.packId = pack.id;
 
     const top = document.createElement("div");
@@ -3966,7 +3968,7 @@ function renderMovieCreditPacks() {
 
     const btn = document.createElement("button");
     btn.type = "button";
-    btn.className = pack.id === "family" ? "primary-button compact" : "secondary-button compact";
+    btn.className = "secondary-button compact";
     btn.textContent = `Buy ${pack.name} · ${pack.priceLabel}`;
     btn.addEventListener("click", () => startMovieCreditsCheckout(pack.id, btn));
 
@@ -3976,10 +3978,19 @@ function renderMovieCreditPacks() {
 }
 
 function openMovieCreditsDrawer() {
+  if (!canBuyMovieCredits()) {
+    closeMovieCreditsDrawer();
+    return;
+  }
   renderMovieCreditPacks();
   const drawer = $("#movie-credits-drawer");
   if (!drawer) return;
+  const affirmation = $("#movie-credits-adult-affirmation");
+  affirmation.checked = false;
+  setStatus($("#movie-credits-status"), "");
   drawer.classList.remove("hidden");
+  $("#buy-movie-credits-button")?.setAttribute("aria-expanded", "true");
+  affirmation.focus({ preventScroll: true });
   drawer.scrollIntoView({ behavior: "smooth", block: "nearest" });
 }
 
@@ -3989,6 +4000,7 @@ function closeMovieCreditsDrawer() {
   const active = document.activeElement;
   const hadFocus = Boolean(active && drawer.contains(active));
   drawer.classList.add("hidden");
+  $("#buy-movie-credits-button")?.setAttribute("aria-expanded", "false");
   if (hadFocus) {
     const buyBtn = $("#buy-movie-credits-button");
     const target = buyBtn && !buyBtn.classList.contains("hidden") ? buyBtn : $("#create-movie-button");
@@ -3997,8 +4009,15 @@ function closeMovieCreditsDrawer() {
 }
 
 async function startMovieCreditsCheckout(packId, buttonEl) {
-  if (!state.account) {
-    window.location.assign("/auth/login");
+  if (!canBuyMovieCredits()) {
+    closeMovieCreditsDrawer();
+    return;
+  }
+  const status = $("#movie-credits-status");
+  const affirmation = $("#movie-credits-adult-affirmation");
+  if (!affirmation.checked) {
+    setStatus(status, "Please confirm you are 18+ and the parent or legal guardian before checkout.");
+    affirmation.focus();
     return;
   }
   const buttons = [...document.querySelectorAll("#movie-credits-grid button")];
@@ -4007,12 +4026,12 @@ async function startMovieCreditsCheckout(packId, buttonEl) {
     b.disabled = true;
   });
   if (buttonEl) buttonEl.textContent = "Opening Stripe…";
-  setStatus($("#movie-status"), "Opening secure Stripe Checkout…");
+  setStatus(status, "Opening secure Stripe Checkout…", true);
   try {
     const response = await fetch("/api/movie-credits-checkout", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ pack_id: packId }),
+      body: JSON.stringify({ pack_id: packId, parent_guardian_18_plus: true }),
     });
     const data = await response.json().catch(() => ({}));
     if (!response.ok || !data?.checkoutUrl) {
@@ -4024,7 +4043,7 @@ async function startMovieCreditsCheckout(packId, buttonEl) {
       b.disabled = false;
     });
     if (buttonEl) buttonEl.textContent = originalLabel;
-    setStatus($("#movie-status"), err?.message || "Could not start Stripe Checkout.", true);
+    setStatus(status, err?.message || "Could not start Stripe Checkout.");
   }
 }
 
@@ -4057,7 +4076,9 @@ async function handleMovieCreditsCheckoutReturn(checkoutState, sessionId) {
     await renderMoviePilotStudio(state.currentStory);
     setStatus(
       $("#movie-status"),
-      data.duplicate
+      data.creditsReversed > 0
+        ? `This payment was refunded or disputed. ${data.credits} movie credits remain from this pack.`
+        : data.duplicate
         ? `Your ${data.credits} movie credits from ${data.packName || "this pack"} are already in your family account.`
         : `Added ${data.credits} movie credits to your family account! Tap Generate short film whenever you’re ready.`
     );
