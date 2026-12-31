@@ -242,7 +242,8 @@ EPISODES = [
             },
         ],
         "characterAnchor": (
-            "Character continuity lock: Pippa is always a small cream lop-eared rabbit wearing a sage-green knit button cardigan; "
+            "Character continuity lock: Pippa is always a small cream lop-eared rabbit wearing a sage-green knit button cardigan "
+            "(barefoot on the porch in Scene 1 beside her two loose yellow rain boots; wearing both bright yellow rain boots in Scenes 2-6); "
             "Bramble is always a gentle warm cinnamon-brown bear with round ears and a soft ochre scarf."
         ),
         "sourceNotes": [
@@ -790,7 +791,7 @@ def build_episode(ep: dict) -> dict:
         img_futs = [
             pool.submit(
                 generate_scene_image,
-                f"{anchor} {sc['imagePrompt']}".strip() if anchor else sc["imagePrompt"],
+                f"Scene {i+1} of {len(scenes)}. {anchor} {sc['imagePrompt']}".strip() if anchor else sc["imagePrompt"],
                 img_paths[i],
             )
             for i, sc in enumerate(scenes)
