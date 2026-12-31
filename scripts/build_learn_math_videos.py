@@ -776,40 +776,36 @@ def format_srt_ts(seconds: float) -> str:
     return format_vtt_ts(seconds).replace(".", ",")
 
 
-def build_audit_sheet(ep_dir: Path, scene_count: int) -> Path:
-    """Export a contact sheet showing first, mid (4s), and end (7.5s) frames for every scene."""
+def build_audit_sheet(ep_dir: Path, final_mp4: Path, scene_windows: list[tuple[float, float]]) -> Path:
+    """Export a contact sheet sampling start, mid, and end frames from the delivered final MP4 for each scene."""
     tmp_dir = ep_dir / "_audit_frames"
     if tmp_dir.exists():
         for old in tmp_dir.iterdir():
             old.unlink(missing_ok=True)
     tmp_dir.mkdir(parents=True, exist_ok=True)
     frames: list[Path] = []
-    for i in range(1, scene_count + 1):
-        img = ep_dir / f"scene_{i:02d}.png"
-        clip = ep_dir / f"clip_{i:02d}.mp4"
-        f_start = tmp_dir / f"{i:02d}_a_start.jpg"
-        f_mid = tmp_dir / f"{i:02d}_b_mid.jpg"
-        f_end = tmp_dir / f"{i:02d}_c_end.jpg"
-        subprocess.run(
-            ["ffmpeg", "-y", "-i", str(img), "-frames:v", "1", "-vf", "scale=640:360", "-q:v", "4", str(f_start)],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        subprocess.run(
-            ["ffmpeg", "-y", "-ss", "4.0", "-i", str(clip), "-frames:v", "1", "-vf", "scale=640:360", "-q:v", "4", str(f_mid)],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        subprocess.run(
-            ["ffmpeg", "-y", "-ss", "7.5", "-i", str(clip), "-frames:v", "1", "-vf", "scale=640:360", "-q:v", "4", str(f_end)],
-            check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
-        frames.extend([f_start, f_mid, f_end])
+    for i, (win_start, win_end) in enumerate(scene_windows, start=1):
+        span = max(0.5, win_end - win_start)
+        t_start = win_start + min(0.6, span * 0.15)
+        t_mid = win_start + span * 0.5
+        t_end = max(t_mid, win_end - min(0.6, span * 0.15))
+        for label, ts in (("a_start", t_start), ("b_mid", t_mid), ("c_end", t_end)):
+            out_jpg = tmp_dir / f"{i:02d}_{label}.jpg"
+            subprocess.run(
+                [
+                    "ffmpeg", "-y", "-ss", f"{ts:.2f}", "-i", str(final_mp4),
+                    "-frames:v", "1", "-vf", "scale=640:360", "-q:v", "4", str(out_jpg),
+                ],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            frames.append(out_jpg)
     sheet_path = ep_dir / "audit_sheet.jpg"
     cmd = ["ffmpeg", "-y"]
     for f in frames:
         cmd.extend(["-i", str(f)])
     concat_in = "".join(f"[{idx}:v]" for idx in range(len(frames)))
     cmd.extend([
-        "-filter_complex", f"{concat_in}concat=n={len(frames)}:v=1:a=0,tile=3x{scene_count}",
+        "-filter_complex", f"{concat_in}concat=n={len(frames)}:v=1:a=0,tile=3x{len(scene_windows)}",
         "-frames:v", "1", "-q:v", "3", str(sheet_path),
     ])
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -909,6 +905,7 @@ def build_episode(
     # 3. Build timed scene segments (each scene matches max(8.0, narration + pause + 0.6))
     #    If narration + pause > 8.0s, smoothly slow the 8s Veo clip slightly (<=1.35x) so it never loops or freezes!
     seg_paths = []
+    scene_windows: list[tuple[float, float]] = []
     vtt_cues = ["WEBVTT", ""]
     srt_cues = []
     transcript_parts = []
@@ -946,7 +943,9 @@ def build_episode(
         audio_inputs.append(wav_paths[i])
         delay_ms = int(round(start_time * 1000))
         audio_filter_parts.append(f"[{i+1}:a]adelay={delay_ms}|{delay_ms}[a{i}]")
-        cursor += target_dur - (fade_d if i < len(scenes) - 1 else 0.0)
+        scene_end = cursor + target_dur - (fade_d if i < len(scenes) - 1 else 0.0)
+        scene_windows.append((cursor, scene_end))
+        cursor = scene_end
 
     total_dur = cursor
     # 4. Assemble crossfaded 1080p video track
@@ -1014,7 +1013,7 @@ def build_episode(
         stderr=subprocess.DEVNULL,
     )
 
-    audit_sheet_path = build_audit_sheet(ep_dir, len(scenes))
+    audit_sheet_path = build_audit_sheet(ep_dir, final_mp4, scene_windows)
 
     mins = int(total_dur // 60)
     secs = int(round(total_dur % 60))
