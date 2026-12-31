@@ -21,7 +21,7 @@ export const MOVIE_CREDIT_PACKS = Object.freeze([
     approxFilms: "~3 short films",
     perFilmLabel: "$8 / film",
     description: "Three family movie nights — save 11%.",
-    badge: "Most popular",
+    badge: "",
   }),
   Object.freeze({
     id: "season",
@@ -32,13 +32,14 @@ export const MOVIE_CREDIT_PACKS = Object.freeze([
     approxFilms: "~7 short films",
     perFilmLabel: "$7 / film",
     description: "Seven short films for the season — save 22%.",
-    badge: "Best value",
+    badge: "Best value · $1.75/credit",
   }),
 ]);
 
 const PACK_BY_ID = new Map(MOVIE_CREDIT_PACKS.map((pack) => [pack.id, pack]));
 const STRIPE_SESSION_ID_RE = /^cs_(?:test|live)_[A-Za-z0-9_]{8,160}$/;
 const STRIPE_WEBHOOK_TOLERANCE_SECONDS = 300;
+const MOVIE_CREDITS_CHECKOUT_ENABLED = false;
 
 export function getMovieCreditPack(packId) {
   if (typeof packId !== "string") return null;
@@ -58,7 +59,7 @@ export function getStripeWebhookSecret() {
 }
 
 export function stripeCreditsEnabled() {
-  return Boolean(getStripeSecretKey() && getStripeWebhookSecret());
+  return MOVIE_CREDITS_CHECKOUT_ENABLED && Boolean(getStripeSecretKey() && getStripeWebhookSecret());
 }
 
 function getStripeApiBaseUrl() {
@@ -78,18 +79,7 @@ function isValidCheckoutSessionId(sessionId) {
   return false;
 }
 
-export async function createMovieCreditsCheckoutSession({ packId, user, origin }) {
-  const secretKey = getStripeSecretKey();
-  if (!secretKey) {
-    throw new Error("Movie credit checkout is not enabled on this preview yet.");
-  }
-  const pack = getMovieCreditPack(packId);
-  if (!pack) {
-    throw new Error("Choose a valid movie credit pack.");
-  }
-  if (!user?.id) {
-    throw new Error("Sign in as a parent to buy movie credits.");
-  }
+export function buildMovieCreditsCheckoutForm({ pack, user, origin }) {
   let safeOrigin;
   try {
     const parsed = new URL(origin);
@@ -118,13 +108,33 @@ export async function createMovieCreditsCheckoutSession({ packId, user, origin }
   );
   form.set(
     "line_items[0][price_data][product_data][description]",
-    `${pack.credits} animated 1080p scene credits (${pack.approxFilms}). Credits never expire and failed scenes auto-refund.`
+    `${pack.credits} credits for AI-generated 1080p scenes processed by OpenRouter and Google (Veo 3.1 Fast). Credits never expire. Failed scenes restore in-app scene credits, not a card refund. One-time digital purchase; review any applicable taxes at checkout. Contact Storybox for billing support.`
   );
-  form.set("metadata[product]", "storybox_movie_credits");
-  form.set("metadata[user_id]", user.id);
-  form.set("metadata[pack_id]", pack.id);
-  form.set("metadata[credits]", String(pack.credits));
+  for (const [key, value] of Object.entries({
+    product: "storybox_movie_credits",
+    user_id: user.id,
+    pack_id: pack.id,
+    credits: String(pack.credits),
+  })) {
+    form.set(`metadata[${key}]`, value);
+    form.set(`payment_intent_data[metadata][${key}]`, value);
+  }
+  return form;
+}
 
+export async function createMovieCreditsCheckoutSession({ packId, user, origin }) {
+  if (!stripeCreditsEnabled()) {
+    throw new Error("Movie credit checkout is not enabled on this preview yet.");
+  }
+  const secretKey = getStripeSecretKey();
+  const pack = getMovieCreditPack(packId);
+  if (!pack) {
+    throw new Error("Choose a valid movie credit pack.");
+  }
+  if (!user?.id) {
+    throw new Error("Sign in as a parent to buy movie credits.");
+  }
+  const form = buildMovieCreditsCheckoutForm({ pack, user, origin });
   const response = await fetch(`${getStripeApiBaseUrl()}/checkout/sessions`, {
     method: "POST",
     headers: {
@@ -197,11 +207,67 @@ export function extractPaidCreditGrant(session) {
   if (!userId || !sessionId) return null;
   return {
     sessionId,
+    paymentIntentId: stripeObjectId(session.payment_intent),
     userId,
     packId: pack.id,
     packName: pack.name,
     credits: pack.credits,
     amountCents: pack.priceCents,
+  };
+}
+
+function stripeObjectId(value) {
+  return typeof value === "string" ? value : typeof value?.id === "string" ? value.id : "";
+}
+
+async function fetchStripeReversalResource(path) {
+  const secretKey = getStripeSecretKey();
+  if (!secretKey) throw new Error("Stripe is not configured for credit reconciliation.");
+  const response = await fetch(`${getStripeApiBaseUrl()}${path}`, {
+    headers: { Authorization: `Bearer ${secretKey}` },
+  });
+  if (!response.ok) throw new Error(`Could not reconcile Stripe credits (${response.status}).`);
+  return response.json();
+}
+
+export async function extractCreditReversal(eventType, object) {
+  const isRefund = eventType === "charge.refunded";
+  if (!isRefund && eventType !== "charge.dispute.created") return null;
+  const amount = isRefund ? object?.amount_refunded : object?.amount;
+  if (!Number.isSafeInteger(amount) || amount <= 0) return null;
+
+  // Disputes reference the charge rather than inheriting its PaymentIntent metadata.
+  const chargeId = isRefund ? object.id : stripeObjectId(object.charge);
+  if (!chargeId) return null;
+  const charge = isRefund
+    ? object
+    : await fetchStripeReversalResource(`/charges/${encodeURIComponent(chargeId)}`);
+  const paymentIntentId = stripeObjectId(charge.payment_intent);
+  if (!paymentIntentId) return null;
+
+  let pack = getMovieCreditPack(charge.metadata?.pack_id);
+  let userId = typeof charge.metadata?.user_id === "string" ? charge.metadata.user_id.trim() : "";
+  let sessionId = "";
+  if (charge.metadata?.product !== "storybox_movie_credits" || !pack || !userId) {
+    const query = new URLSearchParams({ payment_intent: paymentIntentId });
+    const sessions = await fetchStripeReversalResource(`/checkout/sessions?${query}`);
+    const grant = sessions.data?.map(extractPaidCreditGrant).find(
+      (item) => item?.paymentIntentId === paymentIntentId
+    );
+    if (!grant) return null;
+    pack = getMovieCreditPack(grant.packId);
+    userId = grant.userId;
+    sessionId = grant.sessionId;
+  }
+
+  const chargeAmount = Number.isSafeInteger(charge.amount) && charge.amount > 0
+    ? charge.amount
+    : pack.priceCents;
+  return {
+    userId,
+    paymentIntentId,
+    sessionId,
+    credits: Math.min(pack.credits, Math.ceil((amount / chargeAmount) * pack.credits)),
   };
 }
 

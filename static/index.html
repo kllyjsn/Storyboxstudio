@@ -488,7 +488,7 @@
               <div class="storybook-box-actions">
                 <a class="secondary-button button-link hidden" id="movie-signin-link" href="/auth/login">Sign in to create short films</a>
                 <button type="button" class="secondary-button" id="create-movie-button" disabled>Create short film</button>
-                <button type="button" class="secondary-button compact hidden" id="buy-movie-credits-button">Buy movie credits</button>
+                <button type="button" class="secondary-button compact hidden" id="buy-movie-credits-button" aria-controls="movie-credits-drawer" aria-expanded="false">Buy movie credits</button>
                 <button type="button" class="secondary-button hidden" id="approve-movie-button">Approve film</button>
                 <button type="button" class="primary-button compact hidden" id="watch-movie-button">Watch film</button>
                 <button type="button" class="secondary-button compact hidden" id="download-movie-button">Download film</button>
@@ -498,12 +498,18 @@
                 <div class="movie-credits-header">
                   <div>
                     <strong>Choose a movie credit pack</strong>
-                    <p>1 credit = 1 animated 1080p scene. Credits never expire and failed scenes auto-refund.</p>
+                    <p>1 credit = 1 animated 1080p scene. Credits never expire. Failed scenes restore in-app scene credits, not a card refund.</p>
                   </div>
                   <button type="button" class="text-button" id="close-movie-credits-button">Hide</button>
                 </div>
+                <p class="movie-credits-footnote">Movie scenes are AI-generated. OpenRouter and Google (Veo 3.1 Fast) process parent-approved artwork and scene instructions. Review movies before sharing them with children. Storybox Studio is independent of Tonies and Yoto.</p>
+                <p class="movie-credits-footnote">One-time digital purchase via Stripe; no subscription. Review any applicable taxes at checkout. Contact Storybox for billing or card refund questions. See our <a href="/terms">Terms</a> and <a href="/privacy">Privacy notice</a>.</p>
+                <label class="movie-credits-affirmation">
+                  <input type="checkbox" id="movie-credits-adult-affirmation" aria-describedby="movie-credits-status" required>
+                  <span>I am 18 or older and the parent or legal guardian making this purchase.</span>
+                </label>
+                <p class="status" id="movie-credits-status" role="status"></p>
                 <div class="movie-credits-grid" id="movie-credits-grid"></div>
-                <p class="movie-credits-footnote">One-time purchase via Stripe · No subscription · Private to your family account.</p>
               </section>
               <div class="movie-revision-box hidden" id="movie-revision-box">
                 <label class="movie-revision-label" for="movie-revision-notes">Want to improve the movie before approving?</label>

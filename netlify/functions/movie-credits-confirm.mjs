@@ -49,14 +49,15 @@ export default async (req) => {
         auth
       );
     }
-    const creditResult = await grantMovieCredits(auth.user.id, grant.credits, grant.sessionId);
+    const creditResult = await grantMovieCredits(auth.user.id, grant.credits, grant.sessionId, grant.paymentIntentId);
     const moviePilot = await getMoviePilotAccess(auth.user);
     return withRefreshedSession(
       jsonResponse({
         ok: true,
         granted: creditResult.granted,
         duplicate: creditResult.duplicate,
-        credits: grant.credits,
+        credits: creditResult.creditedCredits,
+        creditsReversed: grant.credits - creditResult.creditedCredits,
         packName: grant.packName,
         moviePilot,
       }),
