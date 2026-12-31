@@ -6809,7 +6809,19 @@ function renderEditorialInbox(data) {
       const contentLabel = EDITORIAL_CONTENT_LABELS[item.contentType] || "Educational media";
       const ageLabel = EDITORIAL_AGE_LABELS[item.ageBand] || item.ageBand || "Age not set";
       const rating = Number.isInteger(item.rating) ? item.rating : 0;
-      return `<article class="editorial-inbox-card" data-editorial-assets-ready="${missingReviewAsset ? "false" : "true"}" data-editorial-id="${escapeHtml(item.id)}" data-editorial-revision="${escapeHtml(
+      const hasLearnMetadata = Boolean(
+        item.topic &&
+        item.learningGoal &&
+        item.transcript &&
+        item.parentGuide &&
+        item.offlineCompanion &&
+        Array.isArray(item.standardsAlignments) &&
+        item.standardsAlignments.length > 0 &&
+        Array.isArray(item.sourceNotes) &&
+        item.sourceNotes.length > 0
+      );
+      const hasPassingQualityReview = Boolean(item.qualityReview?.passed);
+      return `<article class="editorial-inbox-card" data-editorial-assets-ready="${missingReviewAsset ? "false" : "true"}" data-editorial-learn-ready="${hasLearnMetadata ? "true" : "false"}" data-editorial-quality-passed="${hasPassingQualityReview ? "true" : "false"}" data-editorial-id="${escapeHtml(item.id)}" data-editorial-revision="${escapeHtml(
         item.revisionId || ""
       )}">
         ${thumbnail}
@@ -6958,13 +6970,16 @@ function renderEditorialInbox(data) {
                 ? `<a class="quiet-button compact editorial-review-link" href="${escapeHtml(item.sessionUrl)}" target="_blank" rel="noopener">Open director run</a>`
                 : ""
             }
-            <button type="button" class="primary-button compact" data-editorial-action="approved" ${
-              missingReviewAsset || missingTrustClearance ? "disabled" : ""
-            }>Approve</button>
+            ${
+              hasLearnMetadata
+                ? `<button type="button" class="primary-button compact" data-editorial-action="published" ${
+                    missingReviewAsset || missingTrustClearance ? "disabled" : ""
+                  }>Approve &amp; publish</button>`
+                : `<button type="button" class="primary-button compact" data-editorial-action="approved" ${
+                    missingReviewAsset || missingTrustClearance ? "disabled" : ""
+                  }>Approve</button>`
+            }
             <button type="button" class="secondary-button compact" data-editorial-action="revisions">Request revisions</button>
-            <button type="button" class="secondary-button compact" data-editorial-action="published" ${
-              missingReviewAsset || missingTrustClearance ? "disabled" : ""
-            }>Mark published</button>
             <button type="button" class="quiet-button compact" data-editorial-action="archived">Archive</button>
             ${
               item.status === "archived"
@@ -7030,16 +7045,67 @@ function renderEditorialInbox(data) {
         ])
       );
       const includeLearn = action === "approved" || action === "published";
+      const studio = card?.querySelector(".editorial-learn-studio");
+      const hasStudioScores = Boolean(
+        studio &&
+          LEARN_QUALITY_CRITERIA_ENTRIES.some(
+            ([key]) => Number(studio.querySelector(`[data-learn-score="${key}"]`)?.value || 0) > 0
+          )
+      );
       const learnPayload = includeLearn
-        ? collectEditorialLearnReviewPayload(card)
+        ? collectEditorialLearnReviewPayload(card, {
+            force: (action === "published" || action === "approved") && hasStudioScores,
+          })
         : {};
       if (learnPayload.error) {
         const status = card?.querySelector(".editorial-item-status");
         if (status) status.textContent = learnPayload.error;
         return;
       }
+      const submittedScores = learnPayload.qualityReview?.scores;
+      const submittedValues = submittedScores
+        ? LEARN_QUALITY_CRITERIA_ENTRIES.map(([key]) => Number(submittedScores[key] || 0))
+        : [];
+      const submittedPassed = Boolean(
+        submittedScores &&
+          submittedValues.every((n) => n >= 4) &&
+          submittedValues.reduce((sum, n) => sum + n, 0) >= 32
+      );
+      const alreadyPassed = card?.dataset.editorialQualityPassed === "true";
+      const effectiveQualityPassed = submittedScores ? submittedPassed : alreadyPassed;
+      let targetStatus = action;
+      if (action === "approved" && effectiveQualityPassed && learnPayload.editorialOverrides) {
+        const ov = learnPayload.editorialOverrides;
+        const completedLearn = Boolean(
+          ov.topic &&
+            ov.transcript &&
+            ov.parentGuide &&
+            ov.offlineCompanion &&
+            Array.isArray(ov.standardsAlignments) &&
+            ov.standardsAlignments.length > 0 &&
+            Array.isArray(ov.sourceNotes) &&
+            ov.sourceNotes.length > 0
+        );
+        if (completedLearn) targetStatus = "published";
+      }
+      if (targetStatus === "published" && !effectiveQualityPassed) {
+        if (studio) {
+          studio.open = true;
+          const firstNeededScore =
+            [...studio.querySelectorAll("[data-learn-score]")].find(
+              (sel) => Number(sel.value || 0) < 4
+            ) || studio.querySelector("[data-learn-score]");
+          firstNeededScore?.focus();
+        }
+        const status = card?.querySelector(".editorial-item-status");
+        if (status) {
+          status.textContent =
+            "Score all 7 Storybox quality rubric criteria (4–5 each, at least 32/35 total) in Storybox Learn studio below before publishing.";
+        }
+        return;
+      }
       updateEditorialItem(card, {
-        status: action,
+        status: targetStatus,
         editorNote: note,
         trustClearances,
         ...learnPayload,

@@ -1303,10 +1303,11 @@ def build_episode(
     images_only: bool = False,
     refresh_scenes: set[int] | None = None,
     keep_existing_images: bool = False,
+    out_root: Path | None = None,
 ) -> dict:
     build_started = time.time()
     ep_id = ep["id"]
-    ep_dir = OUT_ROOT / ep_id
+    ep_dir = (out_root or OUT_ROOT) / ep_id
     ep_dir.mkdir(parents=True, exist_ok=True)
     scenes = ep["scenes"]
     anchor = ep.get("characterAnchor", "").strip()

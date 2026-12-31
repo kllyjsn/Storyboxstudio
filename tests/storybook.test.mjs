@@ -716,7 +716,11 @@ test("admin Educational Studio exposes a reviewable Editorial Inbox without publ
   assert.match(htmlSource, /educational media from birth onward/);
   assert.match(appSource, /Math adventure/);
   assert.match(appSource, /What would make this exceptional\?/);
+  assert.match(appSource, /data-editorial-action="published"/);
   assert.match(appSource, /data-editorial-action="approved"/);
+  assert.match(appSource, /Approve &amp; publish/);
+  assert.match(appSource, /hasLearnMetadata/);
+  assert.match(appSource, /Score all 7 Storybox quality rubric criteria/);
   assert.match(appSource, /data-editorial-action="revisions"/);
   assert.doesNotMatch(appSource, /data-editorial-action="publish-now"/);
   assert.match(appSource, /Director preflight/);
