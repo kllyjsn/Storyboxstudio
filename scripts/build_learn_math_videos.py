@@ -538,11 +538,11 @@ EPISODES = [
                 "sourceUrl": "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
             },
             {
-                "frameworkId": "ccss-math",
-                "frameworkName": "Common Core State Standards for Mathematics",
+                "frameworkId": "ma-math-2017",
+                "frameworkName": "Massachusetts 2017 Mathematics Curriculum Framework",
                 "code": "K.OA.A.3",
                 "description": "Decompose numbers less than or equal to 10 into pairs in more than one way using objects or drawings.",
-                "sourceUrl": "https://www.thecorestandards.org/Math/Content/K/OA/",
+                "sourceUrl": "https://www.doe.mass.edu/frameworks/math/2017-06.pdf",
             },
             {
                 "frameworkId": "lehrplan-21",
@@ -699,11 +699,11 @@ EPISODES = [
                 "sourceUrl": "https://headstart.gov/interactive-head-start-early-learning-outcomes-framework-ages-birth-five",
             },
             {
-                "frameworkId": "ccss-math",
-                "frameworkName": "Common Core State Standards for Mathematics",
+                "frameworkId": "ma-math-2017",
+                "frameworkName": "Massachusetts 2017 Mathematics Curriculum Framework",
                 "code": "K.MD.A.2 & 1.MD.A.2",
                 "description": "Directly compare two objects with a measurable attribute in common and express length as a whole number of equal length units laid end-to-end.",
-                "sourceUrl": "https://www.thecorestandards.org/Math/Content/1/MD/",
+                "sourceUrl": "https://www.doe.mass.edu/frameworks/math/2017-06.pdf",
             },
             {
                 "frameworkId": "lehrplan-21",
@@ -854,15 +854,15 @@ EPISODES = [
         ),
         "standardsAlignments": [
             {
-                "frameworkId": "ccss-math",
-                "frameworkName": "Common Core State Standards for Mathematics",
-                "code": "1.G.A.3",
-                "description": "Partition circles and rectangles into two equal shares and describe the shares using the words halves and half of.",
-                "sourceUrl": "https://www.thecorestandards.org/Math/Content/1/G/",
+                "frameworkId": "nctm",
+                "frameworkName": "NCTM Principles and Standards for School Mathematics",
+                "code": "Pre-K–2 Number & Geometry",
+                "description": "Understand and represent commonly used fractions such as 1/2 by partitioning circles and rectangles into two equal shares.",
+                "sourceUrl": "https://www.nctm.org/Standards-and-Positions/Principles-and-Standards/Principles,-Standards,-and-Expectations/",
             },
             {
-                "frameworkId": "massachusetts-math",
-                "frameworkName": "Massachusetts Mathematics Curriculum Framework",
+                "frameworkId": "ma-math-2017",
+                "frameworkName": "Massachusetts 2017 Mathematics Curriculum Framework",
                 "code": "1.G.A.3",
                 "description": "Partition circles and rectangles into two equal shares and understand that decomposing into equal shares creates fair parts of a whole.",
                 "sourceUrl": "https://www.doe.mass.edu/frameworks/math/2017-06.pdf",
