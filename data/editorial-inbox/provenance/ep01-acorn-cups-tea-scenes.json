@@ -1,0 +1,502 @@
+{
+  "schemaVersion": 1,
+  "episodeId": "ep01-acorn-cups-tea",
+  "seriesId": "otis-and-clover",
+  "seriesBible": "factory/series/otis-and-clover.json",
+  "title": "Three Acorn Cups for Tea",
+  "license": "original-storybox",
+  "originalIpAttestation": {
+    "containsChildPhoto": false,
+    "livingArtistImitation": false,
+    "thirdPartyFranchise": false,
+    "privateFamilyData": false
+  },
+  "visualBible": "An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks.",
+  "acts": [
+    {
+      "act": 1,
+      "timestamp": "00:00",
+      "title": "One Cup, Then Two, Then Three at the Tea Log"
+    },
+    {
+      "act": 2,
+      "timestamp": "01:37",
+      "title": "Small, Medium, Large and Cup, Pebble, Cup, Pebble"
+    },
+    {
+      "act": 3,
+      "timestamp": "03:04",
+      "title": "One Cup, One Berry, and One Leaf for Each Friend"
+    },
+    {
+      "act": 4,
+      "timestamp": "04:24",
+      "title": "Cups Back Inside the Basket and Goodnight"
+    }
+  ],
+  "productionModels": {
+    "pipeline": "scripts/build_youtube_episode.py",
+    "providerRoute": "OpenRouter",
+    "scriptModel": "google/gemini-3.8-flash",
+    "imageModel": "google/gemini-nano-banana-3",
+    "ttsModel": "google/gemini-3.8-flash-lite-tts",
+    "videoModel": "google/veo-3.1-fast",
+    "resolution": "1920x1080",
+    "runtimeLabel": "5:57.67"
+  },
+  "productionSettings": {
+    "targetMinutes": 6,
+    "animatedBeats": 16,
+    "sceneBridges": 0,
+    "motion": "Play each beat source forward, then settle on the final frame; no ping-pong.",
+    "interactivePauses": {
+      "count": 7,
+      "secondsEach": 3
+    },
+    "foley": true,
+    "narrationTiming": {
+      "method": "FFmpeg pitch-preserving atempo on spoken lines only; all response pauses, score tempo, and cards kept",
+      "speechTempoMultiplier": 1.38416,
+      "originalProjectedDurationSec": 479.28,
+      "retimedProjectedDurationSec": 357.668,
+      "responseAndLinePausesSec": 21.0
+    }
+  },
+  "thumbnailGeneration": {
+    "model": "google/gemini-nano-banana-3",
+    "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: A warm original watercolor and soft gouache illustration on creamy textured paper. At soft amber twilight Otis (a small hedgehog in a mustard knit scarf) and Clover (a tawny dormouse beside a tiny woven basket) sit behind a low mossy tea log, keeping the foreground clear. Exactly three upright empty acorn-shell teacups, each a hollow wooden-looking bowl with a clearly visible open rim and no lid, rest on the log in one prominent left-to-right row, with generous gaps and a broad mossy leaf under each. Make all three cups large in the foreground and easy to count, unobstructed by the characters. Do not draw whole acorns, closed shells, extra cups, scattered nuts or berries. Spare warm cream and moss-green background. Zero text.",
+    "aspect_ratio": "16:9",
+    "resolution": "1280x720",
+    "content_hash": "ba7e58355b5e0f59",
+    "generated_at_utc": "2027-01-01T15:28:32Z"
+  },
+  "mediaIntegrity": {
+    "videoSha256": "a13e6c48b7779d3a7268366e0deba874564faa0f06b8ead8c4a60fb9bc5993f7",
+    "captionsSha256": "2630534a9793919527abf92d0463e66cdef3c06b8214f66c26271a93ba245d51",
+    "thumbnailDataUrlSha256": "18d283fe8b5cacfd3baeca9e582a0265c7e7ea480f4063d18dcb78dc68a2edba",
+    "thumbnailJpegSha256": "f8f779384acf9718f780316ebd7e3c38aaf6ef5d656bf7a46ee4cf37ed90cd72",
+    "originalThumbnailSha256": "5ce969eef70e673cf77f3b96191fcd41ad4338507a0b4e69d8b6ed26f9e7ffa0",
+    "contactSheetSha256": "04544ad8bda2e5e5afc4968fc9539ce1bf67d1442db066f3c65e0bed251fa1ca",
+    "youtubeMetadataSha256": "e603b02d588045732e33fddee2919ed29aba1c5450c4f0b5f8d2aa3b90737b26",
+    "learnMetadataSha256": "860dda28d445cc2f1923240d55f48527f1ef5a8084905046df559207c3f07704"
+  },
+  "generatedAt": "2027-01-01T15:50:10.773Z",
+  "sceneAssets": [
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_01.png",
+      "sha256": "cbaa563f17c46fac451cdce9db31f38f1104204fb5d94bc23e5423ab2f5b85d4",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: Warm diffuse twilight blankets a gentle woodland clearing painted in soft watercolor on cream paper. Otis the hedgehog in his mustard knit scarf sits quietly by a low mossy tea log. Beside him, Clover the tawny dormouse sets her tiny woven basket down on the soft green earth.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "0b61b36cc709ddd9",
+        "generated_at_utc": "2027-01-01T15:25:35Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_02.png",
+      "sha256": "4b7e9c4962d50dd681d743c3a50020e5c24f1c7fe3c38506dbc04dd8cb9461b1",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: A clean close view of the low wooden tea log with soft green moss. A single large, polished acorn cup rests upright on the bark, framed with wide clear space around it. The warm cream background remains spare, peaceful, and uncluttered.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "1a4bb43cc1cbb18c",
+        "generated_at_utc": "2027-01-01T15:25:39Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_03.png",
+      "sha256": "56c54380de27edcf6c71942d255b4ed7933c8e7d78d9dcf299529ff96c5a6f6a",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: Two brown acorn cups sit side by side on the tea log with a clear gap between them. Otis rests his paws gently beside the bark, smiling with his round cream muzzle. Gentle amber twilight illuminates the warm textures of the wood.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "24896180a20f0eee",
+        "generated_at_utc": "2027-01-01T15:25:39Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_04.png",
+      "sha256": "3b5a846ba9adf5110c4e16f3a95482b9eb3a01f5fca981af5d806b9ce437ba82",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: Three acorn cups now sit in a clear line across the tea log, each separated by an open space. A little brown vole peeks shyly over the mossy edge, joining Otis and Clover in the tranquil clearing. The soft gouache tones glow with warm mossy greens and gentle ochre.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "d7b8124eeec1dbed",
+        "generated_at_utc": "2027-01-01T15:25:42Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_05.png",
+      "sha256": "6ab4facb7279f76c19fd399f345705e70ad1c3ac179ff10d85673186ef8f8385",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: A close-up watercolor shot of the three acorn cups arranged in order from left to right. On the left sits a neat small cup, in the middle sits a medium cup, and on the right sits a wide large cup. Each cup is clearly visible with crisp silhouettes against the warm bark.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "caddc8a58bdba4cf",
+        "generated_at_utc": "2027-01-01T15:25:56Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_06.png",
+      "sha256": "7f65a1679a9a6cef8fe5f1c7092b6e6ee17a21395448a44d0bd5b6ba6a7d4f3b",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: Clover gently nudges the small cup closer to the little vole, the medium cup toward herself, and the large cup toward Otis. The three woodland friends sit in their cozy circle around the tea log under soft diffuse twilight. The cream paper texture lends a quiet picture-book warmth to the scene.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "6af23041bd62cfff",
+        "generated_at_utc": "2027-01-01T15:26:00Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_07.png",
+      "sha256": "3b78f3599fea90dde6cd2efe2c84305dea3244405a8c009eeb049e3b29bafd2a",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: A clear close-up of the smooth end of the tea log. Arranged neatly in a straight line from left to right are: an acorn cup, a smooth gray pebble, another acorn cup, and another smooth gray pebble. The third cup is kept offscreen to preserve the simple alternating sequence.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "779ba6fcba9d16a4",
+        "generated_at_utc": "2027-01-01T15:25:48Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_08.png",
+      "sha256": "c041691a4051fd7bc56a6087662c746ec7254167878d8d14b662ce7d9b365369",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: Otis gently gathers the smooth gray pebbles and places them back onto the soft moss beside the log. All three acorn cups are brought back together on the bark, clean and ready for tea. Clover and the little vole watch with quiet delight.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "5d56b52809c2f264",
+        "generated_at_utc": "2027-01-01T15:26:03Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_09.png",
+      "sha256": "b21c512792e3c751094c6a0d2a9e675e6ad85d03c92ec16219b01e651d35e81f",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: Three broad, flat green leaves are spread across the tea log as coasters. Each leaf has plenty of space around it, glowing in the mellow evening light. Otis holds a little sprig of wild red berries in his small paws.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "bfef6c49ec4c9477",
+        "generated_at_utc": "2027-01-01T15:25:58Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_10.png",
+      "sha256": "b46f2605607f525a1d9fd038963ac6884403bfceab7eea97caaa2e305320bd4c",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: A clear, beautifully composed close-up of the three place settings. Each setting has a broad green leaf underneath, a brown acorn cup resting on top, and one plump red berry placed directly beside the cup. Generous empty space surrounds each group.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "637c1d419a6ea7d9",
+        "generated_at_utc": "2027-01-01T15:26:07Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_11.png",
+      "sha256": "107e8006b9f413c97c44ced50e90f27da5460d779055976b70c52a24524e2069",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: Otis, Clover, and the little vole sit happily around their tea settings. Each friend holds their acorn cup up in a gentle pretend toast under the soft dusk sky. The colors are muted and soothing, with rich berry reds and mossy greens on creamy textured paper.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "a0f39588246f7995",
+        "generated_at_utc": "2027-01-01T15:26:06Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_12.png",
+      "sha256": "0765c1b0b08f92a6bca8b65560c08d919fc68637d3c99c38fe870bf45eb7f746",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: The little vole finishes its sweet berry and gives a contented little stretch on the moss. Otis rests his paws on the tea log while Clover gently leans back against a soft fern. Dusk deepens into a peaceful purplish-blue over the quiet woodland trees.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "8d14ceeeb2a680b7",
+        "generated_at_utc": "2027-01-01T15:26:09Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_13.png",
+      "sha256": "26cabcc144b45d122301d67fd635ca73f7de041c3e80d8c268f7adf581463051",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: Clover places her tiny woven basket directly between herself and Otis on the mossy ground. The three empty acorn cups sit neatly beside the open basket, ready to be packed away. Soft lavender and deep indigo tones gently touch the edges of the watercolor frame.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "07d1f04301af21b0",
+        "generated_at_utc": "2027-01-01T15:26:23Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_14.png",
+      "sha256": "66669c4d4afb0bf66b907cae4acd049ce387b274ea9bd3e22b7f0f392ad4a6f1",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: A close overhead view looking down into Clover's woven basket on the soft moss. Inside the basket, the three acorn cups are nested snugly together, safe and orderly. Warm cream paper and soft gouache highlights capture the cozy woven texture of the basket.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "b3ed73d67040d603",
+        "generated_at_utc": "2027-01-01T15:26:22Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_15.png",
+      "sha256": "453c172e06df9ff04e3591b2ef58850ae37fc99ce3961a64ddea241dc0366fcf",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: Clover carries her woven basket on her arm as she waves a sleepy goodnight to Otis. The little vole scampers softly into a cozy burrow under a soft mushroom. The woodland is quiet, illuminated by a sliver of gentle silver moonlight.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "df69e45576024ccd",
+        "generated_at_utc": "2027-01-01T15:26:18Z"
+      }
+    },
+    {
+      "kind": "watercolor-plate",
+      "file": "beat_16.png",
+      "sha256": "10ced7d549e8718943903bdb7b14b021faeb84fc97b30c8500d3f8b6077469d8",
+      "generation": {
+        "model": "google/gemini-nano-banana-3",
+        "prompt": "Create a warm, hand-painted cold-press watercolor children's picture-book film frame in 16:9 widescreen. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Scene: Inside his cozy hollow log home, Otis the hedgehog curls up in his soft moss bed. He tucks his little paws under a soft patchwork blanket with his mustard scarf resting nearby on a hook. Diffuse moonlight glows gently through the entrance, casting a peaceful bedtime warmth.",
+        "aspect_ratio": "16:9",
+        "resolution": "1920x1080",
+        "content_hash": "8b9b19cc1aa26502",
+        "generated_at_utc": "2027-01-01T15:26:20Z"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_01_anim.mp4",
+      "sha256": "ef02d09524041a12b3143d90ad6dc09e8f4d32f28a67586635ab8085c2c1c602",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: Clover gently places her woven basket on the mossy ground beside the log as twilight glow softens. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "5977d41e656f8f7b",
+        "first_frame_sha256": "cbaa563f17c46fac451cdce9db31f38f1104204fb5d94bc23e5423ab2f5b85d4"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_02_anim.mp4",
+      "sha256": "de7be605859942c263d7bc0b2a93103e634b8d4cd647ba2863fb410a21f3bb78",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: The single acorn cup stays resting steadily on the bark as tiny dust motes drift softly in light. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "c9cfe3dccb583060",
+        "first_frame_sha256": "4b7e9c4962d50dd681d743c3a50020e5c24f1c7fe3c38506dbc04dd8cb9461b1"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_03_anim.mp4",
+      "sha256": "2d67ab2ea0b4ad687c677f60ff9b45ef1839372d40f0ff0abbe3982d69558630",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: Otis softly nods his head as the two acorn cups remain motionless on the low tea log. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "6a2879e71a5d6784",
+        "first_frame_sha256": "56c54380de27edcf6c71942d255b4ed7933c8e7d78d9dcf299529ff96c5a6f6a"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_04_anim.mp4",
+      "sha256": "b0882f49156883ccd013317b1da498e353b15f68fe644967dca174367535eb71",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: The little vole wiggles its whiskers gently as the three cups rest steadily on the tea log. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "ef30102cb62cb3da",
+        "first_frame_sha256": "3b5a846ba9adf5110c4e16f3a95482b9eb3a01f5fca981af5d806b9ce437ba82"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_05_anim.mp4",
+      "sha256": "6f808c79b102fc0713cce1d68b0ec2defca6dd65f2d431ac722f63232c2261b5",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: A gentle evening breeze rustles tiny moss fronds around the motionless row of three cups. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "4f9550e9c8db4be5",
+        "first_frame_sha256": "6ab4facb7279f76c19fd399f345705e70ad1c3ac179ff10d85673186ef8f8385"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_06_anim.mp4",
+      "sha256": "e6df53ee52d6a62c2b5f9466c4bcbade04170f696a518b42adb154897a406b1e",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: Clover's paws lightly tap the medium cup as she smiles across the mossy tea log. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "24840cb67be541b1",
+        "first_frame_sha256": "7f65a1679a9a6cef8fe5f1c7092b6e6ee17a21395448a44d0bd5b6ba6a7d4f3b"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_07_anim.mp4",
+      "sha256": "326cc421026865911e70d02b7566f1c96702b2088806fdb8241c8c6d33e4edfb",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: The pebbles and cups sit completely still on the log under a soft amber sunbeam. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "26ebdcc0873dd030",
+        "first_frame_sha256": "3b78f3599fea90dde6cd2efe2c84305dea3244405a8c009eeb049e3b29bafd2a"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_08_anim.mp4",
+      "sha256": "9f1d1f8ecf4170e01f1819994436b9ae32e1eee08b79faa800fa6270f9225b44",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: Otis softly sweeps his paw back after resting the pebbles into the soft moss. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "6083185061d13921",
+        "first_frame_sha256": "c041691a4051fd7bc56a6087662c746ec7254167878d8d14b662ce7d9b365369"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_09_anim.mp4",
+      "sha256": "5b0fbc5854c7bca4e843af2600ea053f97644ad2aa04f762866021255d9e6c6a",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: Otis gently tilts his head as he inspects the three smooth leaves on the wood. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "f579566de901a6d5",
+        "first_frame_sha256": "b21c512792e3c751094c6a0d2a9e675e6ad85d03c92ec16219b01e651d35e81f"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_10_anim.mp4",
+      "sha256": "8ca2920046ccebf1f02c1179d8189217d5c4c3404aa06db93f945ff25f02ee50",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: Clover blinks once very gently. Keep the exact starting watercolor lighting, exposure, framing, and palette unchanged from first to last frame. Keep the three place settings evenly illuminated throughout; the three cups, three berries, and three leaf coasters stay sharp, clearly visible, separate, and perfectly still. No darkening, dramatic shadows, or time lapse. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "87b443f6b2793466",
+        "first_frame_sha256": "b46f2605607f525a1d9fd038963ac6884403bfceab7eea97caaa2e305320bd4c"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_11_anim.mp4",
+      "sha256": "1ae0e7a302df3825dbc28ab686239ca88f5dcb9839528a2a240af2081fe21466",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: The little vole gently lifts its small acorn cup in a quiet pretend sip. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "46ab581e5c8e5dac",
+        "first_frame_sha256": "107e8006b9f413c97c44ced50e90f27da5460d779055976b70c52a24524e2069"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_12_anim.mp4",
+      "sha256": "af27dffbc12a3de45592cf8e55eb483377ab1e209505362ec839d263a3a9ec51",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: The little vole slowly curls its paws and blinks as dusk deepens. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "bf82b2b7f4639b98",
+        "first_frame_sha256": "0765c1b0b08f92a6bca8b65560c08d919fc68637d3c99c38fe870bf45eb7f746"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_13_anim.mp4",
+      "sha256": "453e0c92af8191406fe1c0cd6ca56df8c455bf0ffde59176e0949b623db67e50",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: Clover gently adjusts the tiny woven basket sitting between the two friends. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "ecfc130daefee2f0",
+        "first_frame_sha256": "26cabcc144b45d122301d67fd635ca73f7de041c3e80d8c268f7adf581463051"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_14_anim.mp4",
+      "sha256": "7681efc7042808c84567bfac86689bdab78011e6d9daefd5579dd7431f023a9d",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: The three acorn cups rest completely still inside the woven basket as twilight dims. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "44bdc17335a2c129",
+        "first_frame_sha256": "66669c4d4afb0bf66b907cae4acd049ce387b274ea9bd3e22b7f0f392ad4a6f1"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_15_anim.mp4",
+      "sha256": "c8bac933253d718307cc31b44a2bc1f31004765c5fe82bf6591e6a66c1792973",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: Clover takes slow, gentle steps along the mossy path, softly waving her paw. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "f96b90b6b6f423a7",
+        "first_frame_sha256": "453c172e06df9ff04e3591b2ef58850ae37fc99ce3961a64ddea241dc0366fcf"
+      }
+    },
+    {
+      "kind": "beat-animation",
+      "file": "beat_16_anim.mp4",
+      "sha256": "4e694f58894ac988645bf83cc2ccc570dac115e7c029bfd1ddd220efe53e125b",
+      "generation": {
+        "model": "google/veo-3.1-fast",
+        "prompt": "Gentle 2D cold-press watercolor picture-book animation. An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks. Use the first frame as the exact composition. Animate only one gentle focal action over 8 seconds: Otis gently closes his eyes as his small chest rises and falls in quiet sleep. Ease into and out of the motion. Keep the camera fixed and preserve all characters, objects, colors and counts. No cuts, zoom, flashes, or text. Wholesome and child-safe.",
+        "cost_usd": 0.8,
+        "duration_s": 8.0,
+        "content_hash": "a3201ca837ed3717",
+        "first_frame_sha256": "10ced7d549e8718943903bdb7b14b021faeb84fc97b30c8500d3f8b6077469d8"
+      }
+    }
+  ]
+}

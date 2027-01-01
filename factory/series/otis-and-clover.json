@@ -1,0 +1,110 @@
+{
+  "series_id": "otis-and-clover",
+  "series_title": "Otis & Clover",
+  "tagline": "Little woodland wonders for curious minds and sleepy eyes",
+  "website_cta": "Create your own family bedtime movie at storyboxstudio.com",
+  "made_for_kids": true,
+  "age_band": "2-3",
+  "target_minutes": 6,
+  "target_beats": 16,
+  "target_bridges": 0,
+  "visual_bible": "An original Storybox Studio woodland picture-book series. Otis is a small, gentle hedgehog with soft chestnut spines, a round cream muzzle, and a mustard knit scarf. Clover is a curious dormouse with tawny fur, round ears, and a long, softly curved tail; Clover carries a tiny woven basket. Keep their silhouettes, proportions, colors, and accessories consistent. Use calm, low-stimulation hand-painted watercolor and soft gouache on warm cream paper, soft mossy greens, warm amber and ochre, muted berry accents, and gentle diffuse light. Frame large, clearly countable foreground objects at toddler eye level with clear gaps, strong silhouettes, and no overlaps; keep backgrounds spare and avoid tiny distant objects, clutter, or look-alike props. Show quantities one to three in separate, steady views. Preserve each set through its spoken question and quiet response pause. Use short, concrete sentences and gentle See-Think-Wonder invitations to notice how many, compare small, medium, and large, match one to one, predict an alternating ABAB pattern, and hear words such as beside, under, inside, and between. End with a quiet bedtime wind-down. No text, letters, logos, or watermarks.",
+  "voices": {
+    "narrator": {
+      "voice": "Charon",
+      "instructions": "Warm, gentle, unhurried bedtime storyteller. Keep the sentences clear and the volume even, with a lightly lilting cadence and soft endings. Read simple number and position words distinctly."
+    },
+    "otis": {
+      "voice": "Puck",
+      "instructions": "A small, gentle hedgehog with a warm, unhurried speaking voice. Sound quietly pleased, attentive, and kind, never loud or exaggerated."
+    },
+    "clover": {
+      "voice": "Aoede",
+      "instructions": "A curious dormouse with a warm, gentle, unhurried speaking voice. Let questions lift softly without growing louder. Leave children room to think."
+    }
+  },
+  "episodes": [
+    {
+      "id": "ep01-acorn-cups-tea",
+      "episode_number": 1,
+      "title": "Three Acorn Cups for Tea",
+      "mood": "meadow",
+      "ending_mood": "lullaby",
+      "premise": "At dusk, Otis and Clover set a low tea log for themselves and their friend, a little vole. Show one large foreground acorn cup, then two, then three in separate views, inviting children to say how many they see before the friends count together. Once all three cups are out, line them up from small to medium to large; even the smallest cup is easy to see. In a separate close-up of the end of the tea log, show exactly cup, smooth pebble, cup, smooth pebble from left to right; keep the third cup offscreen for this pattern shot, then use all three cups to set the places. Give each friend one cup, one berry, and one broad leaf coaster; show a berry beside each cup and a leaf under it, with the cup on top. Clover's basket sits between the friends before the three cups go back inside it. Let the spoken See-Think-Wonder questions be simple: 'What do you see?' 'How many cups do you think there are?' 'I wonder what comes next.' Pause gently before each answer and keep the objects unchanged while children look. When the pretend tea is done, Clover carries the basket home, Otis tucks his paws under his blanket, and the wood settles into a soft goodnight.",
+      "acts": [
+        "One Cup, Then Two, Then Three at the Tea Log",
+        "Small, Medium, Large and Cup, Pebble, Cup, Pebble",
+        "One Cup, One Berry, and One Leaf for Each Friend",
+        "Cups Back Inside the Basket and Goodnight"
+      ],
+      "learn": {
+        "topic": "math",
+        "learningGoal": "Recognize sets of one, two, and three at a glance; order three cups by size; match one of each item to each friend; notice what repeats; and use simple position words.",
+        "parentGuide": {
+          "whyItMatters": "Seeing one, two, or three objects together helps toddlers connect number words with how many. Giving each friend one of something makes matching visible. Ordering cups, noticing what repeats, and naming where things go build on the same habit of looking closely.",
+          "talkAbout": [
+            "What do you see? How many cups do you think there are?",
+            "Can you show me the smallest cup? Which one goes in the middle?",
+            "Cup, pebble, cup, pebble. I wonder what comes next.",
+            "Where is the leaf: beside the cup or under it?"
+          ],
+          "tryTogether": "Give a toy one cup and one coaster, then set a place for a second toy. Pause and let your child point, gesture, or place an item before you say the words together."
+        },
+        "offlineCompanion": {
+          "title": "A Little Table for Three",
+          "activity": "With a grown-up, arrange three empty, unbreakable cups from smallest to largest. Set one cup on a washcloth coaster for each toy, with a large paper pretend berry beside it. Then use two cups and two washcloths to make a cup-washcloth-cup-washcloth pattern. Use only large play materials, not real acorns, pebbles, or berries.",
+          "materials": [
+            "Three different-sized unbreakable cups",
+            "Three washcloths",
+            "Three large paper circles",
+            "Three stuffed toys"
+          ],
+          "prompts": [
+            "How many cups do you see?",
+            "Can each toy have one cup?",
+            "What comes after the second washcloth?",
+            "Can you put one cup between two toys?"
+          ],
+          "drawingPrompt": "Draw or trace one big cup and one small cup. Make a line under one cup for its little mat."
+        },
+        "standardsAlignments": [
+          {
+            "frameworkId": "ma-infant-toddler",
+            "code": "Cognitive Development",
+            "description": "Toddlers explore quantity and size by noticing small groups, comparing three cups, and giving one of each item to each friend."
+          },
+          {
+            "frameworkId": "head-start-elof",
+            "code": "IT-C 8 and IT-C 9",
+            "description": "The counting and matching scenes model number and quantity; the tea setting and clean-up model position in space."
+          },
+          {
+            "frameworkId": "naeyc-dap",
+            "code": "Principles of Child Development and Learning",
+            "description": "Playful invitations let children respond by looking, pointing, moving an object, or speaking, at their own pace."
+          }
+        ],
+        "sourceNotes": [
+          {
+            "title": "Massachusetts Early Learning Guidelines for Infants and Toddlers",
+            "organization": "Massachusetts Department of Early Education and Care",
+            "url": "https://www.mass.gov/info-details/massachusetts-early-learning-guidelines-for-infants-and-toddlers",
+            "note": "Reference for hands-on toddler exploration of quantity, size, and position."
+          },
+          {
+            "title": "Head Start Early Learning Outcomes Framework: Cognition",
+            "organization": "Office of Head Start",
+            "url": "https://headstart.gov/school-readiness/article/cognition-infants-toddlers",
+            "note": "Reference for emerging number, quantity, and spatial understanding in infancy and toddlerhood."
+          },
+          {
+            "title": "Principles of Child Development and Learning and Implications That Inform Practice",
+            "organization": "NAEYC",
+            "url": "https://www.naeyc.org/resources/position-statements/dap/principles",
+            "note": "Reference for playful, responsive participation without requiring a spoken answer."
+          }
+        ]
+      }
+    }
+  ]
+}
