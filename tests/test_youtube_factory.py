@@ -110,6 +110,63 @@ class TestYouTubeEpisodeFactory(unittest.TestCase):
             self.assertEqual(request.call_count, 2)
             self.assertNotEqual(first["_meta"]["bible_hash"], refreshed["_meta"]["bible_hash"])
 
+    def test_screenplay_prompt_uses_series_age_cast_and_thumbnail_direction(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        beats = [{"lines": [{"text": "word " * 130}]}]
+        response = {"choices": [{"message": {"content": json.dumps({"beats": beats})}}]}
+        cases = [
+            (SERIES_BIBLE, "ep01-red-paper-boat", "3-8", ["narrator", "pippa", "friend"]),
+            (SERIES_BIBLE.with_name("otis-and-clover.json"), "ep01-acorn-cups-tea", "2-3", ["narrator", "otis", "clover"]),
+        ]
+        for bible, episode_id, age_band, speakers in cases:
+            with self.subTest(bible=bible.name), tempfile.TemporaryDirectory() as tmpdir, \
+                 mock.patch.object(factory, "http_json", return_value=response) as request:
+                path = Path(tmpdir)
+                series = factory.load_series(bible)
+                episode = factory.find_episode(series, episode_id)
+                first = factory.generate_episode_script(series, episode, path, 1, 0, target_minutes=1)
+                prompt = request.call_args.args[1]["messages"][0]["content"]
+                self.assertIn(f"children ages {age_band}.", prompt)
+                self.assertIn(f'`"speaker"` in `{json.dumps(speakers)}`', prompt)
+                self.assertIn(f"hero frame for {series['series_title']} using the Visual Bible", prompt)
+                self.assertIn(series["visual_bible"], prompt)
+                self.assertNotIn("Thumbnail art direction:", prompt)
+                if bible != SERIES_BIBLE:
+                    self.assertNotIn("Pippa", prompt)
+
+                with_guidance = {**series, "thumbnail_guidance": "Keep the cups fully in view."}
+                second = factory.generate_episode_script(with_guidance, episode, path, 1, 0, target_minutes=1)
+                prompt = request.call_args.args[1]["messages"][0]["content"]
+                self.assertIn("Thumbnail art direction: Keep the cups fully in view.", prompt)
+                self.assertNotEqual(first["_meta"]["bible_hash"], second["_meta"]["bible_hash"])
+
+                new_cast = {**with_guidance, "voices": {"teller": series["voices"]["narrator"]}}
+                third = factory.generate_episode_script(new_cast, episode, path, 1, 0, target_minutes=1)
+                prompt = request.call_args.args[1]["messages"][0]["content"]
+                self.assertIn('`"speaker"` in `["teller"]`', prompt)
+                self.assertIn('"speaker": "teller"', prompt)
+                self.assertNotEqual(second["_meta"]["bible_hash"], third["_meta"]["bible_hash"])
+                self.assertEqual(request.call_count, 3)
+
+    def test_screenplay_prompt_defaults_to_legacy_speakers_without_voices(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        series = factory.load_series(SERIES_BIBLE)
+        episode = factory.find_episode(series, "ep01-red-paper-boat")
+        del series["voices"]
+        beats = [{"lines": [{"speaker": "narrator", "text": "word " * 130}]}]
+        response = {"choices": [{"message": {"content": json.dumps({"beats": beats})}}]}
+        for label, bible in (("missing", series), ("empty", {**series, "voices": {}})):
+            with self.subTest(voices=label), tempfile.TemporaryDirectory() as tmpdir, \
+                 mock.patch.object(factory, "http_json", return_value=response) as request:
+                factory.generate_episode_script(bible, episode, Path(tmpdir), 1, 0, target_minutes=1)
+                prompt = request.call_args.args[1]["messages"][0]["content"]
+                self.assertIn('`"speaker"` in `["narrator", "pippa", "friend"]`', prompt)
+                self.assertIn('"speaker": "narrator"', prompt)
+
     def test_math_dry_run_includes_all_beat_animations_and_runtime_override(self):
         command = [sys.executable, str(FACTORY_SCRIPT), "--series", str(MATH_BIBLE), "--episode", MATH_EPISODE, "--dry-run"]
         proc = subprocess.run(command + ["--animate-all-beats", "--target-minutes", "5.25"], capture_output=True, text=True, check=True)

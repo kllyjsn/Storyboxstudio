@@ -250,7 +250,12 @@ def generate_episode_script(
 ) -> dict[str, Any]:
     script_path = out_dir / "script.json"
     target_minutes = episode_target_minutes(series, episode, target_minutes)
+    series_title = series["series_title"]
+    age_band = series.get("age_band", "3-8")
+    speakers = list(series.get("voices") or ("narrator", "pippa", "friend"))
     extras = []
+    if thumbnail_guidance := series.get("thumbnail_guidance"):
+        extras.append(f"- Thumbnail art direction: {thumbnail_guidance}")
     if animate_all_beats:
         extras.append('- Every beat must have a "motion_prompt": describe one clear, gentle focal micro-action over five seconds. Keep a locked camera and watercolor continuity; avoid cuts, fast action, morphing, and new objects appearing.')
     if interactive_pauses:
@@ -271,6 +276,9 @@ def generate_episode_script(
     bible_hash = content_digest(
         SCRIPT_MODEL,
         str(target_minutes),
+        series_title,
+        age_band,
+        json.dumps(speakers),
         series.get("visual_bible", ""),
         episode.get("title", ""),
         episode.get("premise", ""),
@@ -298,7 +306,7 @@ def generate_episode_script(
     if interactive_pauses:
         words_per_beat_low += 5
         words_per_beat_high += 5
-    prompt = f"""You are the showrunner for "{series['series_title']}", a calm, warm, wholesome original watercolor bedtime animated series for children ages 3-8.
+    prompt = f"""You are the showrunner for "{series_title}", a calm, warm, wholesome original watercolor bedtime animated series for children ages {age_band}.
 
 Create a complete {target_minutes:g}-minute episode screenplay in strict JSON for Episode {episode['episode_number']}: "{episode['title']}".
 Premise: {episode['premise']}
@@ -309,7 +317,7 @@ Requirements:
 {extra_requirements}
 - Return exactly {target_beats} sequential visual beats evenly distributed across the 4 acts. Aim for {words_per_beat_low}-{words_per_beat_high} spoken words per beat and at least {min_words:,} spoken words total. Count only words inside lines[].text, not visual directions or metadata. Use full narration sentences even on beats with short questions.
 - Mark exactly {target_bridges} beats (never the final beat) with `"bridge_to_next": true`, focusing on act transitions and emotional turning points where an animated first_frame->last_frame transition shines.
-- Each beat has `"lines"`: an array of 1-3 short spoken items with `"speaker"` in `["narrator", "pippa", "friend"]` and `"text"` (warm, rhythmic, read-aloud prose, zero sound-effect brackets, strictly child-safe).
+- Each beat has `"lines"`: an array of 1-3 short spoken items with `"speaker"` in `{json.dumps(speakers)}` and `"text"` (warm, rhythmic, read-aloud prose, zero sound-effect brackets, strictly child-safe).
 - `"mood"` must be one of `["meadow", "adventure", "lullaby", "winter"]`, easing into `"lullaby"` for Act 4.
 - `"camera_move"` must be one of `["push_in", "detail_cut", "pull_back", "pan_right", "pan_left"]`.
 - `"visual_prompt"`: vivid 16:9 watercolor scene description (2-3 sentences, no text/letters/watermarks).
@@ -321,7 +329,7 @@ Return ONLY valid JSON with this exact shape:
   "youtube_title": "string (max 80 chars, warm family-friendly title)",
   "youtube_description": "string (2 short welcoming paragraphs for parents)",
   "youtube_tags": ["string"],
-  "thumbnail_prompt": "string (high-clarity iconic 16:9 watercolor hero frame of Pippa & Bramble for thumbnail, zero text)",
+  "thumbnail_prompt": {json.dumps(f"string (high-clarity iconic 16:9 watercolor hero frame for {series_title} using the Visual Bible, zero text)")},
   "beats": [
     {{
       "id": "b01",
@@ -332,7 +340,7 @@ Return ONLY valid JSON with this exact shape:
       "bridge_to_next": false,
       "visual_prompt": "string",
       "bridge_prompt": "",{motion_field}{foley_field}
-      "lines": [{{"speaker": "narrator", "text": "string"{pause_field}}}]
+      "lines": [{{"speaker": {json.dumps(speakers[0])}, "text": "string"{pause_field}}}]
     }}
   ]
 }}"""
@@ -1525,7 +1533,7 @@ def run_production_episode(
 
     print(f"[2/5] Synthesizing multi-voice narration ({len(beats)} beats) & verifying episode duration…", flush=True)
     audio_dir = work_dir / "audio"
-    voices = series.get("voices", {})
+    voices = series.get("voices") or {}
     beat_wavs: list[Path] = []
     for i, beat in enumerate(beats):
         beat_wav = audio_dir / f"beat_{i+1:02d}.wav"
