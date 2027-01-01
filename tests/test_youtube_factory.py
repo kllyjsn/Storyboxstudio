@@ -150,6 +150,23 @@ class TestYouTubeEpisodeFactory(unittest.TestCase):
                 self.assertNotEqual(second["_meta"]["bible_hash"], third["_meta"]["bible_hash"])
                 self.assertEqual(request.call_count, 3)
 
+    def test_screenplay_prompt_defaults_to_legacy_speakers_without_voices(self):
+        sys.path.insert(0, str(REPO_ROOT / "scripts"))
+        import build_youtube_episode as factory
+
+        series = factory.load_series(SERIES_BIBLE)
+        episode = factory.find_episode(series, "ep01-red-paper-boat")
+        del series["voices"]
+        beats = [{"lines": [{"speaker": "narrator", "text": "word " * 130}]}]
+        response = {"choices": [{"message": {"content": json.dumps({"beats": beats})}}]}
+        for label, bible in (("missing", series), ("empty", {**series, "voices": {}})):
+            with self.subTest(voices=label), tempfile.TemporaryDirectory() as tmpdir, \
+                 mock.patch.object(factory, "http_json", return_value=response) as request:
+                factory.generate_episode_script(bible, episode, Path(tmpdir), 1, 0, target_minutes=1)
+                prompt = request.call_args.args[1]["messages"][0]["content"]
+                self.assertIn('`"speaker"` in `["narrator", "pippa", "friend"]`', prompt)
+                self.assertIn('"speaker": "narrator"', prompt)
+
     def test_math_dry_run_includes_all_beat_animations_and_runtime_override(self):
         command = [sys.executable, str(FACTORY_SCRIPT), "--series", str(MATH_BIBLE), "--episode", MATH_EPISODE, "--dry-run"]
         proc = subprocess.run(command + ["--animate-all-beats", "--target-minutes", "5.25"], capture_output=True, text=True, check=True)

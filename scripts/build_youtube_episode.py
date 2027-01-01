@@ -252,7 +252,7 @@ def generate_episode_script(
     target_minutes = episode_target_minutes(series, episode, target_minutes)
     series_title = series["series_title"]
     age_band = series.get("age_band", "3-8")
-    speakers = list(series["voices"].keys())
+    speakers = list(series.get("voices") or ("narrator", "pippa", "friend"))
     extras = []
     if thumbnail_guidance := series.get("thumbnail_guidance"):
         extras.append(f"- Thumbnail art direction: {thumbnail_guidance}")
@@ -340,7 +340,7 @@ Return ONLY valid JSON with this exact shape:
       "bridge_to_next": false,
       "visual_prompt": "string",
       "bridge_prompt": "",{motion_field}{foley_field}
-      "lines": [{{"speaker": {json.dumps(speakers[0] if speakers else "narrator")}, "text": "string"{pause_field}}}]
+      "lines": [{{"speaker": {json.dumps(speakers[0])}, "text": "string"{pause_field}}}]
     }}
   ]
 }}"""
@@ -1533,7 +1533,7 @@ def run_production_episode(
 
     print(f"[2/5] Synthesizing multi-voice narration ({len(beats)} beats) & verifying episode duration…", flush=True)
     audio_dir = work_dir / "audio"
-    voices = series.get("voices", {})
+    voices = series.get("voices") or {}
     beat_wavs: list[Path] = []
     for i, beat in enumerate(beats):
         beat_wav = audio_dir / f"beat_{i+1:02d}.wav"
